@@ -1,3 +1,4 @@
+import { useDocumentControls } from "../editor/workbenchBindings.ts";
 import { IconButton } from "../../../shared/ui/IconButton.tsx";
 import { UiIcon } from "../../../shared/ui/UiIcon.tsx";
 import { CollapsibleTreePane, TreeBranch, treeChevronClass } from "../../../shared/ui/TreeMotion.tsx";
@@ -6,9 +7,9 @@ import { webviewStorage } from "../../host/service.ts";
 import type { MarkdownEditorApi } from "./MarkdownSourceEditor.tsx";
 import { FileAnnotations } from "./FileAnnotations.tsx";
 import { createPortal } from "react-dom";
-import { SearchIcon, ChevronRightIcon, EllipsisIcon } from "../../../shared/ui/icons.tsx";
+import { SearchIcon, ChevronRightIcon, EllipsisIcon, FitIcon } from "../../../shared/ui/icons.tsx";
 import { FindBar, findActionClass, findFieldClass } from "../../../shared/ui/controls/FindBar.tsx";
-import { ActionButton, focusVisibleRing, rowSelectedClass } from "../../../shared/ui/controls.tsx";
+import { ActionButton, keyboardFocusClass, rowSelectedClass } from "../../../shared/ui/controls.tsx";
 import { NavigationRow } from "../../../shared/ui/NavigationRow.tsx";
 import { ContextMenu } from "../../../shared/ui/ContextMenu.tsx";
 import { useMenuController } from "../../../shared/ui/useMenuController.ts";
@@ -24,6 +25,7 @@ import {
 } from "react";
 import { ColumnResizer } from "../../../shared/ui/controls/ColumnResizer.tsx";
 import { clampWidth } from "../../../shared/ui/controls/columnWidth.ts";
+import { scrollToMarkdownHeading } from "../../../shared/ui/markdown/readingMarkup.ts";
 import { fileHeadings, fileTextRanges } from "./fileDocumentIndex.ts";
 
 const OUTLINE_WIDTH_KEY = "aaw:document-outline-width";
@@ -32,8 +34,8 @@ const noFindSubscription = () => () => {};
 const noFindSnapshot = () => null;
 const markdownFindOptions: readonly { key: MarkdownFindOption; label: string }[] = [
   { key: "caseSensitive", label: "区分大小写" },
-  { key: "regexp", label: "正则表达式" },
   { key: "wholeWord", label: "全词匹配" },
+  { key: "regexp", label: "正则表达式" },
 ];
 // The percentage resolves against the split row; the width follows outer pane
 // resizing without observer-backed React state or inherited CSS variables.
@@ -55,6 +57,7 @@ function readOutlineWidth() {
 export function FileDocumentTools({
   documents,
   editor,
+  navigating,
   toolbar,
   project,
   scope,
@@ -67,6 +70,7 @@ export function FileDocumentTools({
 }: {
   documents: DocumentsService;
   editor?: MarkdownEditorApi | null;
+  navigating?: boolean;
   toolbar?: HTMLElement | null;
   project?: string;
   scope: string;
@@ -110,6 +114,8 @@ export function FileDocumentTools({
   const searchButton = useRef<HTMLButtonElement>(null);
   const { menu, open: openMenu, dismiss: dismissMenu } = useMenuController();
   const editorFind = editor?.find;
+  const { shortcuts } = useDocumentControls();
+  const findKeys=shortcuts?.label("editor.find")??"Ctrl+F";
   const editorMatches = useSyncExternalStore(
     editorFind?.subscribe ?? noFindSubscription,
     editorFind?.getSnapshot ?? noFindSnapshot,
@@ -158,9 +164,9 @@ export function FileDocumentTools({
   const name = `file-find-${scope.replace(/[^a-z0-9]/gi, "")}`;
   useEffect(() => documents.fileFind.register(scope), [documents, scope]);
   const openFind = useCallback(() => {
+    const selected = editorFind?.seedFromSelection();
+    if (selected !== undefined) setQuery(selected);
     if (!open) {
-      const selected = editorFind?.selectedText();
-      if (selected) setQuery(selected);
       if (!editorFind) reveal(Number.MAX_SAFE_INTEGER);
       setOpen(true);
     }
@@ -178,10 +184,21 @@ export function FileDocumentTools({
       ranges.length ? (i + direction + ranges.length) % ranges.length : 0,
     );
   }, [editorFind, ranges.length]);
+  useEffect(()=>{
+    if(!shortcuts)return;
+    const bindFind=(replace:boolean)=>shortcuts.bind(replace?"editor.replace":"editor.find",event=>{
+      if(documents.fileFind.owner(event)!==scope || (replace&&(!editorFind||editor?.readOnly))) return false;
+      setReplaceOpen(replace);
+      openFind();
+      return true;
+    });
+    const find=bindFind(false),replace=bindFind(true);
+    return ()=>{find();replace();};
+  },[shortcuts,documents,scope,openFind,editorFind,editor?.readOnly]);
   useEffect(() => {
     const handle = (event: KeyboardEvent) => {
-      if (documents.fileFind.owner(event) !== scope) return;
-      if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === "f") {
+      if (event.isComposing || event.keyCode === 229 || documents.fileFind.owner(event) !== scope) return;
+      if (!shortcuts && (event.ctrlKey || event.metaKey) && !event.shiftKey && !event.altKey && !event.isComposing && event.key.toLowerCase() === "f") {
         event.preventDefault();
         event.stopImmediatePropagation();
         openFind();
@@ -189,7 +206,7 @@ export function FileDocumentTools({
         event.preventDefault();
         event.stopImmediatePropagation();
         closeFind();
-      } else if ((event.key === "F3" || ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === "g")) &&
+      } else if ((event.key === "F3" || (!shortcuts && (event.ctrlKey || event.metaKey) && event.key.toLowerCase() === "g")) &&
         (open || editorFind)) {
         event.preventDefault();
         event.stopImmediatePropagation();
@@ -199,7 +216,7 @@ export function FileDocumentTools({
     };
     window.addEventListener("keydown", handle, true);
     return () => window.removeEventListener("keydown", handle, true);
-  }, [documents, scope, open, openFind, closeFind, editorFind, editorMatches?.query.valid, menu, move]);
+  }, [documents, scope, open, openFind, closeFind, editorFind, editorMatches?.query.valid, menu, move, shortcuts]);
   useEffect(() => {
     if (open) input.current?.focus({ preventScroll: true });
   }, [open, source]);
@@ -255,22 +272,32 @@ export function FileDocumentTools({
   useEffect(() => {
     const root = content.current;
     if (!root || !outline) return;
+    const targets = Array.from(
+      root.querySelectorAll<HTMLElement>(
+        source ? "[data-file-line]" : "[data-markdown-slug]",
+      ),
+    );
     let frame = 0;
     const update = () => {
       cancelAnimationFrame(frame);
       frame = requestAnimationFrame(() => {
-        const targets = source
-          ? headings.map((h) =>
-              root.querySelector(`[data-file-line="${h.line}"]`),
-            )
-          : Array.from(root.querySelectorAll("h1,h2,h3,h4,h5,h6"));
         const top = root.getBoundingClientRect().top + 32;
-        let current = 0;
-        targets.forEach((element, i) => {
-          if (element && element.getBoundingClientRect().top <= top)
-            current = i;
-        });
-        setSection(current);
+        let low = 0;
+        let high = targets.length;
+        while (low < high) {
+          const middle = Math.floor((low + high) / 2);
+          if (targets[middle]!.getBoundingClientRect().top <= top)
+            low = middle + 1;
+          else high = middle;
+        }
+        const active = targets[Math.max(0, low - 1)];
+        const sourceLine = Number(active?.dataset.fileLine);
+        if (!source) setSection(Math.max(0, low - 1));
+        else if (Number.isFinite(sourceLine)) {
+          let index = headings.length - 1;
+          while (index >= 0 && headings[index]!.line > sourceLine) index -= 1;
+          setSection(Math.max(0, index));
+        }
       });
     };
     root.addEventListener("scroll", update, true);
@@ -293,7 +320,7 @@ export function FileDocumentTools({
       const element = source
         ? root?.querySelector(`[data-file-line="${heading.line}"]`)
         : root?.querySelectorAll("h1,h2,h3,h4,h5,h6")[i];
-      element?.scrollIntoView?.({ block: "start" });
+      if (element instanceof HTMLElement) scrollToMarkdownHeading(element);
       setSection(i);
     });
   }
@@ -313,7 +340,7 @@ export function FileDocumentTools({
           {hasChildren ? (
             <IconButton iconSize="compact"
               type="button"
-              className={`flex shrink-0 items-center justify-center rounded-control hover:bg-hover ${focusVisibleRing}`}
+              className={`flex shrink-0 items-center justify-center rounded-control hover:bg-hover ${keyboardFocusClass}`}
               aria-label={`${expanded ? "折叠" : "展开"} ${heading.title}`}
               aria-expanded={expanded}
               aria-controls={branchId}
@@ -378,7 +405,7 @@ export function FileDocumentTools({
                 ref={searchButton}
                 type="button"
                 aria-label="搜索文件"
-                data-hint="搜索文件（Ctrl+F）"
+                data-hint={findKeys?"搜索文件（"+findKeys+"）":"搜索文件"}
                 className={`${iconButton} ${open ? "bg-selected text-ink" : ""}`}
                 onClick={openFind}
               >
@@ -388,19 +415,6 @@ export function FileDocumentTools({
             toolbar,
           )
         : null}
-      {project && (
-        <FileAnnotations
-          documents={documents}
-          root={content}
-          project={project}
-          path={path}
-          text={text}
-          source={source}
-          instance={scope}
-          reveal={reveal}
-          sourceEditor={editor}
-        />
-      )}
       <div
         ref={splitRow}
         className={`@container flex min-h-0 min-w-0 flex-1 ${resizingOutline ? "select-none" : ""}`}
@@ -479,6 +493,7 @@ export function FileDocumentTools({
           </div>
           {open && (
             <FindBar
+              fileFind
               label="文件查找"
               placeholder="搜索当前文件"
               query={query}
@@ -490,23 +505,52 @@ export function FileDocumentTools({
               onClose={closeFind}
               inputRef={input}
               enterNavigates
-              actions={editorFind && editorMatches && (
-                <div className="flex shrink-0 items-center gap-0.5 border-l border-line pl-1.5">
-                  <ActionButton
-                    tone="ghost"
-                    aria-expanded={replaceOpen}
-                    className="shrink-0 px-1.5 text-ui-caption"
-                    onClick={() => setReplaceOpen((expanded) => !expanded)}
-                  >
-                    替换
-                  </ActionButton>
+              docked={!!editorFind}
+              leading={editorFind && !editor?.readOnly && (
+                <IconButton
+                  iconSize="compact" type="button" aria-label="替换"
+                  data-hint={replaceOpen ? "收起替换" : "展开替换"}
+                  aria-expanded={replaceOpen}
+                  className={findActionClass}
+                  onClick={() => setReplaceOpen((expanded) => !expanded)}
+                >
+                  <ChevronRightIcon className={replaceOpen ? "ui-icon-14 rotate-90" : "ui-icon-14"} />
+                </IconButton>
+              )}
+              options={editorFind && editorMatches && (
+                <div className="flex shrink-0 items-center gap-0.5">
+                  <div className="flex items-center gap-0.5 @max-[465px]/find:hidden">
+                  {markdownFindOptions.map(({key,label}) => (
+                    <IconButton key={key} iconSize="compact" type="button" aria-label={label}
+                      data-hint={label} aria-pressed={editorMatches.query[key]}
+                      className={findActionClass + (editorMatches.query[key] ? " " + rowSelectedClass : "")}
+                      onClick={() => editorFind.setQuery({[key]: !editorMatches.query[key]})}>
+                      <span aria-hidden="true" className="text-ui-base">
+                        {key === "caseSensitive" ? "Aa" : key === "regexp" ? ".*" : <u>W</u>}
+                      </span>
+                    </IconButton>
+                  ))}
+                  </div>
+                  <IconButton iconSize="compact"
+                    aria-label={editorMatches.limited ? "取消选区限定" : "在选区中搜索"}
+                    data-hint={editorMatches.limited ? "取消选区限定" : "在选区中搜索"}
+                    aria-pressed={editorMatches.limited}
+                    disabled={!editorMatches.limited && !editorMatches.canLimit}
+                    className={findActionClass + (editorMatches.limited ? " " + rowSelectedClass : "")}
+                    onClick={() => editorMatches.limited ? editorFind.clearScope() : editorFind.limitToSelection()}>
+                    <FitIcon className="ui-icon-14" />
+                  </IconButton>
+                </div>
+              )}
+              status={editorMatches?.invalidScope ? "选区已失效" : undefined}
+              menu={editorFind && editorMatches && (
                   <IconButton iconSize="compact"
                     type="button"
                     aria-label="更多查找选项"
                     data-hint="更多查找选项"
                     aria-haspopup="menu"
                     aria-expanded={!!menu && !menu.closing}
-                    className={findActionClass}
+                    className={findActionClass + (markdownFindOptions.some(({key}) => editorMatches.query[key]) ? " @max-[465px]/find:bg-selected" : "")}
                     onClick={(event) => {
                       if (menu && !menu.closing) {
                         dismissMenu();
@@ -520,17 +564,19 @@ export function FileDocumentTools({
                           onSelect: () => editorFind.setQuery({ [key]: !editorMatches.query[key] }),
                         })),
                         { type: "separator" },
+                        { id: "prev", label: "上一个结果", disabled: !matchCount, onSelect: () => move(-1) },
+                        { id: "next", label: "下一个结果", disabled: !matchCount, onSelect: () => move(1) },
                         { id: "select-matches", label: "选中全部匹配", disabled: !matchCount, onSelect: editorFind.selectAll },
                       ], { trigger: event.currentTarget });
                     }}
                   >
-                    <EllipsisIcon className="ui-icon-14" />
+                    <SearchIcon className="ui-icon-14 @max-[465px]/find:hidden" />
+                    <EllipsisIcon className="ui-icon-14 @min-[465px]/find:hidden" />
                   </IconButton>
-                </div>
               )}
             >
-              {editorFind && editorMatches && replaceOpen && (
-                <div className="flex min-h-9 items-center gap-1.5 border-t border-line px-2">
+              {!editor?.readOnly && editorFind && editorMatches && replaceOpen && (
+                <div className="flex min-h-9 items-center gap-1.5 border-t border-line px-2 @max-[239px]/find:flex-wrap @max-[239px]/find:justify-end @max-[239px]/find:px-1 @max-[239px]/find:py-1 @max-[239px]/find:[&>input]:basis-full @max-[239px]/find:[&>input]:min-h-6">
                   <input
                     aria-label="替换为"
                     placeholder="替换为"
@@ -557,6 +603,21 @@ export function FileDocumentTools({
           )}
         </div>
       </div>
+      {/* 正文 ref 挂载后立即绑定选区事件，保证第一次可见时就能批注。 */}
+      {project && (
+        <FileAnnotations
+          documents={documents}
+          root={content}
+          project={project}
+          path={path}
+          text={text}
+          source={source}
+          instance={scope}
+          reveal={reveal}
+          navigating={navigating}
+          sourceEditor={editor}
+        />
+      )}
       {open && editorFind && menu && (
         <ContextMenu entries={menu.entries} placement={menu.placement} label={menu.label}
           trigger={menu.trigger} closing={menu.closing} onDismiss={dismissMenu} />

@@ -80,8 +80,8 @@ describe("Desktop 共享 ACP 总额度", () => {
       },
     } satisfies AgentAdapter;
     await runtime.prepare(agent, "a", {});
-    const active = runtime.open("a");
-    const draft = runtime.open("a");
+    const active = await runtime.open("a");
+    const draft = await runtime.open("a");
     await active.initialize();
     await draft.initialize();
     await active.newSession("/project");
@@ -92,7 +92,7 @@ describe("Desktop 共享 ACP 总额度", () => {
     revision += 1;
     await expect(draft.refreshForNewSession?.()).resolves.toBe(true);
     await draft.newSession("/project");
-    expect(peers).toHaveLength(5);
+    expect(peers).toHaveLength(3);
     expect(original.client.isClosed).toBe(false);
     expect(
       peers
@@ -123,7 +123,7 @@ describe("Desktop 共享 ACP 总额度", () => {
     let prepared = false;
     let acquired = false;
     await vi.waitFor(() =>
-      expect(agents.openTransport).toHaveBeenCalledTimes(5),
+      expect(agents.openTransport).toHaveBeenCalledTimes(3),
     );
     const prepare = runtime.prepare(adapter("a"), "a", {}).then(() => {
       prepared = true;
@@ -151,29 +151,84 @@ describe("Desktop 共享 ACP 总额度", () => {
     }
   });
 
-  it("同配置的普通会话、多个任务及模型读取复用四条物理连接", async () => {
-    const { runtime, peers, base } = fixture();
-    await runtime.prepare(adapter("a"), "a", {});
-    const ordinary = runtime.open("a");
-    const tasks = await Promise.all(
-      Array.from({ length: 9 }, () =>
-        runtime.openBackground(adapter("a"), {}, { background: true }),
-      ),
-    );
-    await Promise.all(
-      [ordinary, ...tasks].map(async (session) => {
+  it("两条预热连接忙时按需扩到四条，空闲 60 秒后回到两条", async () => {
+    const { runtime, peers, base, peak } = fixture();
+    const agent = adapter("a");
+    await runtime.prepare(agent, "a", {});
+    expect(peers).toHaveLength(2);
+    let finish!: () => void;
+    const gate = new Promise<void>((resolve) => {
+      finish = resolve;
+    });
+    const sessions = [];
+    const prompts: Promise<unknown>[] = [];
+    try {
+      for (let i = 0; i < 4; i++) {
+        const session =
+          i % 2 === 0
+            ? await runtime.open("a")
+            : await runtime.openBackground(agent, {}, { background: true });
+        sessions.push(session);
         await session.initialize();
         await session.newSession("/project");
-      }),
-    );
-    expect(peers).toHaveLength(4);
-    expect(
-      new Set(
-        base
-          .diagnostics()
-          .flatMap(({ sessions }) => sessions.map(({ id }) => id)),
-      ).size,
-    ).toBe(10);
+        for (const { peer } of peers) {
+          peer.handlers.set("session/prompt", async () => {
+            await gate;
+            return { stopReason: "end_turn" };
+          });
+        }
+        prompts.push(session.prompt("并发任务"));
+        await vi.waitFor(() =>
+          expect(
+            peers
+              .flatMap(({ peer }) => peer.received)
+              .filter(({ method }) => method === "session/prompt"),
+          ).toHaveLength(i + 1),
+        );
+        expect(peers).toHaveLength(Math.max(2, i + 1));
+      }
+      // 四条都在跑长回复：新会话等到有连接空出再分配，不排在某一轮回复之后。
+      let assigned = false;
+      const waiting = runtime.open("a").then((session) => {
+        assigned = true;
+        return session;
+      });
+      await new Promise((resolve) => setTimeout(resolve, 20));
+      expect(assigned).toBe(false);
+      expect(peak()).toBe(4);
+      finish();
+      const queued = await waiting;
+      sessions.push(queued);
+      await queued.initialize();
+      prompts.push(queued.newSession("/project"));
+    } finally {
+      finish();
+      await Promise.all(prompts);
+    }
+    vi.useFakeTimers();
+    try {
+      await vi.advanceTimersByTimeAsync(60_000);
+      expect(base.diagnostics()).toHaveLength(4);
+      await Promise.all(sessions.map((session) => runtime.release(session)));
+      await vi.advanceTimersByTimeAsync(59_999);
+      expect(base.diagnostics()).toHaveLength(4);
+      await vi.advanceTimersByTimeAsync(1);
+      expect(base.diagnostics()).toHaveLength(2);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("已打开会话排队不多开连接，常驻连接都在跑对话时新会话才用临时连接", async () => {
+    const { runtime, peers } = fixture();
+    await runtime.prepare(adapter("a"), "a", {});
+    const sessions = [];
+    for (let index = 0; index < 3; index++) {
+      const session = await runtime.open("a");
+      await session.initialize();
+      await session.newSession("/project");
+      sessions.push(session);
+    }
     let finish!: () => void;
     const gate = new Promise<void>((resolve) => {
       finish = resolve;
@@ -183,37 +238,268 @@ describe("Desktop 共享 ACP 总额度", () => {
         await gate;
         return { stopReason: "end_turn" };
       });
-    const prompts = tasks.map((session) => session.prompt("并发任务"));
-    await vi.waitFor(() =>
+    const prompts = sessions.map((session) => session.prompt("已打开会话"));
+    try {
+      await new Promise((resolve) => setTimeout(resolve, 20));
+      expect(peers).toHaveLength(2);
+      const spare = await runtime.open("a");
+      await spare.initialize();
+      await spare.newSession("/spare");
+      expect(peers).toHaveLength(3);
       expect(
-        peers
-          .flatMap(({ peer }) => peer.received)
-          .filter(({ method }) => method === "session/prompt"),
-      ).toHaveLength(4),
-    );
-    expect(
-      base
-        .diagnostics()
-        .flatMap(({ sessions }) => sessions)
-        .filter(({ running }) => running),
-    ).toHaveLength(4);
+        peers[2]!.peer.received.some(({ method }) => method === "session/new"),
+      ).toBe(true);
+      await runtime.release(spare);
+    } finally {
+      finish();
+      await Promise.all(prompts);
+    }
+    await Promise.all(sessions.map((session) => runtime.release(session)));
+  });
+
+  it("启动时后台预载占满常驻连接，不多开第三条，用户新建会话排在其余预载之前", async () => {
+    const { runtime, peers } = fixture();
+    const agent = adapter("a");
+    await runtime.prepare(agent, "a", {});
+    const gates: (() => void)[] = [];
+    const order: string[] = [];
+    for (const { peer } of peers) {
+      peer.handlers.set("session/load", (request) => {
+        order.push((request.params as { sessionId: string }).sessionId);
+        return new Promise((resolve) => gates.push(() => resolve({})));
+      });
+      peer.handlers.set("session/new", () => {
+        order.push("用户新建");
+        return { sessionId: "user" };
+      });
+    }
+    const sessions: Awaited<ReturnType<typeof runtime.open>>[] = [];
+    const loads: Promise<unknown>[] = [];
+    // 前四个预载各自排上，后两个在两条连接都忙时才申请。
+    for (let index = 0; index < 6; index++) {
+      const session = await runtime.open("a", { background: true });
+      await session.initialize();
+      sessions.push(session);
+      loads.push(session.loadSession(`history-${index}`, "/project"));
+      if (index === 3) await vi.waitFor(() => expect(gates).toHaveLength(2));
+    }
+    const user = await runtime.open("a");
+    await user.initialize();
+    const created = user.newSession("/project");
+    gates.shift()!();
+    gates.shift()!();
+    await created;
+    expect(order.indexOf("用户新建")).toBeLessThanOrEqual(3);
+    await vi.waitFor(() => {
+      gates.splice(0).forEach((finish) => finish());
+      expect(order).toHaveLength(7);
+    });
+    gates.splice(0).forEach((finish) => finish());
+    await Promise.all(loads);
+    expect(peers).toHaveLength(2);
+    await Promise.all([...sessions, user].map((item) => runtime.release(item)));
+  });
+
+  it("临时连接还留着会话时，收回已经没有会话的常驻连接", async () => {
+    const { runtime, peers, base } = fixture();
+    await runtime.prepare(adapter("a"), "a", {});
+    let finish!: () => void;
+    const gate = new Promise<void>((resolve) => {
+      finish = resolve;
+    });
+    const sessions = [];
+    const prompts: Promise<unknown>[] = [];
+    for (let index = 0; index < 3; index++) {
+      const session = await runtime.open("a");
+      await session.initialize();
+      await session.newSession("/project");
+      for (const { peer } of peers)
+        peer.handlers.set("session/prompt", async () => {
+          await gate;
+          return { stopReason: "end_turn" };
+        });
+      sessions.push(session);
+      prompts.push(session.prompt("任务"));
+      await new Promise((resolve) => setTimeout(resolve, 5));
+    }
+    expect(peers).toHaveLength(3);
     finish();
     await Promise.all(prompts);
-    await Promise.all(tasks.map((session) => runtime.release(session)));
-    expect(base.diagnostics()).toHaveLength(4);
-    expect(base.diagnostics().flatMap(({ sessions }) => sessions)).toHaveLength(
-      1,
-    );
-    await runtime.release(ordinary);
+    vi.useFakeTimers();
+    try {
+      await runtime.release(sessions[0]!);
+      await vi.advanceTimersByTimeAsync(60_000);
+      expect(base.diagnostics()).toHaveLength(2);
+      expect(peers[2]!.peer.client.isClosed).toBe(false);
+    } finally {
+      vi.useRealTimers();
+    }
+    await Promise.all(sessions.slice(1).map((item) => runtime.release(item)));
+  });
+
+  it("连接全忙时新会话分到先空出的连接，不等另一条连接上的长回复", async () => {
+    const { runtime, peers } = fixture();
+    const agent = adapter("a");
+    await runtime.prepare(agent, "a", {});
+    const gates = new Map<string, () => void>();
+    const sessions = [];
+    const prompts: Promise<unknown>[] = [];
+    for (let index = 0; index < 4; index++) {
+      const session = await runtime.open("a");
+      await session.initialize();
+      await session.newSession(`/project-${index}`);
+      for (const { peer } of peers)
+        peer.handlers.set("session/prompt", (request) => {
+          const { sessionId } = request.params as { sessionId: string };
+          return new Promise((resolve) =>
+            gates.set(sessionId, () => resolve({ stopReason: "end_turn" })),
+          );
+        });
+      sessions.push(session);
+      prompts.push(session.prompt("任务"));
+      await vi.waitFor(() => expect(gates.size).toBe(index + 1));
+    }
+    expect(peers).toHaveLength(4);
+    const [long, ...short] = sessions.map((session) => session.sessionId!);
+    let opened = false;
+    const next = runtime.open("a").then(async (session) => {
+      await session.initialize();
+      await session.newSession("/next");
+      opened = true;
+      return session;
+    });
+    await new Promise((resolve) => setTimeout(resolve, 20));
+    expect(opened).toBe(false);
+    for (const id of short) gates.get(id)!();
+    const session = await next;
+    expect(opened).toBe(true);
+    gates.get(long!)!();
+    await Promise.all(prompts);
+    await Promise.all([...sessions, session].map((item) => runtime.release(item)));
+  });
+
+  it("每条连接能并发多个请求时，全忙后任一连接腾出一个位置就分配，不等它整条空闲", async () => {
+    const { runtime, peers } = fixture();
+    const agent = { ...adapter("a"), maxConcurrentRequests: 2 };
+    await runtime.prepare(agent, "a", {});
+    const gates = new Map<string, () => void>();
+    const sessions = [];
+    const prompts: Promise<unknown>[] = [];
+    for (let index = 0; index < 8; index++) {
+      const session = await runtime.open("a");
+      await session.initialize();
+      await session.newSession(`/project-${index}`);
+      for (const { peer } of peers)
+        peer.handlers.set("session/prompt", (request) => {
+          const { sessionId } = request.params as { sessionId: string };
+          return new Promise((resolve) =>
+            gates.set(sessionId, () => resolve({ stopReason: "end_turn" })),
+          );
+        });
+      sessions.push(session);
+      prompts.push(session.prompt("任务"));
+      await vi.waitFor(() => expect(gates.size).toBe(index + 1));
+    }
+    expect(peers).toHaveLength(4);
+    let opened = false;
+    const next = runtime.open("a").then(async (session) => {
+      await session.initialize();
+      await session.newSession("/next");
+      opened = true;
+      return session;
+    });
+    await new Promise((resolve) => setTimeout(resolve, 20));
+    expect(opened).toBe(false);
+    // 只结束一轮：那条连接上另一轮还在跑，但已腾出一个位置。
+    gates.get(sessions[0]!.sessionId!)!();
+    const session = await next;
+    expect(opened).toBe(true);
+    for (const item of sessions.slice(1)) gates.get(item.sessionId!)!();
+    await Promise.all(prompts);
+    await Promise.all([...sessions, session].map((item) => runtime.release(item)));
+  });
+
+  it("位置恰好在判定全忙之后空出来时，新会话也能拿到，不会一直等下去", async () => {
+    const { runtime, peers } = fixture();
+    await runtime.prepare(adapter("a"), "a", {});
+    const gates = new Map<string, () => void>();
+    const sessions: Awaited<ReturnType<typeof runtime.open>>[] = [];
+    const prompts: Promise<unknown>[] = [];
+    const occupy = async (session: (typeof sessions)[number]) => {
+      const id = session.sessionId!;
+      gates.delete(id);
+      prompts.push(session.prompt("任务"));
+      await vi.waitFor(() => expect(gates.has(id)).toBe(true));
+    };
+    for (let index = 0; index < 4; index++) {
+      const session = await runtime.open("a");
+      await session.initialize();
+      await session.newSession(`/project-${index}`);
+      for (const { peer } of peers)
+        peer.handlers.set("session/prompt", (request) => {
+          const { sessionId } = request.params as { sessionId: string };
+          return new Promise((resolve) =>
+            gates.set(sessionId, () => resolve({ stopReason: "end_turn" })),
+          );
+        });
+      sessions.push(session);
+      await occupy(session);
+    }
+    // 逐个错开微任务，覆盖「判定全忙」到「开始等待」之间的每个时刻。
+    for (let delay = 0; delay < 40; delay++) {
+      let opened = false;
+      gates.get(sessions[0]!.sessionId!)!();
+      for (let tick = 0; tick < delay; tick++) await Promise.resolve();
+      const next = runtime.open("a").then((session) => {
+        opened = true;
+        return session;
+      });
+      await vi.waitFor(() => expect(opened, `错开 ${delay}`).toBe(true));
+      await runtime.release(await next);
+      await occupy(sessions[0]!);
+    }
+    for (const session of sessions) gates.get(session.sessionId!)!();
+    await Promise.all(prompts);
+    await Promise.all(sessions.map((item) => runtime.release(item)));
+  });
+
+  it("取消切换后马上切到另一个又取消，两次准备的连接都收回", async () => {
+    const { runtime, peers, agents } = fixture();
+    await runtime.prepare(adapter("a"), "a", {});
+    const openTransport = agents.openTransport.getMockImplementation()!;
+    let start!: () => void;
+    const started = new Promise<void>((resolve) => {
+      start = resolve;
+    });
+    agents.openTransport.mockImplementation(async (agent) => {
+      if (agent.id === "b") await started;
+      return openTransport(agent);
+    });
+    // 第一次切换取消时还没准备完，准备好以后才中止；这时第二次切换已经开始。
+    const first = runtime
+      .prepareSwitch(adapter("b"), {})
+      .then((revision) => runtime.abortSwitch(revision));
+    const second = runtime.prepareSwitch(adapter("c"), {});
+    start();
+    await first;
+    await runtime.abortSwitch(await second);
+    const alive = () =>
+      peers.filter(({ peer }) => !peer.client.isClosed).map(({ agent }) => agent);
+    await vi.waitFor(() => expect(new Set(alive())).toEqual(new Set(["a"])));
   });
 
   it("满额时不同配置等待归还租约，不启动第五个进程", async () => {
     const { runtime, peers, base } = fixture();
     await runtime.prepare(adapter("a"), "a", {});
-    const occupied = Array.from({ length: 4 }, () => runtime.open("a"));
+    const occupied = [
+      await runtime.open("a"),
+      await runtime.open("a"),
+      await runtime.openBackground(adapter("b"), {}, { background: true }),
+      await runtime.openBackground(adapter("c"), {}, { background: true }),
+    ];
     let started = false;
     const next = runtime
-      .openBackground(adapter("b"), {}, { background: true })
+      .openBackground(adapter("d"), {}, { background: true })
       .then((session) => {
         started = true;
         return session;
@@ -228,7 +514,7 @@ describe("Desktop 共享 ACP 总额度", () => {
     await runtime.release(background);
     await vi.waitFor(() =>
       expect(
-        peers.find(({ agent }) => agent === "b")!.peer.client.isClosed,
+        peers.find(({ agent }) => agent === "d")!.peer.client.isClosed,
       ).toBe(true),
     );
     await Promise.all(
@@ -250,7 +536,7 @@ describe("Desktop 共享 ACP 总额度", () => {
       peer.received.some(({ method }) => method === "session/new"),
     )!.peer;
     for (let i = 0; i < 4; i++) {
-      const ordinary = runtime.open("a");
+      const ordinary = await runtime.open("a");
       await ordinary.initialize();
       await ordinary.newSession("/ordinary");
     }
@@ -268,7 +554,7 @@ describe("Desktop 共享 ACP 总额度", () => {
     const prompt = task.prompt("保留本次任务");
     await vi.waitFor(() => expect(finish).toBeDefined());
     const revision = await runtime.prepareSwitch(adapter("b"), {});
-    expect(peers).toHaveLength(4);
+    expect(peers).toHaveLength(3);
     await runtime.commitSwitch(revision);
     runtime.setSelection("b", "b");
     expect(taskPeer.client.isClosed).toBe(false);
@@ -278,8 +564,8 @@ describe("Desktop 共享 ACP 总额度", () => {
     expect(
       taskPeer.received.filter(({ method }) => method === "session/cancel"),
     ).toHaveLength(0);
-    expect(base.diagnostics()).toHaveLength(4);
-    const foreground = runtime.open("b");
+    expect(base.diagnostics()).toHaveLength(3);
+    const foreground = await runtime.open("b");
     await foreground.initialize();
     finish({ stopReason: "end_turn" });
     await prompt;
@@ -292,15 +578,15 @@ describe("Desktop 共享 ACP 总额度", () => {
   it("同 Agent 启动参数不同不混用连接，退出时取消正在等待的准入", async () => {
     const { runtime, peers } = fixture();
     await runtime.prepare(adapter("a"), "a", { executable: "first" });
-    const all = await Promise.all(
-      Array.from({ length: 4 }, () =>
-        runtime.openBackground(
+    const all = [];
+    for (const executable of ["first", "first", "third", "fourth"])
+      all.push(
+        await runtime.openBackground(
           adapter("a"),
-          { executable: "first" },
+          { executable },
           { background: true },
         ),
-      ),
-    );
+      );
     const waiting = runtime
       .openBackground(
         adapter("a"),
@@ -319,6 +605,8 @@ describe("Desktop 共享 ACP 总额度", () => {
   it("回收失败时不归还物理额度，重试也不额外启动进程", async () => {
     const { runtime, peers, agents } = fixture();
     await runtime.prepare(adapter("a"), "a", {});
+    for (const id of ["c", "d"])
+      await runtime.openBackground(adapter(id), {}, { background: true });
     const close = vi
       .spyOn(peers[0]!.peer.client, "close")
       .mockRejectedValue(new Error("旧进程未退出"));
@@ -346,6 +634,8 @@ describe("Desktop 共享 ACP 总额度", () => {
       return transport;
     });
     await runtime.prepare(adapter("a"), "a", {});
+    for (const id of ["c", "d"])
+      await runtime.openBackground(adapter(id), {}, { background: true });
     expect(base.diagnostics()).toHaveLength(4);
     for (let i = 0; i < 2; i++)
       await expect(

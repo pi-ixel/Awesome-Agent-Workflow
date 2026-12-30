@@ -33,6 +33,10 @@ if (import.meta.env.DEV) {
     configurable: true,
     get: () => readDesktopProjectService()?.projects.workspace,
   });
+  Object.defineProperty(window, "__aawDesktopReady", {
+    configurable: true,
+    get: () => runtime.ready,
+  });
   // 归档"忙判定"排查：控制台执行 __aawRuntimeDebug() 看每个 runtime 的
   // 运行态/审批/排队/崩溃明细
   (window as unknown as Record<string, unknown>).__aawRuntimeDebug =
@@ -48,45 +52,40 @@ const runtime = startDesktopRuntime(
     appearanceRoot: document.documentElement,
   },
 );
-void runtime.ready
-  .then(({ diagnostics }) => {
-    const root = ReactDOM.createRoot(
-      document.getElementById("root") as HTMLElement,
-    );
-    let mounted: WorkbenchService | undefined;
-    let stopPublishingAppearance: (() => void) | undefined;
-    const renderWorkbench = () => {
-      const workbench = runtime.workbench;
-      if (workbench === mounted) return;
-      if (!workbench && mounted?.windowClose.getState().kind === "exiting")
-        return;
-      stopPublishingAppearance?.();
-      stopPublishingAppearance = workbench && publishWorkbenchAppearance(
-        workbench.appearance,
-      );
-      mounted = workbench;
-      root.render(
-        workbench ? (
-          <React.StrictMode>
-            <LoggerContext.Provider value={diagnostics.createLogger}>
-              <HintTooltip />
-              <workbench.Window />
-            </LoggerContext.Provider>
-          </React.StrictMode>
-        ) : null,
-      );
-    };
-    const unsubscribe = runtime.subscribeWorkbench(renderWorkbench);
-    renderWorkbench();
-    window.addEventListener("pagehide", () => stopPublishingAppearance?.(), {
-      once: true,
-    });
-    import.meta.hot?.dispose(() => {
-      unsubscribe();
-      stopPublishingAppearance?.();
-      root.unmount();
-    });
-  })
-  .catch((error: unknown) =>
-    console.error("ACP runtime startup failed", error),
+export const workbenchReady = runtime.ready.then(({ diagnostics }) => {
+  const root = ReactDOM.createRoot(
+    document.getElementById("root") as HTMLElement,
   );
+  let mounted: WorkbenchService | undefined;
+  let stopPublishingAppearance: (() => void) | undefined;
+  const renderWorkbench = () => {
+    const workbench = runtime.workbench;
+    if (workbench === mounted) return;
+    if (!workbench && mounted?.windowClose.getState().kind === "exiting")
+      return;
+    stopPublishingAppearance?.();
+    stopPublishingAppearance =
+      workbench && publishWorkbenchAppearance(workbench.appearance);
+    mounted = workbench;
+    root.render(
+      workbench ? (
+        <React.StrictMode>
+          <LoggerContext.Provider value={diagnostics.createLogger}>
+            <HintTooltip />
+            <workbench.Window />
+          </LoggerContext.Provider>
+        </React.StrictMode>
+      ) : null,
+    );
+  };
+  const unsubscribe = runtime.subscribeWorkbench(renderWorkbench);
+  renderWorkbench();
+  window.addEventListener("pagehide", () => stopPublishingAppearance?.(), {
+    once: true,
+  });
+  import.meta.hot?.dispose(() => {
+    unsubscribe();
+    stopPublishingAppearance?.();
+    root.unmount();
+  });
+});

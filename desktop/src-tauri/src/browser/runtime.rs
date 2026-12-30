@@ -7,6 +7,7 @@ use std::collections::{BTreeMap, BTreeSet};
 #[derive(Default)]
 pub struct BrowserRuntime {
     pub spaces: BTreeMap<String, BrowserSpace>,
+    pub(super) popups: super::popup::Registry,
     pub requests: BTreeMap<String, BrowserRequest>,
     pub(super) active_turns: BTreeSet<String>,
 }
@@ -38,6 +39,7 @@ impl BrowserRuntime {
             generation: 1,
             agent_active: false,
             manual_takeover: false,
+            agent_handoff: false,
             tabs: BTreeMap::new(),
         };
         self.spaces.insert(session_id.into(), space.clone());
@@ -45,6 +47,7 @@ impl BrowserRuntime {
     }
 
     pub fn invalidate_session(&mut self, session_id: &str) -> Result<BrowserSpace, String> {
+        self.popups.revoke(session_id, "CONTROL_CHANGED");
         let space = self.spaces.get_mut(session_id).ok_or("SESSION_NOT_FOUND")?;
         space.generation += 1;
         for tab in space.tabs.values_mut() {
@@ -74,6 +77,7 @@ impl BrowserRuntime {
     pub fn begin_turn(&mut self, session_id: &str) -> Result<BrowserSpace, String> {
         let space = self.spaces.get_mut(session_id).ok_or("SESSION_NOT_FOUND")?;
         space.manual_takeover = false;
+        space.agent_handoff = false;
         space.agent_active = false;
         Self::set_space_controller(space, Controller::User);
         let snapshot = space.clone();
@@ -95,7 +99,11 @@ impl BrowserRuntime {
     }
 
     pub fn end_turn(&mut self, session_id: &str) -> Result<BrowserSpace, String> {
+        self.popups.revoke(session_id, "TURN_ENDED");
         let space = self.spaces.get_mut(session_id).ok_or("SESSION_NOT_FOUND")?;
+        if space.agent_handoff {
+            space.agent_handoff = false;
+        }
         if !space.agent_active {
             return Ok(space.clone());
         }
@@ -122,11 +130,42 @@ impl BrowserRuntime {
             return Err("CONTROL_NOT_GRANTED".into());
         }
         space.agent_active = false;
+        self.popups.revoke(session_id, "USER_TAKEOVER");
         space.manual_takeover = true;
         Self::set_space_controller(space, Controller::User);
         let snapshot = space.clone();
         self.cancel_session_requests(session_id);
         Ok(snapshot)
+    }
+
+    pub fn handoff_to_user(
+        &mut self,
+        session_id: &str,
+        tab_id: &str,
+    ) -> Result<BrowserSpace, String> {
+        self.assert_agent_control(session_id, tab_id)?;
+        let generation = self.spaces[session_id].tabs[tab_id].control.generation;
+        self.user_takeover(session_id, tab_id, generation)?;
+        let space = self.spaces.get_mut(session_id).ok_or("SESSION_NOT_FOUND")?;
+        space.agent_handoff = true;
+        Ok(space.clone())
+    }
+
+    pub fn resume_agent(
+        &mut self,
+        session_id: &str,
+        generation: u64,
+    ) -> Result<BrowserSpace, String> {
+        let space = self.spaces.get_mut(session_id).ok_or("SESSION_NOT_FOUND")?;
+        if space.generation != generation {
+            return Err("STALE_GENERATION".into());
+        }
+        if !space.agent_handoff {
+            return Err("CONTROL_NOT_GRANTED".into());
+        }
+        space.agent_handoff = false;
+        space.manual_takeover = false;
+        self.begin_agent_activity(session_id)
     }
 
     pub fn assert_session_control(
@@ -147,6 +186,15 @@ impl BrowserRuntime {
     }
 
     pub fn create_tab(&mut self, session_id: &str, url: &str) -> Result<Tab, String> {
+        self.create_tab_with_preview(session_id, url, None)
+    }
+
+    pub(super) fn create_tab_with_preview(
+        &mut self,
+        session_id: &str,
+        url: &str,
+        local_preview: Option<super::preview::LocalPreview>,
+    ) -> Result<Tab, String> {
         let session_tabs = self
             .spaces
             .get(session_id)
@@ -192,6 +240,8 @@ impl BrowserRuntime {
             generation: 1,
             lifecycle: TabLifecycle::Ready,
             committed_url: Some(url.into()),
+            local_preview,
+            presentation: Default::default(),
             navigation: Default::default(),
             control: ControlLease {
                 controller,
@@ -235,6 +285,7 @@ impl BrowserRuntime {
             tab.generation += 1;
             tab.lifecycle = TabLifecycle::Ready;
             tab.navigation = Default::default();
+            tab.presentation = Default::default();
             tab.clone()
         };
         for request in self.requests.values_mut() {
@@ -250,10 +301,13 @@ impl BrowserRuntime {
     }
 
     pub fn close_tab(&mut self, session_id: &str, tab_id: &str) -> Result<Tab, String> {
+        self.popups.closed(session_id, tab_id);
         let closed = {
             let space = self.spaces.get_mut(session_id).ok_or("SESSION_NOT_FOUND")?;
             let tab = space.tabs.get_mut(tab_id).ok_or("ACCESS_DENIED")?;
             tab.lifecycle = TabLifecycle::Closed;
+            tab.local_preview = None;
+            tab.presentation = Default::default();
             tab.clone()
         };
         for request in self.requests.values_mut() {
@@ -339,6 +393,8 @@ impl BrowserRuntime {
     }
 
     pub fn close_session(&mut self, session_id: &str) -> Result<Vec<String>, String> {
+        self.popups.revoke(session_id, "SESSION_CLOSED");
+        self.popups.clear(session_id);
         let tab_ids = self
             .spaces
             .get(session_id)
@@ -386,6 +442,7 @@ impl BrowserRuntime {
     }
 
     pub fn cancel_session_requests(&mut self, session_id: &str) -> Vec<String> {
+        self.popups.revoke(session_id, "SESSION_CANCELLED");
         let mut cancelled = Vec::new();
         for request in self.requests.values_mut() {
             if request.session_id == session_id && request.status == RequestStatus::Pending {

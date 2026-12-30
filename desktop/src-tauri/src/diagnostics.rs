@@ -129,7 +129,68 @@ fn submit_delivery(
         enqueue()
     }
 }
+/// 按调用方隔离日志缺口。写盘线程只在更新计数时持锁。
+#[derive(Default, Clone)]
+pub(crate) struct DeliveryMonitor(Arc<Mutex<DeliveryGap>>);
+#[derive(Default, Clone, Copy, Serialize)]
+#[serde(rename_all = "camelCase")]
+struct DeliveryGap {
+    count: u64,
+    first_sequence: u64,
+    last_sequence: u64,
+    queue_full: u64,
+    unavailable: u64,
+    write_failed: u64,
+}
+impl DeliveryMonitor {
+    pub(crate) fn snapshot(&self) -> Value {
+        self.0.lock().map(|gap| json!(*gap)).unwrap_or_default()
+    }
+    fn lost(&self, sequence: u64, reason: &str) {
+        if let Ok(mut gap) = self.0.lock() {
+            if gap.count == 0 {
+                gap.first_sequence = sequence;
+            }
+            gap.count += 1;
+            gap.first_sequence = gap.first_sequence.min(sequence);
+            gap.last_sequence = gap.last_sequence.max(sequence);
+            match reason {
+                "queue" => gap.queue_full += 1,
+                "writer" => gap.write_failed += 1,
+                _ => gap.unavailable += 1,
+            }
+        }
+    }
+    pub(crate) fn append(
+        &self,
+        sequence: u64,
+        level: &str,
+        channel: &str,
+        message: &str,
+        context: Value,
+    ) {
+        let Ok(service) = service() else {
+            self.lost(sequence, "unavailable");
+            return;
+        };
+        let entry = Input {
+            level: level.into(),
+            channel: channel.into(),
+            message: message.into(),
+            context,
+        };
+        if service
+            .sender
+            .try_send(WriteRequest::Tracked(entry, sequence, self.clone()))
+            .is_err()
+        {
+            service.dropped.fetch_add(1, Ordering::Relaxed);
+            self.lost(sequence, "queue");
+        }
+    }
+}
 enum WriteRequest {
+    Tracked(Input, u64, DeliveryMonitor),
     Append(String, Vec<Input>),
     Raw(String, AcpRawInput),
     Flush(mpsc::Sender<()>),
@@ -317,11 +378,52 @@ impl Store {
         Ok(())
     }
 }
+#[derive(Default)]
+struct SessionRequests {
+    // The peer can use the same JSON-RPC id concurrently in the opposite direction.
+    pending: std::collections::HashMap<(String, bool, Value), String>,
+}
+
+impl SessionRequests {
+    fn resolve(&mut self, connection: &str, direction: &str, packet: &Value) -> Option<String> {
+        let direct = packet
+            .pointer("/params/sessionId")
+            .or_else(|| packet.pointer("/result/sessionId"))
+            .and_then(Value::as_str)
+            .filter(|id| !id.is_empty())
+            .map(str::to_owned);
+        let Some(id) = packet.get("id").filter(|v| v.is_number() || v.is_string()) else {
+            return direct;
+        };
+        let request = packet.get("method").is_some();
+        let key = (
+            connection.to_owned(),
+            (direction == "out") == request,
+            id.clone(),
+        );
+        let previous = self.pending.remove(&key);
+        if !request {
+            return direct.or(previous);
+        }
+        if let Some(session) = &direct {
+            if self.pending.len() >= 4096 {
+                self.pending.clear();
+            }
+            self.pending.insert(key, session.clone());
+        }
+        direct
+    }
+}
+
 pub fn start(app: &tauri::AppHandle) -> Result<(), String> {
     let root = crate::storage_location::logs_dir(app)?;
+    start_writer(root, 128)
+}
+
+pub(crate) fn start_writer(root: PathBuf, capacity: usize) -> Result<(), String> {
     let store = Arc::new(Mutex::new(Store::new(root).map_err(|e| e.to_string())?));
     let error = Arc::new(Mutex::new(None));
-    let (sender, receiver) = mpsc::sync_channel::<WriteRequest>(128);
+    let (sender, receiver) = mpsc::sync_channel::<WriteRequest>(capacity);
     let writer = store.clone();
     let writer_error = error.clone();
     SERVICE
@@ -337,8 +439,38 @@ pub fn start(app: &tauri::AppHandle) -> Result<(), String> {
         })
         .map_err(|_| "logger already started")?;
     std::thread::spawn(move || {
+        let mut requests = SessionRequests::default();
         loop {
             let result = match receiver.recv() {
+                Ok(WriteRequest::Tracked(entry, sequence, monitor)) => {
+                    let gap = monitor
+                        .0
+                        .lock()
+                        .ok()
+                        .map(|mut g| std::mem::take(&mut *g))
+                        .unwrap_or_default();
+                    let mut batch = Vec::with_capacity(2);
+                    if gap.count > 0 {
+                        batch.push(Input{level:"warn".into(),channel:entry.channel.clone(),message:"diagnostics.loss".into(),
+                            context:json!({"event":"diagnostics.loss","sessionAlias":entry.context["sessionAlias"],"loss":gap,"recoveredAt":sequence})});
+                    }
+                    batch.push(entry);
+                    let result = writer.lock().unwrap().append("native", batch);
+                    if result.is_err() {
+                        monitor.lost(sequence, "writer");
+                        if gap.count > 0
+                            && let Ok(mut g) = monitor.0.lock()
+                        {
+                            g.first_sequence = g.first_sequence.min(gap.first_sequence);
+                            g.last_sequence = g.last_sequence.max(gap.last_sequence);
+                            g.count += gap.count;
+                            g.unavailable += gap.unavailable;
+                            g.queue_full += gap.queue_full;
+                            g.write_failed += gap.write_failed;
+                        }
+                    }
+                    result
+                }
                 Ok(WriteRequest::Append(source, batch)) => {
                     writer.lock().unwrap().append(&source, batch)
                 }
@@ -360,7 +492,7 @@ pub fn start(app: &tauri::AppHandle) -> Result<(), String> {
                     let context = json!({"connectionId": record.connection_id, "direction": record.direction,
                         "capturedAt": record.at, "kind": kind,
                         "operationId": metadata.get("id").map(|id| format!("acp-{}-{}", record.connection_id, id.as_str().map(str::to_owned).unwrap_or_else(|| id.to_string()))), "requestId": metadata.get("id"),
-                        "method": metadata.get("method"), "sessionId": metadata.pointer("/params/sessionId"),
+                        "method": metadata.get("method"), "sessionId": requests.resolve(&record.connection_id, &record.direction, &metadata),
                         "bytes": record.line.len()});
 
                     let result = writer.lock().unwrap().append_impl(
@@ -393,7 +525,7 @@ pub fn start(app: &tauri::AppHandle) -> Result<(), String> {
         "info",
         "app",
         "原生日志服务已启动",
-        json!({"version": env!("CARGO_PKG_VERSION")}),
+        json!({"version": crate::desktop_version()}),
     );
     let previous_panic_hook = std::panic::take_hook();
     std::panic::set_hook(Box::new(move |info| {
@@ -571,9 +703,35 @@ pub struct Query {
     channel: Option<String>,
     text: Option<String>,
     operation: Option<String>,
+    session_id: Option<String>,
+    #[serde(default)]
+    connection_ids: Vec<String>,
+    #[serde(default)]
+    public_only: bool,
     since: Option<u64>,
 }
 fn matches(record: &Record, query: &Query) -> bool {
+    let session = record
+        .context
+        .get("sessionId")
+        .and_then(Value::as_str)
+        .filter(|s| !s.is_empty());
+    let shared =
+        session.is_none() && record.context.get("kind").and_then(Value::as_str) != Some("response");
+    if query.public_only && !shared {
+        return false;
+    }
+    if let Some(wanted) = query.session_id.as_deref() {
+        let related = shared
+            && record
+                .context
+                .get("connectionId")
+                .and_then(Value::as_str)
+                .is_some_and(|id| query.connection_ids.iter().any(|known| known == id));
+        if session != Some(wanted) && !related {
+            return false;
+        }
+    }
     query.after.is_none_or(|v| record.id > v)
         && query.before.is_none_or(|v| record.id < v)
         && query.since.is_none_or(|v| record.at >= v)
@@ -852,6 +1010,123 @@ mod tests {
     use super::*;
 
     #[test]
+    fn popup_delivery_reports_writer_failure_queue_pressure_and_recovery() {
+        // 日志服务是进程单例，隔离启动且只向本用例的临时目录写入。
+        if std::env::var_os("AAW_TEST_POPUP_LOG").is_none() {
+            let result=std::process::Command::new(std::env::current_exe().unwrap())
+                .args(["--exact","diagnostics::tests::popup_delivery_reports_writer_failure_queue_pressure_and_recovery"])
+                .env("AAW_TEST_POPUP_LOG","1").status().unwrap();
+            assert!(result.success());
+            return;
+        }
+        let tmp = tempfile::tempdir().unwrap();
+        let root = tmp.path().join("logs");
+        start_writer(root.clone(), 1).unwrap();
+        let flush = || {
+            let (tx, rx) = mpsc::channel();
+            service()
+                .unwrap()
+                .sender
+                .send(WriteRequest::Flush(tx))
+                .unwrap();
+            rx.recv_timeout(Duration::from_secs(5)).unwrap();
+        };
+        flush();
+        let monitor = DeliveryMonitor::default();
+        let append = |seq| {
+            monitor.append(
+                seq,
+                "info",
+                "browser-popup",
+                "popup.received",
+                json!({"sequence":seq,"sessionAlias":"fixture"}),
+            )
+        };
+        let moved = tmp.path().join("unavailable");
+        fs::rename(&root, &moved).unwrap();
+        append(1);
+        flush();
+        assert_eq!(monitor.snapshot()["writeFailed"], 1);
+        fs::rename(&moved, &root).unwrap();
+        append(2);
+        flush();
+        assert_eq!(monitor.snapshot()["count"], 0);
+        for sequence in 3..1027 {
+            append(sequence)
+        }
+        flush();
+        append(1027);
+        flush();
+        let log = fs::read_dir(&root)
+            .unwrap()
+            .map(|file| fs::read_to_string(file.unwrap().path()).unwrap())
+            .collect::<String>();
+        let rows = log
+            .lines()
+            .map(|s| serde_json::from_str::<Value>(s).unwrap())
+            .collect::<Vec<_>>();
+        let losses = rows
+            .iter()
+            .filter(|r| r["message"] == "diagnostics.loss")
+            .collect::<Vec<_>>();
+        assert!(
+            losses
+                .iter()
+                .any(|r| r["context"]["loss"]["writeFailed"] == 1)
+        );
+        assert!(
+            losses
+                .iter()
+                .any(|r| r["context"]["loss"]["queueFull"].as_u64().unwrap_or(0) > 0)
+        );
+        let lost: u64 = losses
+            .iter()
+            .map(|r| r["context"]["loss"]["count"].as_u64().unwrap())
+            .sum();
+        assert_eq!(
+            lost + rows
+                .iter()
+                .filter(|r| r["message"] == "popup.received")
+                .count() as u64,
+            1027
+        );
+    }
+
+    #[test]
+    fn concurrent_session_response_identity() {
+        let mut requests = SessionRequests::default();
+        for (conn, dir, session) in [
+            ("a", "out", "one"),
+            ("a", "in", "two"),
+            ("b", "out", "three"),
+        ] {
+            requests.resolve(
+                conn,
+                dir,
+                &json!({"id":1,"method":"x","params":{"sessionId":session}}),
+            );
+        }
+        for (conn, dir, session) in [
+            ("a", "out", "two"),
+            ("b", "in", "three"),
+            ("a", "in", "one"),
+        ] {
+            assert_eq!(
+                requests
+                    .resolve(conn, dir, &json!({"id":1,"error":{}}))
+                    .as_deref(),
+                Some(session)
+            );
+        }
+        assert_eq!(
+            requests
+                .resolve("a", "in", &json!({"id":2,"result":{"sessionId":"new"}}))
+                .as_deref(),
+            Some("new")
+        );
+    }
+
+    #[test]
     fn retries_reuse_the_receipt_and_rejected_batches_can_try_again() {
         let epoch = uuid::Uuid::new_v4().to_string();
         let id = |sequence| DeliveryId {
@@ -967,6 +1242,39 @@ mod tests {
             context: json!({"operationId": "op-1", "password": "never-store", "error": "Bearer private-value", "url": "https://example.com/a?token=hidden"}),
         }
     }
+    #[test]
+    fn session_query_excludes_other_sessions_and_unrelated_connections() {
+        let root = root();
+        let mut store = Store::new(root.clone()).unwrap();
+        let entries = [
+            json!({"sessionId":"one","connectionId":"shared"}),
+            json!({"sessionId":"two","connectionId":"shared"}),
+            json!({"connectionId":"shared"}),
+            json!({"connectionId":"other"}),
+            json!({"connectionId":"shared","kind":"response"}),
+            json!({"sessionId":"one"}),
+        ]
+        .into_iter()
+        .enumerate()
+        .map(|(n, context)| Input {
+            context,
+            ..input(n)
+        })
+        .collect();
+        store.append("main", entries).unwrap();
+        let query: Query =
+            serde_json::from_value(json!({"sessionId":"one","connectionIds":["shared"]})).unwrap();
+        let rows = read_records(store.files().unwrap(), &query, 500).unwrap();
+        assert_eq!(
+            rows.iter()
+                .map(|row| row.message.as_str())
+                .collect::<Vec<_>>(),
+            ["事件 0", "事件 2", "事件 5"]
+        );
+        drop(store);
+        fs::remove_dir_all(root).unwrap();
+    }
+
     #[test]
     fn persistence_restart_filter_pagination_and_redaction() {
         let root = root();

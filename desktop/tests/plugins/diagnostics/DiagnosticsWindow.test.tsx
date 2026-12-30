@@ -60,6 +60,57 @@ beforeEach(() => {
 });
 afterEach(() => vi.useRealTimers());
 
+it("filters current session and its shared connection in both query and export", async () => {
+  const snapshot = () =>
+    Promise.resolve({
+      at: Date.now(),
+      data: {
+        theme: "light",
+        memory: [],
+        memorySamplingSupported: false,
+        runtime: [
+          {
+            sessionId: "main-session",
+            sessionTitle: "修复登录问题",
+            isActive: true,
+            workspacePath: "D:/demo",
+          },
+        ],
+        connections: [
+          {
+            id: "shared",
+            state: "ready" as const,
+            probe: null,
+            sessions: ["main-session", "other"].map((id) => ({
+              id,
+              state: "ready" as const,
+              running: true,
+            })),
+          },
+        ],
+      },
+    });
+  render(<DiagnosticsWindow reader={{ ...reader, snapshot }} />);
+  const current = await screen.findByRole("button", { name: "当前会话" });
+  await waitFor(() => expect(current.hasAttribute("disabled")).toBe(false));
+  fireEvent.click(current);
+  const query: unknown = expect.objectContaining({
+    sessionId: "main-session",
+    connectionIds: ["shared"],
+  });
+  await waitFor(() =>
+    expect(invoke).toHaveBeenCalledWith("diagnostics_query", { query }),
+  );
+  save.mockResolvedValueOnce("D:/logs.jsonl");
+  fireEvent.click(screen.getByText("导出匹配日志"));
+  await waitFor(() =>
+    expect(invoke).toHaveBeenCalledWith("diagnostics_export", {
+      path: "D:/logs.jsonl",
+      query,
+    }),
+  );
+});
+
 it("保留向上翻阅的位置，滚回底部后继续跟随新日志", async () => {
   vi.useFakeTimers();
   const query = vi.fn().mockResolvedValueOnce([row]).mockResolvedValue([]);
@@ -132,10 +183,16 @@ it("读取主窗口快照，不在诊断窗口启动 Agent", async () => {
 it("资源页移除独立 JS 内存图与性能标签", async () => {
   render(<DiagnosticsWindow reader={reader} />);
   await screen.findByText("连接超时 · 90ms");
-  expect(screen.queryByRole("button", { name: "性能" })).not.toBeInTheDocument();
+  expect(
+    screen.queryByRole("button", { name: "性能" }),
+  ).not.toBeInTheDocument();
   fireEvent.click(screen.getByRole("button", { name: "资源与连接" }));
-  expect(screen.queryByRole("heading", { name: "前端 JS 内存" })).not.toBeInTheDocument();
-  expect(screen.queryByRole("heading", { name: "对话存储" })).not.toBeInTheDocument();
+  expect(
+    screen.queryByRole("heading", { name: "前端 JS 内存" }),
+  ).not.toBeInTheDocument();
+  expect(
+    screen.queryByRole("heading", { name: "对话存储" }),
+  ).not.toBeInTheDocument();
 });
 
 it("显示连接负载并通过主窗口请求测速", async () => {

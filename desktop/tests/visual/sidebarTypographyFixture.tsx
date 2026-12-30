@@ -16,7 +16,9 @@ const params = new URLSearchParams(location.search);
 const collections = params.has("collections");
 const taskEditor = params.has("task-editor");
 if (collections || taskEditor)
-  bindSecondaryWindowAppearance(document.documentElement);
+  bindSecondaryWindowAppearance(document.documentElement, {
+    theme: params.get("theme"),
+  });
 
 const scheduler = createScheduler({
   read: () => ({
@@ -89,6 +91,7 @@ if (taskEditor) {
         project={project}
         agents={agents}
         openRun={() => Promise.resolve()}
+        executors={[]}
       />
     </main>,
   );

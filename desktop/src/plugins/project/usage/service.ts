@@ -1,6 +1,10 @@
 import { createStore } from "zustand/vanilla";
 import { managedProjectStorage } from "../lifecycle/persistence.ts";
-import type { ModelInfo } from "../../../contracts/acp/protocol.ts";
+import type {
+  ModelInfo,
+  PromptUsage,
+} from "../../../contracts/agent/session.ts";
+import { nonnegativeInteger } from "../../../shared/valueGuards.ts";
 import type { StorageCategory } from "../../diagnostics/service.ts";
 import { usageModelId } from "./modelIdentity.ts";
 import {
@@ -11,6 +15,7 @@ import {
 } from "./outbox.ts";
 
 export interface UsageScope {
+  runtimeId?: string;
   workspace: string;
   agent: string;
   agentKey: string;
@@ -23,9 +28,11 @@ export interface UsageStart {
   turn: string;
   startedAt: number;
   selectedModel: string | null;
+  userMessageId?: string;
 }
 
 interface UsageTurn extends Omit<UsageStart, "selectedModel"> {
+  runtimeId?: string;
   workspace: string;
   agent: string;
   agentKey: string;
@@ -38,12 +45,16 @@ interface UsageTurn extends Omit<UsageStart, "selectedModel"> {
   input: number | null;
   output: number | null;
   total: number | null;
+  /** turn-delta 响应中的原始会话累计总量，不参与单轮模型/日期分配。 */
+  cumulativeTotal: number | null;
 }
 
 export interface UsageSnapshot {
   zone: string;
   enabledAt: number;
   today: string;
+  /** 按会话累计快照计算的总量；旧测试夹具可省略并回退到每日求和。 */
+  total?: string;
   workspaces: string[];
   days: [day: string, tokens: string, missing: number, turns?: number][];
   models: [
@@ -133,14 +144,16 @@ export function recordUsage(
   result: {
     actualModel?: string;
     status: UsageTurn["status"];
-    usage?: { inputTokens: number; outputTokens: number; totalTokens: number };
+    usage?: Partial<PromptUsage>;
+    cumulativeTotal?: number;
+    endedAt?: number;
   },
 ) {
   const session = scope.sessionId();
   if (!managedProjectStorage()?.available() || !session) return;
   const { turn, startedAt, selectedModel } = start;
-  const { actualModel, usage, status } = result;
-  const valid = (count: number) => Number.isSafeInteger(count) && count >= 0;
+  const { actualModel, usage, status, cumulativeTotal } = result;
+  const valid = nonnegativeInteger;
   const known =
     usage &&
     valid(usage.inputTokens) &&
@@ -150,11 +163,15 @@ export function recordUsage(
     workspace: scope.workspace,
     agent: scope.agent,
     agentKey: scope.agentKey,
+    ...(scope.runtimeId && { runtimeId: scope.runtimeId }),
     session,
-    turn,
+    turn:
+      scope.runtimeId && start.userMessageId
+        ? "message:" + start.userMessageId
+        : turn,
     accounting: scope.accounting ?? "turn",
     startedAt,
-    endedAt: Date.now(),
+    endedAt: result.endedAt ?? Date.now(),
     model: usageModelId(scope.agent, actualModel || selectedModel),
     modelSource: actualModel
       ? "actual"
@@ -165,6 +182,10 @@ export function recordUsage(
     input: known ? usage.inputTokens : null,
     output: known ? usage.outputTokens : null,
     total: usage && valid(usage.totalTokens) ? usage.totalTokens : null,
+    cumulativeTotal:
+      cumulativeTotal !== undefined && valid(cumulativeTotal)
+        ? cumulativeTotal
+        : null,
   };
   const entry = {
     id: crypto.randomUUID(),
@@ -222,10 +243,12 @@ export async function queryUsage(
 ) {
   const storage = managedProjectStorage();
   if (!storage?.available()) return null;
+  const filter = /^([^/]+)\/(acp|sdk|unknown)$/.exec(agent);
   return storage.request<UsageSnapshot>("usage_query", {
     ...origin,
     workspace: workspace || null,
-    agent: agent || null,
+    agent: (filter?.[1] ?? agent) || null,
+    ...(filter && { runtimeId: filter[2] }),
     days,
   });
 }

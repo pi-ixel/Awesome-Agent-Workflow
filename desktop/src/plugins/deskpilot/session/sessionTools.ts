@@ -11,6 +11,7 @@ export function createDeskPilotSessionTools(
   isEnabled: () => boolean = () => true,
   watchTurns: Context["project"]["sessions"]["watchTurns"] = () => () => {},
   onTakeover: (target: SessionTarget) => void = () => {},
+  onTarget: (target: SessionTarget) => void = () => {},
 ): SessionToolProvider {
   const logger = createLogger("deskpilot");
   return async (context) => {
@@ -21,7 +22,13 @@ export function createDeskPilotSessionTools(
     let stopWatching = () => {};
     const watch = (sessionId: string) => {
       stopWatching();
-      stopWatching = watchTurns(sessionId, (event) => {
+      const target = {
+        workspacePath: context.workspacePath,
+        agentKey: context.agentKey,
+        sessionId,
+      };
+      onTarget(target);
+      stopWatching = watchTurns(target, (event) => {
         if (event.type !== "started") return;
         void host.provision(sessionId).catch((error: unknown) => {
           logger.warn("DeskPilot 回合启动恢复失败", {

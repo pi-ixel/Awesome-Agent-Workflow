@@ -63,7 +63,7 @@ const CODES: Readonly<Record<string, Entry>> = {
   OWNER_PROCESS_EXITED: { title: "上次负责这次运行的应用进程已经退出，运行停了下来。", hint: "检查节点状态后可以继续运行。" },
   OWNER_PROCESS_STILL_ALIVE: { title: "负责这次运行的进程还在，暂时不能解除占用。" },
   SERVICE_RESTART_OWNER_EXITED: { title: "工作流服务重启时，负责这次运行的进程已经退出，运行停了下来。", hint: "检查节点状态后可以继续运行。" },
-  RUNTIME_CONFIGURATION_CHANGED: { title: "Agent 启动配置和这次运行开始时不一致。", hint: "请恢复原来的配置后继续，或重新发起运行。" },
+  RUN_AGENT_UNCONFIRMED: { title: "这次运行没有记下用的是哪个 Agent。", hint: "请点「继续运行」，确认用当前选中的 Agent 继续。" },
   RUNTIME_REQUIRES_FRESH_RUN: { title: "这次运行无法在当前版本里继续，需要重新发起。" },
   DATABASE_VERSION_UNSUPPORTED: { title: "运行记录来自更新版本的应用，当前版本无法读取。", hint: "请升级应用。" },
   // 节点执行

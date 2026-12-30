@@ -1,90 +1,91 @@
-/**
- * 从 OpsCopilot GitHub Release 下载并校验 ops-sidecar 二进制到
- * desktop/ops-sidecar/dist/ops-sidecar(.exe)。
- *
- * - 版本与期望 SHA256 锁定在 desktop/ops-sidecar/version.json；
- * - 若目标文件已存在且 SHA256 与 version.json 匹配，直接跳过下载（幂等、离线友好）；
- * - 本地开发如需从本机 OpsCopilot 源码编译，请使用 `npm run ops:build`。
- */
-import { createHash } from "node:crypto";
-import { chmod, mkdir, readFile, rename, stat, writeFile } from "node:fs/promises";
-import { join } from "node:path";
+import { spawnSync } from "node:child_process";
+import { createHash, randomUUID } from "node:crypto";
+import {
+  chmod, copyFile, mkdir, mkdtemp, readFile, realpath, rename, rm, writeFile,
+} from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 
-const root = fileURLToPath(new URL("..", import.meta.url));
-const manifestPath = join(root, "ops-sidecar", "version.json");
-const distDir = join(root, "ops-sidecar", "dist");
+const sidecarDir = fileURLToPath(new URL("../ops-sidecar/", import.meta.url));
+const dist = join(sidecarDir, "dist");
+const receipt = join(sidecarDir, ".build-receipt.json");
+const manifestBytes = await readFile(join(sidecarDir, "version.json"));
+const manifest = JSON.parse(manifestBytes);
+const patch = join(sidecarDir, manifest.patch);
+const platform = `${process.platform}-${process.arch}`;
+const target = manifest.targets[platform];
+if (!target) throw new Error(`运维 sidecar 不支持构建平台 ${platform}`);
+const filename = process.platform === "win32" ? "ops-sidecar.exe" : "ops-sidecar";
+const executable = join(dist, filename);
+const test = process.argv.includes("--test");
+const key = createHash("sha256").update(platform).update(manifestBytes)
+  .update(await readFile(patch)).digest("hex");
+const sha256 = (bytes) => createHash("sha256").update(bytes).digest("hex");
 
-const platformKey = `${process.platform}-${process.arch}`;
-const exeName = process.platform === "win32" ? "ops-sidecar.exe" : "ops-sidecar";
-const targetPath = join(distDir, exeName);
-const force = process.argv.includes("--force");
-
-async function sha256OfFile(filePath) {
-  const buf = await readFile(filePath);
-  return createHash("sha256").update(buf).digest("hex").toLowerCase();
-}
-
-const manifest = JSON.parse(await readFile(manifestPath, "utf8"));
-const asset = manifest.assets?.[platformKey];
-if (!asset?.file || !asset?.sha256) {
-  throw new Error(
-    `ops-sidecar/version.json 未配置平台 ${platformKey} 的 Release 产物。`,
-  );
-}
-const expectedSha = String(asset.sha256).trim().toLowerCase();
-
-if (!force) {
+async function hasCurrentBinary() {
   try {
-    await stat(targetPath);
-    const existingSha = await sha256OfFile(targetPath);
-    if (existingSha === expectedSha) {
-      console.log(
-        `ops-sidecar 已就绪且 SHA256 匹配（${manifest.tag}，${platformKey}），跳过下载。`,
-      );
-      process.exit(0);
-    }
-  } catch {
-    // 文件不存在，继续下载
+    const prior = JSON.parse(await readFile(receipt, "utf8"));
+    return prior.key === key && prior.sha256 === sha256(await readFile(executable));
+  } catch (error) {
+    if (error.code === "ENOENT" || error instanceof SyntaxError) return false;
+    throw error;
   }
 }
 
-const downloadUrl = `https://github.com/${manifest.repo}/releases/download/${encodeURIComponent(manifest.tag)}/${encodeURIComponent(asset.file)}`;
-console.log(`正在下载 ops-sidecar（${manifest.tag} / ${platformKey}）：${downloadUrl}`);
-
-const headers = {
-  "User-Agent": "aaw-desktop-build",
-  Accept: "application/octet-stream",
-};
-const token = process.env.OPSCOPILOT_TOKEN || process.env.GITHUB_TOKEN;
-if (token) {
-  headers.Authorization = `Bearer ${token}`;
+function run(command, args, cwd, options = {}) {
+  const result = spawnSync(command, args, { cwd, stdio: "inherit", ...options });
+  if (result.error) throw result.error;
+  if (result.status !== 0) throw new Error(`${command} 执行失败（退出码 ${result.status}）`);
+  return result.stdout;
 }
 
-const response = await fetch(downloadUrl, { headers, redirect: "follow" });
-if (!response.ok) {
-  throw new Error(
-    `下载 ops-sidecar 失败：HTTP ${response.status} ${response.statusText} (${downloadUrl})`,
-  );
+if (!test && !process.argv.includes("--force") && await hasCurrentBinary()) {
+  console.log(`运维 sidecar 已校验（${manifest.tag} + PPTX SFTP，${platform}）`);
+} else {
+  const tempRoot = await realpath(tmpdir());
+  const work = await mkdtemp(join(tempRoot, "aaw-ops-sidecar-"));
+  const installSuffix = randomUUID();
+  const candidate = join(dist, `${filename}.${installSuffix}.tmp`);
+  const receiptCandidate = `${receipt}.${installSuffix}.tmp`;
+  try {
+    const source = join(work, "source");
+    await mkdir(source);
+    const localRepo = process.env.OPSCOPILOT_REPO;
+    const repo = localRepo ? resolve(localRepo) : join(work, "upstream");
+    if (!localRepo) {
+      run("git", ["clone", "--quiet", "--filter=blob:none", "--no-checkout",
+        "--depth", "1", "--branch", manifest.tag,
+        `https://github.com/${manifest.repo}.git`, repo], work);
+      const head = run("git", ["rev-parse", "HEAD"], repo,
+        { encoding: "utf8", stdio: ["ignore", "pipe", "inherit"] }).trim();
+      if (head !== manifest.commit) throw new Error("OpsCopilot 标签提交与锁定值不符");
+    }
+    const archive = join(work, "source.tar");
+    run("git", ["archive", "--format=tar", `--output=${archive}`, manifest.commit,
+      "go.mod", "go.sum", "cmd/ops-sidecar", "pkg", "internal"], repo);
+    run("tar", ["-xf", archive, "-C", source], work);
+    run("git", ["apply", "--ignore-space-change", patch], source);
+    const env = { ...process.env, GOTOOLCHAIN: manifest.goToolchain,
+      CGO_ENABLED: "0", GOOS: target.os, GOARCH: target.arch };
+    if (test) {
+      run("go", ["test", "-mod=readonly", "-trimpath", "-buildvcs=false", "./pkg/opssidecar"], source, { env });
+    }
+    const binary = join(work, filename);
+    run("go", ["build", "-mod=readonly", "-trimpath", "-buildvcs=false",
+      "-ldflags", "-s -w", "-o", binary, "./cmd/ops-sidecar"], source, { env });
+    await mkdir(dist, { recursive: true });
+    await copyFile(binary, candidate);
+    if (process.platform !== "win32") await chmod(candidate, 0o755);
+    const digest = sha256(await readFile(candidate));
+    await writeFile(receiptCandidate, JSON.stringify({ key, sha256: digest }) + "\n");
+    await rename(candidate, executable);
+    await rename(receiptCandidate, receipt);
+    console.log(`运维 sidecar 已构建（${manifest.commit}，${platform}，SHA256 ${digest}）`);
+  } finally {
+    await rm(candidate, { force: true });
+    await rm(receiptCandidate, { force: true });
+    if (dirname(await realpath(work)) === tempRoot)
+      await rm(work, { recursive: true, force: true });
+  }
 }
-
-const bytes = Buffer.from(await response.arrayBuffer());
-const actualSha = createHash("sha256").update(bytes).digest("hex").toLowerCase();
-if (actualSha !== expectedSha) {
-  throw new Error(
-    `ops-sidecar SHA256 校验失败：期望 ${expectedSha}，实际 ${actualSha}`,
-  );
-}
-
-await mkdir(distDir, { recursive: true });
-const tmpPath = `${targetPath}.download`;
-await writeFile(tmpPath, bytes);
-if (process.platform !== "win32") {
-  await chmod(tmpPath, 0o755);
-}
-await rename(tmpPath, targetPath);
-
-const sizeMb = (bytes.length / 1024 / 1024).toFixed(1);
-console.log(
-  `ops-sidecar 已下载并校验通过（${sizeMb} MB，${manifest.tag}）→ ${targetPath}`,
-);

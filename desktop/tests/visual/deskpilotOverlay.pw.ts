@@ -149,11 +149,11 @@ test("DP-O-09：处理中的接管按钮禁止重复提交", async ({ page }) =>
   await page.locator("#takeover").dblclick();
 
   const takeoverCalls = (await calls(page)).filter(
-    (call) => call.command === "deskpilot_takeover",
+    (call) => call.command === "deskpilot_takeover_active",
   );
   expect.soft(takeoverCalls).toHaveLength(1);
   await expect.soft(page.locator("#takeover")).toBeDisabled();
-  expect(takeoverCalls[0]?.args).toEqual({ sessionId: "session-a" });
+  expect(takeoverCalls[0]?.args).toEqual({});
   await page.evaluate(() =>
     (
       window as typeof window & {
@@ -175,15 +175,15 @@ test("DP-O-09：页面 Escape 与按钮使用同一接管入口", async ({ page 
     .poll(
       async () =>
         (await calls(page)).filter(
-          (call) => call.command === "deskpilot_takeover",
+          (call) => call.command === "deskpilot_takeover_active",
         ).length,
     )
     .toBe(1);
   const takeoverCalls = (await calls(page)).filter(
-    (call) => call.command === "deskpilot_takeover",
+    (call) => call.command === "deskpilot_takeover_active",
   );
   expect(takeoverCalls).toHaveLength(1);
-  expect(takeoverCalls[0]?.args).toEqual({ sessionId: "session-a" });
+  expect(takeoverCalls[0]?.args).toEqual({});
 });
 
 for (const mode of ["structured", "physical"] as const) {

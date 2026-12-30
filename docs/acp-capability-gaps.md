@@ -12,7 +12,6 @@
 | 客户端文件读取 / 写入 | `initialize` 明确声明 `fs.readTextFile=false`、`fs.writeTextFile=false`；没有对应反向请求处理器 | Agent 不能通过 ACP 请求客户端读写文件；现有文件面板、Agent 自行访问磁盘不等于实现此能力 | 明确路径访问边界、未保存编辑内容的处理和写入冲突策略 |
 | 客户端托管终端 | 未声明 terminal 能力，也没有 `terminal/*` 反向请求处理器 | Agent 不能通过 ACP 创建、读取、等待或释放客户端终端；现有终端面板不等于协议终端 | 实现完整终端生命周期、权限、取消与进程清理 |
 | URL elicitation | 仅声明并处理 form；URL 等不支持的模式在现有表单处理入口返回 decline | 不能完成 Agent 发起的 URL 授权或外部确认流程 | 单独实现 URL 模式的交互和生命周期；不可把它伪装成普通表单 |
-| 会话分叉 | 未实现 `session/fork` 调用和对应 UI | 无协议级“从现有会话分叉”功能 | Agent 声明相应能力；客户端维护新会话身份及原会话状态 |
 | 无历史重放恢复 | 未实现 `session/resume`；当前恢复使用 `session/load` 路径 | 没有 resume 这条无需历史重放的恢复方式；不表示现有断线恢复没有实现 | Agent 声明 resume 能力，并明确与 load 的选择及本地历史一致性 |
 | 服务端会话删除 | 未实现 `session/delete` | 本地归档只隐藏入口，不会删除 Agent 服务端会话 | Agent 声明相应能力，另行设计删除确认和本地记录处理 |
 | 会话 MCP 配置注入 | `session/new`、`session/load` 固定发送 `mcpServers: []` | 不能由 Desktop 为会话指定 MCP 服务；Agent 自己配置的 MCP 不受此结论影响 | 增加配置来源、支持的传输形式及会话建立参数 |

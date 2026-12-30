@@ -17,6 +17,11 @@ const focusableSelector =
 
 const panelSizes = {
   default: "max-h-[85vh] max-w-lg overflow-y-auto",
+  dialog: "max-h-[calc(100dvh-2rem)] max-w-lg overflow-y-auto",
+  globalSearch: "flex max-h-[min(30rem,100%)] max-w-[560px] flex-col overflow-hidden",
+  globalPreview: "flex h-full max-h-[30rem] max-w-[57.5rem] flex-col overflow-hidden",
+  fileSearch: "flex h-[min(30rem,calc(100dvh-2rem))] max-w-[57.5rem] flex-col overflow-hidden",
+  anchoredDialog: "max-h-full max-w-lg overflow-y-auto",
   settings:
     "flex h-[min(800px,calc(100dvh-32px))] max-w-[960px] min-h-0 flex-col overflow-hidden",
   form: "flex max-h-[calc(100dvh-32px)] max-w-2xl min-h-0 flex-col overflow-hidden",
@@ -31,6 +36,12 @@ const panelSizes = {
 const centeredScrim = "items-center bg-scrim p-4";
 const backdropClasses = {
   default: "items-center bg-overlay-shade/60 p-4",
+  dialog: "items-center bg-overlay-shade/30 p-4",
+  // 为最长页签预留约 28rem，内容收短时标题与页签保持原位。
+  anchoredDialog: "items-start bg-overlay-shade/30 px-4 pb-4 pt-[max(1rem,calc(50dvh-14rem))]",
+  globalSearch: "items-start px-4 pb-4 pt-[clamp(1rem,15dvh,9rem)]",
+  globalPreview: "items-start px-4 pb-4 pt-[clamp(1rem,15dvh,9rem)]",
+  fileSearch: "items-center bg-overlay-shade/30 p-4",
   settings: centeredScrim,
   form: centeredScrim,
   preview: "items-center bg-overlay-shade/60 p-4 backdrop-blur-sm",
@@ -85,7 +96,11 @@ export function ModalShell({
   useEffect(() => {
     const id = Symbol();
     activeModals.set(id, priority);
-    const previous = opener.current;
+    // 确认框被进度弹窗替换时，确认框的按钮已卸载，使用它刚归还的焦点。
+    const focused = document.activeElement;
+    const previous = opener.current?.isConnected
+      ? opener.current
+      : focused instanceof HTMLElement ? focused : null;
     const isTop = () =>
       [...activeModals.entries()].sort((a, b) => a[1] - b[1]).at(-1)?.[0] ===
       id;
@@ -188,6 +203,7 @@ export function ModalShell({
       >
         <div
           ref={card}
+          data-glass-layer={isGallery ? undefined : "floating"}
           tabIndex={-1}
           role={role}
           aria-modal={isLocal ? undefined : true}

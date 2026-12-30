@@ -1,0 +1,28 @@
+[package]
+name = "desktop-java-g1"
+edition = "2024"
+version = "0.0.0"
+publish = false
+
+[dependencies]
+toml = "0.9"
+hyper-lsp-core = { git = "https://github.com/Hok1/hyper-lsp-core", rev = "681feb2456226bc662d0d20cd92365472fd4ef07", default-features = false, features = ["sqlite"] }
+hyper-java-lsp = { git = "https://github.com/Hok1/hyper-java-lsp", rev = "edc08380968e141bb31cb3f7650275e26f222d8e", default-features = false, features = ["persistent"] }
+hyper-web-lsp = { git = "https://github.com/Hok1/hyper-web-lsp", rev = "834063986575acf802dc29de9a6d02642c039aea", default-features = false, features = ["persistent"] }
+hyper-rust-lsp = { git = "https://github.com/Hok1/hyper-rust-lsp", rev = "9775f2c31e81d8e71c5effd27854ac8d0392d2c6", default-features = false, features = ["sqlite"] }
+serde_json = "1"
+serde = { version = "1", features = ["derive"] }
+sha2 = "0.10"
+url = "2"
+
+[target.'cfg(unix)'.dependencies]
+rustix = { version = "1", features = ["fs"] }
+
+[target.'cfg(windows)'.dependencies]
+windows-sys = { version = "0.61", features = ["Win32_Foundation", "Win32_Storage_FileSystem"] }
+
+[dev-dependencies]
+tempfile = "3"
+
+[target.'cfg(windows)'.dev-dependencies]
+rusqlite = { version = "0.37", features = ["bundled"] }

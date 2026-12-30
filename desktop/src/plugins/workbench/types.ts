@@ -1,11 +1,15 @@
+import type { FeedbackMessage } from "../../shared/ui/feedback.ts";
+import type { WorkbenchService } from "./service.ts";
 import type { PanelTab, RightPanelState, WorkbenchUiState } from "./layout/types.ts";
 import type { ComponentType, ReactNode } from "react";
 import type { ContextMenuEntry } from "../../shared/ui/ContextMenu.tsx";
 import type { Language } from "../../shared/i18n.ts";
 import type { ReadonlySnapshot } from "../../shared/state/readonlySnapshot.ts";
+import type { MarkdownCodeRenderer } from "../../shared/ui/markdown/codeRenderers.ts";
 
 export interface WorkbenchAppearancePreferences {
   readonly theme: "dark" | "warm";
+  readonly glassEnabled: boolean;
   readonly language: Language;
   readonly uiFontSize: number;
   readonly fileTreePosition: "left" | "right";
@@ -15,22 +19,33 @@ export interface WorkbenchAppearance {
   getSnapshot: () => WorkbenchAppearancePreferences;
   subscribe: (listener: () => void) => () => void;
   setTheme(theme: WorkbenchAppearancePreferences["theme"]): void;
+  setGlassEnabled(enabled: boolean): void;
   setLanguage(language: Language): void;
   setUiFontSize(px: number): void;
   setFileTreePosition(position: WorkbenchAppearancePreferences["fileTreePosition"]): void;
   reset(): void;
 }
 
-export type ExitReason = "window" | "update";
+export type ExitReason = "window" | "update" | "idle-update";
 
 export interface ExitParticipant {
   readonly id: string;
   describeWork?(reason: ExitReason): string | null;
+  subscribeWork?(listener: () => void): () => void;
+  beforeUpdateHandoff?(version: string, startedAt: number): () => void;
+  checkpoint?(): void | Promise<void>;
+  flushForUpdate?(): void | Promise<void>;
   check?(): boolean | Promise<boolean>;
   prepare?(reason: ExitReason, force: boolean): void | Promise<void>;
 }
 
 export type ExitRequest =
+  | {
+      readonly reason: "idle-update";
+      readonly version: string;
+      prepareUpdate(): Promise<void>;
+      handoff(): Promise<void>;
+    }
   | {
       readonly reason: "window";
       readonly force: boolean;
@@ -45,6 +60,7 @@ export type ExitRequest =
 
 export interface WorkbenchExit {
   registerExit(participant: ExitParticipant): () => void;
+  subscribeExitWork?(listener: () => void): () => void;
   getExitWork(reason: ExitReason): readonly string[];
   hasExitWork(reason: ExitReason): boolean;
   requestExit(request: ExitRequest): Promise<boolean>;
@@ -69,7 +85,11 @@ export interface WorkbenchWindowChrome extends ReadonlySnapshot<boolean> {
 export interface NavigationCheck {
   pending(): boolean;
   confirm(): Promise<boolean>;
-  guard(action: () => void, project?: string): boolean;
+  guard(
+    action: () => void,
+    project?: string,
+    closing?: { project: string; tabs: readonly PanelTab[]; remaining: readonly PanelTab[] },
+  ): boolean;
 }
 
 export interface WorkbenchNavigationGuard extends NavigationCheck {
@@ -86,13 +106,13 @@ export interface WorkbenchLayout {
 
 /** Startup inputs for reading and writing the historical flat panel format. */
 export interface PanelLayoutCompatibility {
-  readonly tabs: readonly (
+  readonly tabs: readonly ({readonly transient?: readonly string[]} & (
     | { readonly kind: string; readonly singleton: true }
     | {
         readonly kind: string;
         readonly validate: (fields: Readonly<Record<string, unknown>>) => boolean;
       }
-  )[];
+  ))[];
   readonly toolView?: {
     readonly id: string;
     readonly read: (panel: Readonly<Record<string, unknown>>) => string | undefined;
@@ -111,16 +131,12 @@ export interface WorkspaceGateProps {
   }>;
 }
 
-export interface StartupWait {
-  readonly timeoutMs: number;
-  readonly isReady: () => boolean;
-  readonly subscribe: (listener: () => void) => () => void;
-}
-
 export interface SidebarFooterProps {
   readonly badge?: {
     readonly tooltip: string;
+    readonly name?: string;
     readonly avatar: string;
+    readonly avatarUrl?: string;
   };
   readonly menuEntries?: readonly ContextMenuEntry[];
 }
@@ -129,7 +145,7 @@ export interface PanelViewProps extends ProjectViewProps {
   readonly project: string;
   readonly tab: PanelTab | undefined;
   readonly visible: boolean;
-  openPath: (path: string, line?: number) => void;
+  openPath: (path: string, line?: number, anchor?: HTMLElement) => void;
 }
 
 export interface WorkbenchLauncher {
@@ -140,12 +156,22 @@ export interface WorkbenchLauncher {
 }
 
 export interface PanelLauncher extends WorkbenchLauncher {
+  /** Global launchers may establish their own workspace/session before navigation. */
+  prepareGlobalOpen?(): Promise<string | null>;
   readonly searchHint?: string;
+  readonly availability?: {
+    subscribe(this: void, listener: () => void): () => void;
+    available(project: string): boolean;
+  };
   readonly hideWhenOpen?: boolean;
   open?(project: string): void;
 }
 
 export interface PanelTabPresentation {
+  readonly menuActions?: (
+    project: string,
+    notify?: (message: FeedbackMessage) => void,
+  ) => readonly ContextMenuEntry[];
   readonly title: string;
   readonly tooltip?: string;
   readonly searchHint?: string;
@@ -170,7 +196,7 @@ export interface WorkbenchContributions {
   headers: {
     id: string;
     View: ComponentType<{ readonly project: string }>;
-    Banner?: ComponentType<{ readonly project: string }>;
+    Banner?: ComponentType<HeaderBannerProps>;
   };
   collapsedHeaderActions: { id: string; View: ComponentType<ProjectViewProps> };
   exitDetails: { id: string; View: ComponentType };
@@ -187,30 +213,42 @@ export interface WorkbenchContributions {
     };
     WorkArea?: ComponentType<{ readonly project: string | null }>;
     Icon: ComponentType<{ className?: string }>;
+    hoverIconSrc?: string;
     View: ComponentType<{ readonly project: string | null }>;
   };
   accessGates: { id: string; View: ComponentType<WorkspaceGateProps> };
-  activityRailActions: { id: string; View: ComponentType };
+  activityRailActions: {
+    id: string;
+    order?: number;
+    /** 带额度的入口接管用量按钮，保留跳转到通用使用统计的能力。 */
+    providesUsage?: boolean;
+    View: ComponentType<{ readonly openUsage?: () => void }>;
+  };
   sidebarFooters: {
     id: string;
     View: ComponentType<{ Footer: ComponentType<SidebarFooterProps> }>;
   };
-  startup: { id: string; capture(): StartupWait | undefined };
+  startup: { id: string; shouldPlay(): boolean };
   about: { id: string; label: string; Value: ComponentType };
   panels: {
     id: string;
     View: ComponentType<PanelViewProps>;
-    keepMounted?: boolean;
+    keepMounted?: boolean | "while-open";
     key?(identity: Pick<PanelViewProps, "project" | "tab">): string;
     launcher?: PanelLauncher;
     present?(tab: PanelTab): PanelTabPresentation | undefined;
   };
-  overlays: { id: string; scope: "sidebar" | "workspace" | "window"; View: ComponentType };
+  overlays: {
+    id: string;
+    scope: "sidebar" | "workspace" | "window";
+    View: ComponentType<{ readonly collapsed?: boolean }>;
+  };
   headerIndicators: { id: string; View: ComponentType<{ readonly compact: boolean }> };
+  rightHeaderIndicators: { id: string; View: ComponentType };
   helpItems: {
     id: string;
     label: string;
-    Icon?: ComponentType<{ className?: string }>;
+    Icon: ComponentType<{ className?: string }>;
     run(this: void): void;
   };
   docks: {
@@ -229,10 +267,31 @@ export interface WorkbenchContributions {
     layoutClass?: string;
   };
   settingsReset: { id: string; label: string; reset(): void };
+  /** 按实际目标声明打开方式。supports 只匹配元数据，不读取文件。 */
   pathResolvers: {
     id: string;
-    resolve(path: string, line?: number): Promise<PanelTab>;
+    label: string;
+    Icon?: ComponentType<{ className?: string }>;
+    supports(target: NavigationTarget): boolean;
+    resolve(target: NavigationTarget, project: string, line?: number): PanelTab | Promise<void>;
   };
+  /** 本机及远程文件系统共用同一元数据入口，打开方式可登记多个。 */
+  pathInspectors: {
+    id: "filesystem";
+    inspect(path: string): Promise<NavigationTarget>;
+  };
+  pathScopes: {
+    id: string;
+    associatedRoot(project: string, path: string): string | undefined;
+    connectionKey?(project: string): string | undefined;
+  };
+  /** 按语言接管 Markdown 围栏代码块的渲染（如 ```visual 讲解图）。 */
+  markdownCodeRenderers: MarkdownCodeRenderer;
+}
+
+export interface NavigationTarget {
+  readonly kind: "file" | "directory" | "url";
+  readonly path: string;
 }
 
 export type WorkbenchSlot = keyof WorkbenchContributions;
@@ -241,3 +300,8 @@ export type WorkbenchSnapshot = {
 };
 
 export type { PageActivation, PanelTab, ProjectPanel, RightPanelState, WorkbenchUiState } from "./layout/types.ts";
+
+export interface HeaderBannerProps {
+  readonly project: string;
+  readonly feedback?: Pick<WorkbenchService, "showToast" | "toasts" | "dismissToast">;
+}

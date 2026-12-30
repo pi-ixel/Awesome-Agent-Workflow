@@ -28,6 +28,7 @@ import {
   resolveSsoLoginUrl,
   createAccount,
 } from "../../../src/plugins/account/identity/account.ts";
+import { accountToolLibraryOwner } from "../../../src/plugins/account/service.ts";
 
 import { webviewStorage } from "../../../src/plugins/host/storage/storage.ts";
 
@@ -59,6 +60,131 @@ beforeEach(() => {
 });
 
 afterEach(() => account.dispose());
+
+describe("启动时刷新 W3 资料", () => {
+  async function restoreLegacyAccount(storage = webviewStorage) {
+    await account.dispose();
+    enableDevSso();
+    localStorage.setItem(storageKey, JSON.stringify({
+      version: 1,
+      user: {
+        id: "previous-w3-account",
+        name: "上次显示名",
+        displayName: "上次显示名",
+        employeeId: "00123456",
+        source: "sso",
+        loggedInAt: "2026-01-01T00:00:00.000Z",
+      },
+    }));
+    account = createAccount(demoHost, storage);
+  }
+
+  it("只静默校验一次，切换已验证的账号并保持工具库目录", async () => {
+    await restoreLegacyAccount();
+    const open = vi.spyOn(demoHost, "ssoOpenLogin");
+    const poll = vi.spyOn(demoHost, "ssoPollLogin");
+    try {
+      demoHost.scriptSsoLoginPoll([{
+        windowClosed: false,
+        fetched: {
+          status: 200,
+          body: '{"uid":"new-w3-account","displayNameCN":"新显示名","employeeNumber":"00234567"}',
+          verifiedSubject: "new-w3-account",
+        },
+      }]);
+      await expect(account.refreshSsoProfile()).resolves.toMatchObject({
+        id: "new-w3-account",
+        displayName: "新显示名",
+      });
+      await account.refreshSsoProfile();
+      expect(open).toHaveBeenCalledExactlyOnceWith("https://login.internal/login1", expect.any(String), true);
+      expect(poll).toHaveBeenCalledOnce();
+      expect(account.state.getState().profileCheckedAt).toBeTypeOf("number");
+      expect(accountToolLibraryOwner(account.state.getState())).toBe("previous-w3-account");
+      expect(parsePersistedAuth(localStorage.getItem(storageKey))).toMatchObject({
+        user: { id: "new-w3-account" },
+        toolLibraryOwner: "previous-w3-account",
+      });
+    } finally {
+      open.mockRestore();
+      poll.mockRestore();
+    }
+  });
+
+  it("过期会话沿用旧姓名，工具库指针保存失败后下次启动重试", async () => {
+    await restoreLegacyAccount({
+      ...webviewStorage,
+      setItem(key, value) {
+        if (key === storageKey) throw new Error("只读目录");
+        webviewStorage.setItem(key, value);
+      },
+    });
+    demoHost.scriptSsoLoginPoll([fetchedWire(401, "{}")]);
+    await expect(account.refreshSsoProfile()).resolves.toBeUndefined();
+    expect(account.state.getState()).toMatchObject({
+      currentUser: { id: "previous-w3-account", displayName: "上次显示名" },
+      ssoError: null,
+      toolLibrarySaveFailed: true,
+    });
+    expect(account.state.getState().profileCheckedAt).toBeUndefined();
+    expect(parsePersistedAuth(localStorage.getItem(storageKey)).toolLibraryOwner).toBeUndefined();
+    await account.dispose();
+    account = createAccount(demoHost, webviewStorage);
+    await vi.waitFor(() => expect(parsePersistedAuth(localStorage.getItem(storageKey)).toolLibraryOwner).toBe("previous-w3-account"));
+    expect(account.state.getState().toolLibrarySaveFailed).toBeUndefined();
+  });
+
+  it("退出后关闭尚在创建的后台登录窗口", async () => {
+    await restoreLegacyAccount();
+    let finishOpening!: () => void;
+    const opening = new Promise<void>((resolve) => {
+      finishOpening = resolve;
+    });
+    const open = vi.spyOn(demoHost, "ssoOpenLogin").mockReturnValue(opening);
+    const close = vi.spyOn(demoHost, "ssoCloseLogin");
+    const poll = vi.spyOn(demoHost, "ssoPollLogin");
+    try {
+      const refresh = account.refreshSsoProfile();
+      const id = open.mock.calls[0]![1];
+      await account.logout();
+      await refresh;
+      expect(close).toHaveBeenCalledExactlyOnceWith(id);
+      finishOpening();
+      await vi.waitFor(() => expect(close).toHaveBeenNthCalledWith(2, id));
+      expect(poll).not.toHaveBeenCalled();
+    } finally {
+      open.mockRestore();
+      close.mockRestore();
+      poll.mockRestore();
+    }
+  });
+
+  it("迁移登记尚在写入时退出，旧身份不能被重新写回", async () => {
+    let finish!: () => void;
+    const writing = new Promise<void>((resolve) => { finish = resolve; });
+    const confirmedWrite = vi.fn(async (key: string, value: string) => {
+      await writing;
+      webviewStorage.setItem(key, value);
+    });
+    await restoreLegacyAccount({
+      ...webviewStorage,
+      setConfigurationItem: confirmedWrite,
+      managed: {
+        ...webviewStorage.managed!,
+        available: () => true,
+        flushConfiguration: () => writing,
+      },
+    });
+    await account.logout({ websiteDataCleared: true });
+    finish();
+    await writing;
+    expect(confirmedWrite).not.toHaveBeenCalled();
+    expect(parsePersistedAuth(localStorage.getItem(storageKey))).toEqual({
+      user: null,
+      toolLibraryOwner: "previous-w3-account",
+    });
+  });
+});
 
 describe("SSO 端点解析", () => {
   it("内置端点为空且无自验通道：未配置；写入自验通道后生效", () => {
@@ -129,6 +255,25 @@ describe("SSO 登录", () => {
     // 隐藏窗开了 1 次（静默探测）；首询即拿到 200，无需唤起第二次
     expect(openSpy).toHaveBeenCalledTimes(1);
     openSpy.mockRestore();
+  });
+
+  it("用原生已校验的 W3 主体作为当前账号 ID", async () => {
+    enableDevSso();
+    demoHost.scriptSsoLoginPoll([
+      {
+        windowClosed: false,
+        fetched: {
+          status: 200,
+          body: '{"data":{"uid":"w3-user","userId":"legacy-alias","givenName":"张三"}}',
+          verifiedSubject: "w3-user",
+        },
+      },
+    ]);
+    await expect(account.loginWithSso()).resolves.toBe(true);
+    expect(account.state.getState().currentUser).toMatchObject({
+      id: "w3-user",
+      name: "张三",
+    });
   });
 
   it("cookie 未落地 → 唤起登录窗 → 落地后成功（轮询间隔由假时钟推进）", async () => {
@@ -314,12 +459,12 @@ describe("手动身份登录", () => {
     expect(persisted.user?.source).toBe("dev");
   });
 
-  it("同一工号永远同一个内部 ID；不同工号互不相同", () => {
+  it("同一工号永远同一个内部 ID；不同工号互不相同", async () => {
     const first = account.loginAsDev({
       name: "张三",
       employeeId: "100001",
     });
-    account.logout();
+    await account.logout();
     const again = account.loginAsDev({
       name: "张三",
       employeeId: "100001",
@@ -359,11 +504,58 @@ describe("手动身份登录", () => {
 });
 
 describe("持久化与恢复", () => {
-  it("退出登录：身份清空，内部 ID 映射保留", () => {
+  it("清理 W3 失败时保留当前账号并允许重试", async () => {
+    enableDevSso();
+    account.loginAsDev({ name: "张三", employeeId: "100001" });
+    const clear = vi.spyOn(demoHost, "ssoClearCookies").mockRejectedValueOnce(new Error("清理失败"));
+    await expect(account.logout()).rejects.toThrow("清理失败");
+    expect(account.state.getState().currentUser?.employeeId).toBe("100001");
+    await account.logout();
+    expect(account.state.getState().currentUser).toBeNull();
+    expect(clear).toHaveBeenCalledTimes(2);
+  });
+
+  it("浏览器注销同一个企业账号后清除本地身份", async () => {
+    await account.dispose();
+    enableDevSso();
+    let signOut!: (subject: string) => void;
+    const unlisten = vi.fn();
+    const clear = vi.fn().mockResolvedValue(undefined);
+    account = createAccount(
+      {
+        ...demoHost,
+        ssoClearCookies: clear,
+        listenForW3SignOut(receive) {
+          signOut = receive;
+          return Promise.resolve(unlisten);
+        },
+      },
+      webviewStorage,
+    );
+    demoHost.scriptSsoLoginPoll([
+      fetchedWire(200, '{"uid":"enterprise-user"}'),
+    ]);
+    await expect(account.loginWithSso()).resolves.toBe(true);
+    signOut("another-user");
+    expect(account.state.getState().currentUser?.id).toBe("enterprise-user");
+    signOut("enterprise-user");
+    await vi.waitFor(() =>
+      expect(account.state.getState().currentUser).toBeNull(),
+    );
+    expect(parsePersistedAuth(window.localStorage.getItem(storageKey))).toEqual({
+      user: null,
+      toolLibraryOwner: "enterprise-user",
+    });
+    expect(clear).not.toHaveBeenCalled();
+    await account.dispose();
+    expect(unlisten).toHaveBeenCalledOnce();
+  });
+
+  it("退出登录：身份清空，内部 ID 映射保留", async () => {
     account.loginAsDev({ name: "张三", employeeId: "100001" });
     const uuid = getDevUuidFor("100001", webviewStorage);
 
-    account.logout();
+    await account.logout();
     expect(account.state.getState().currentUser).toBeNull();
     const persisted = parsePersistedAuth(
       window.localStorage.getItem(storageKey),

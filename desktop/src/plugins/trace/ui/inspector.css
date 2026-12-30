@@ -1,0 +1,58 @@
+.trace-canvas {
+  background-color: color-mix(
+    in srgb,
+    var(--color-info-bg) 11%,
+    var(--color-base)
+  );
+}
+
+.trace-step-rail {
+  position: relative;
+  padding-inline-start: 1.75rem;
+}
+
+.trace-step-rail::before {
+  position: absolute;
+  inset-block: 1.55rem;
+  inset-inline-start: 0.625rem;
+  width: 1px;
+  background: var(--color-line);
+  content: "";
+}
+
+.trace-step-row {
+  position: relative;
+}
+
+.trace-step-mark {
+  position: absolute;
+  inset-block-start: 0.875rem;
+  inset-inline-start: -1.75rem;
+  display: grid;
+  width: 1.25rem;
+  height: 1.25rem;
+  place-items: center;
+  border-radius: var(--radius-control);
+}
+
+.trace-agent-mark {
+  background: color-mix(
+    in srgb,
+    var(--color-subagent-purple) 12%,
+    var(--color-surface)
+  );
+}
+
+.trace-inspector .trace-lane {
+  display: grid;
+  grid-template-columns: minmax(0, 1.1fr) minmax(0, 1fr) minmax(3rem, auto);
+}
+
+.trace-output p,
+.trace-output li {
+  line-height: 1.7;
+}
+
+.trace-output li + li {
+  margin-top: 0.35rem;
+}

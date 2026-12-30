@@ -40,6 +40,12 @@ export function createAnnotationEditing(
     drafts.getState().drafts[scope]?.annotations ?? emptyAnnotationDraft.annotations;
   const noSubscription = () => {};
   const editor: ProjectAnnotationEditor = {
+    activeScope(project) {
+      const { activePath } = workspace.getState();
+      const { openingSessionId } = session.getState();
+      if (!active || !activePath || openingSessionId || pathKey(activePath) !== pathKey(project)) return;
+      return scopeOf(contextFor(project).target);
+    },
     current: (project) => active ? contextFor(project).target : undefined,
     subscribeTarget(listener) {
       if (!active) return noSubscription;
@@ -49,7 +55,7 @@ export function createAnnotationEditing(
       const unlistenSession = session.subscribe((state, previous) => {
         if (
           active &&
-          (state.agentKey !== previous.agentKey ||
+          (state.agentKey !== previous.agentKey || state.openingSessionId !== previous.openingSessionId ||
             (state.openingSessionId ?? state.activeSessionId) !==
               (previous.openingSessionId ?? previous.activeSessionId))
         ) listener();

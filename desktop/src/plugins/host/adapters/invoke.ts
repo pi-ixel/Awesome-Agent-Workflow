@@ -6,7 +6,7 @@ import {
 import { createLogger, type Logger } from "../../../shared/logging/logger.ts";
 import type { ExitDiagnostics } from "../types.ts";
 const noisy =
-  /^(acp_stdin_write|pty_write|pty_resize|update_status|panel_stat|panel_watch|panel_unwatch|path_exists|list_dir_names|read_text_file)$/;
+  /^(acp_stdin_write|pty_write|pty_resize|update_status|panel_window|panel_stat|panel_watch|panel_unwatch|path_exists|list_dir_names|read_text_file)$/;
 /** Log operation metadata only; arguments/results can contain user files and credentials. */
 async function invokeWithLogger<T>(
   logger: Logger,

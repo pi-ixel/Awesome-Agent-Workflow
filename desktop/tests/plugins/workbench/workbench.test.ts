@@ -1,3 +1,4 @@
+import { KeyboardIcon } from "../../../src/shared/ui/icons.tsx";
 import { documentTab } from "../../../src/plugins/documents/ui/documentTabs.tsx";
 import type { Context } from "cordis";
 import { afterEach, expect, it, vi } from "vitest";
@@ -43,7 +44,7 @@ it("publishes immutable workbench snapshots and releases registrations with the 
     const page = { id: "demo", View: () => null };
     const run = vi.fn();
     const releasePage = workbench.register("pages", page);
-    workbench.register("helpItems", { id: "demo", label: "Demo", run });
+    workbench.register("helpItems", { id: "demo", label: "Demo", Icon: KeyboardIcon, run });
     expect(before.pages).toEqual([]);
     expect(workbench.getSnapshot().pages).toEqual([page]);
     expect(() => workbench.register("pages", page)).toThrow("Duplicate");
@@ -311,6 +312,29 @@ it("waits for update participants to finish even when one fails and allows retry
   expect(handoff).toHaveBeenCalledOnce();
 });
 
+it("persists restart state before manual or automatic update cleanup", async () => {
+  for (const reason of ["update", "idle-update"] as const) {
+    const exit = new ExitCoordinator(windowHost(), createHostExitGate());
+    let finish!: () => void;
+    const persisted = new Promise<void>((resolve) => { finish = resolve; });
+    const checkpoint = vi.fn(() => persisted);
+    const cleanup = vi.fn();
+    const handoff = vi.fn(() => Promise.resolve());
+    exit.registerExit({ id: "workspace", checkpoint });
+    exit.registerExit({ id: "resources", prepare: cleanup, flushForUpdate: cleanup });
+    const request = reason === "update"
+      ? exit.requestExit({ reason, force: true, handoff })
+      : exit.requestExit({ reason, version: "1.0.0", prepareUpdate: () => Promise.resolve(), handoff });
+    await vi.waitFor(() => expect(checkpoint).toHaveBeenCalledOnce());
+    expect(cleanup).not.toHaveBeenCalled();
+    expect(handoff).not.toHaveBeenCalled();
+    finish();
+    await expect(request).resolves.toBe(true);
+    expect(cleanup).toHaveBeenCalledBefore(handoff);
+    exit.dispose();
+  }
+});
+
 it("restores both feature references and generic layout from the old panel key", async () => {
   const previousKey = "aaw-desktop/right-panel/v1";
   const currentKey = "aaw-desktop/right-panel/zcode-v1";
@@ -333,12 +357,13 @@ it("restores both feature references and generic layout from the old panel key",
   try {
     const { workbench } = await runtime.ready;
     const panel = workbench.panels.getState().projects["d:/legacy"];
+    expect(panel?.tabs[0]?.data?.line).toBeUndefined()
     expect(panel).toMatchObject({
       open: false,
       sizeRatio: undefined,
       active: "aaw",
       tabs: [
-        { id: file.id, data: { path: file.path, line: 7 } },
+        { id: file.id, data: { path: file.path } },
         { id: diff.id, data: { path: diff.path, change: diff.change } },
         { id: "aaw", kind: "aaw" },
       ],
@@ -350,7 +375,7 @@ it("restores both feature references and generic layout from the old panel key",
     expect(JSON.parse(localStorage.getItem(currentKey) ?? "null")).toMatchObject({
       version: 1,
       projects: {
-        "d:/legacy": { open: true, active: "aaw", tabs: [file, diff, { id: "aaw", kind: "aaw" }] },
+        "d:/legacy": { open: true, active: "aaw", tabs: [{id:file.id,kind:file.kind,path:file.path}, diff, { id: "aaw", kind: "aaw" }] },
       },
     });
   } finally {
@@ -400,7 +425,8 @@ it("restores the complete contribution catalog through Workbench unload and rein
     await root.plugin(workbenchPlugin, fiber.config as Parameters<typeof workbenchPlugin.apply>[1]);
     const replacement = root.workbench;
     expect(replacement).not.toBe(workbench);
-    expect(readIds(replacement)).toEqual(catalog);
+    // 依赖别的插件的要等它们装好。
+    await vi.waitFor(() => expect(readIds(replacement)).toEqual(catalog));
     expect(replacement.Window).not.toBe(workbench.Window);
     expect(Object.values(workbench.getSnapshot()).flat()).toEqual([]);
     expect(oldRegistryObserver).toHaveBeenCalledTimes(notificationsAtDispose);
@@ -499,7 +525,7 @@ it("rebinds navigation on the same Cordis root and drops retired confirmations",
       "file:d:/reload/keep.md",
     ]);
     expect(restored?.recentlyClosed).toBeUndefined();
-    expect(restored?.fullView).toBeUndefined();
+    expect(restored?.fullView).toEqual({ surface: "side-pane", floating: "collapsed" });
     expect(localStorage.getItem(keys[0]!)).toBe("1");
   } finally {
     unsubscribe();

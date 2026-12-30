@@ -3,17 +3,24 @@ import type { ReadonlySnapshot } from "../../../shared/state/readonlySnapshot.ts
 export interface SessionSummary {
   readonly id: string;
   readonly title: string;
+  readonly children?: readonly SessionSummary[];
+  /** 有 ID 时只能重试打开，没有 ID 时需要用户核对候选项。 */
+  readonly pendingFork?: { readonly sessionId?: string };
   /** Original Agent title, before any local rename. */
   readonly nativeTitle?: string;
   readonly updatedAt: string | null;
 }
 
 export type SessionListStatus =
-  | { state: "loading" | "ready" | "unsupported" }
+  | { state: "loading" | "unsupported" }
+  | { state: "ready"; incomplete?: boolean }
   | { state: "error"; message: string };
 
 export interface SessionCatalogState {
   readonly agentKey: string | null;
+  readonly supportsFork?: boolean;
+  /** 连接过的 Agent 是否支持分支；没连接过的没有记录。 */
+  readonly forkSupport?: Readonly<Record<string, boolean>>;
   readonly sessionsByPath: Readonly<Record<string, readonly SessionSummary[]>>;
   readonly statusByPath: Readonly<Record<string, SessionListStatus>>;
 }
@@ -22,6 +29,8 @@ export interface SessionActivity {
   readonly agentKey?: string;
   /** 插件或定时任务打开的会话：提醒由它们负责，避免把一轮当作整件事完成。 */
   readonly externallyManaged?: boolean;
+  /** 插件内嵌的临时会话（如 Supervisor 的对话），不算在项目里干活。 */
+  readonly isEphemeral?: boolean;
   readonly project: string;
   readonly sessionId: string;
   readonly status:
@@ -63,17 +72,18 @@ export interface SessionArchiveState extends SessionArchiveSnapshot {
   readonly archiveWithNotice: (
     workspacePath: string,
     sessionId: string,
-  ) => void;
+  ) => void | Promise<void>;
   readonly archiveSession: (
     workspacePath: string,
     sessionId: string,
     agentKey?: string | null,
-  ) => void;
+    showNotice?: boolean,
+  ) => void | Promise<void>;
   readonly unarchiveSession: (
     workspacePath: string,
     sessionId: string,
     agentKey?: string | null,
-  ) => void;
+  ) => void | Promise<void>;
 }
 
 export interface ProjectSessionIndexes {

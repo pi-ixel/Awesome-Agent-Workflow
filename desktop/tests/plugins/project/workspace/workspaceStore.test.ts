@@ -4,6 +4,7 @@
  */
 import { beforeEach, describe, expect, it } from "vitest";
 import { defaultToolPaths } from "../../../../src/plugins/project/workspace/types.ts";
+import { knownWorkspacePaths } from "../../../../src/plugins/project/workspace/knownPaths.ts";
 import { createTestWorkspace } from "../../../helpers/workspace.ts";
 
 const useWorkspaceStore = createTestWorkspace();
@@ -15,6 +16,8 @@ function resetStore(): void {
   window.localStorage.clear();
   useWorkspaceStore.setState({
     recentWorkspaces: [],
+    removedProjects: [],
+    projectFolders: {},
     pinnedPaths: [],
     pinnedSessions: [],
     selectedPath: null,
@@ -38,6 +41,39 @@ describe("useWorkspaceStore", () => {
     expect(state.selectedPath).toBe("D:/dev/a");
     const paths = state.recentWorkspaces.map((entry) => entry.path);
     expect(paths).toEqual(["D:/dev/b", "D:/dev/a"]);
+  });
+
+  it("私有工作区能打开，但不进项目列表，撤销登记后再打开就是普通项目", () => {
+    useWorkspaceStore.setState({ recentWorkspaces: [] });
+    const home = "C:/data/supervisor";
+    const unregister = useWorkspaceStore.getState().registerPrivateWorkspace(home);
+    useWorkspaceStore.getState().openWorkspace("D:/dev/a");
+    useWorkspaceStore.getState().openWorkspace(home);
+    let state = useWorkspaceStore.getState();
+    expect(state.activePath).toBe(home);
+    expect(state.recentWorkspaces.map((entry) => entry.path)).toEqual(["D:/dev/a"]);
+    expect(knownWorkspacePaths(state)).toEqual(["D:/dev/a"]);
+    useWorkspaceStore.getState().selectWorkspace(home);
+    expect(useWorkspaceStore.getState().recentWorkspaces).toHaveLength(1);
+    useWorkspaceStore.setState({ recentWorkspaces: [] });
+    useWorkspaceStore.getState().hydrateFromStorage();
+    expect(useWorkspaceStore.getState().recentWorkspaces.map((entry) => entry.path)).toEqual(["D:/dev/a"]);
+    unregister();
+    useWorkspaceStore.getState().openWorkspace(home);
+    state = useWorkspaceStore.getState();
+    expect(state.recentWorkspaces.map((entry) => entry.path)).toEqual([home, "D:/dev/a"]);
+  });
+
+  it("项目再多也不挤掉旧项目，重启后仍然都在", () => {
+    useWorkspaceStore.setState({ recentWorkspaces: [] });
+    const paths = Array.from({ length: 12 }, (_, index) => `D:/dev/p${index}`);
+    for (const path of paths) useWorkspaceStore.getState().openWorkspace(path);
+    const listed = () =>
+      useWorkspaceStore.getState().recentWorkspaces.map((entry) => entry.path);
+    expect(listed()).toEqual([...paths].reverse());
+    useWorkspaceStore.setState({ recentWorkspaces: [] });
+    useWorkspaceStore.getState().hydrateFromStorage();
+    expect(listed()).toEqual([...paths].reverse());
   });
 
   it("交替选择和打开已有项目不重排，更新时间并持久化原顺序", () => {
@@ -71,18 +107,71 @@ describe("useWorkspaceStore", () => {
     ).toEqual(paths);
   });
 
-  it("最近打开列表有上限（8 条）", () => {
-    const { selectWorkspace } = useWorkspaceStore.getState();
-    for (let i = 0; i < 12; i += 1) {
-      selectWorkspace(`D:/dev/ws-${i}`);
-    }
-    expect(useWorkspaceStore.getState().recentWorkspaces).toHaveLength(8);
-    expect(useWorkspaceStore.getState().recentWorkspaces[0]?.path).toBe(
-      "D:/dev/ws-11",
-    );
+  it("主目录配置与项目列表一并保存，关联目录不进入最近项目", () => {
+    const related = "D:/dev/library";
+    const state = useWorkspaceStore.getState();
+    const project = state.registerProject(DEMO_PATH, {
+      name: "Demo",
+      relatedPaths: [related, "d:/DEV/library/", DEMO_PATH],
+    });
+    for (let index = 0; index < 10; index++)
+      state.selectWorkspace("D:/recent/" + index);
+    useWorkspaceStore.setState({ recentWorkspaces: [], projectFolders: {} });
+    state.hydrateFromStorage();
+    expect(
+      useWorkspaceStore.getState().projectFolders?.[project],
+    ).toEqual({ name: "Demo", relatedPaths: [related] });
+    expect(
+      useWorkspaceStore.getState().recentWorkspaces.map((entry) => entry.path),
+    ).toContain(project);
+    expect(
+      useWorkspaceStore.getState().recentWorkspaces.map((entry) => entry.path),
+    ).not.toContain(related);
   });
 
-  it("置顶切换与移除（语义自收藏迁移，数据同源）", () => {
+  it("主目录唯一，关联目录可另作主目录，SDK 禁用编辑并在提交时复核", async () => {
+    const state=useWorkspaceStore.getState();
+    const related=["D:/dev/library","D:/dev/docs"];
+    const group=state.registerProject(DEMO_PATH,{name:"多目录",relatedPaths:related});
+    for(const relatedPaths of [[], ["D:/new"], related]){
+      expect(()=>state.registerProject("d:/DEV/demo/",{name:"同主目录",relatedPaths})).toThrow("已有项目");
+    }
+    state.registerProject(related[0]!, {name:"独立项目",relatedPaths:[related[1]!]});
+    state.updateProjectFolders(group,{name:"编辑后",relatedPaths:[related[0]!]});
+    useWorkspaceStore.setState({projectEditDisabled:true});
+    expect(()=>state.updateProjectFolders(group,{name:"旧对话框",relatedPaths:[]})).toThrow("不支持编辑");
+    await state.removeFromRecent(group);
+    const other=state.registerProject(DEMO_PATH,{name:"新范围",relatedPaths:[]});
+    expect(other).not.toBe(group);
+    await expect(state.restoreRemovedProject(group)).rejects.toThrow("主目录已有项目");
+    expect(useWorkspaceStore.getState().removedProjects.some(entry=>entry.path===group)).toBe(true);
+  });
+
+  it("重启后按原身份加回多目录项目，保持当前项目和清理后的星标", async () => {
+    const state = useWorkspaceStore.getState();
+    const config = { name: "多目录项目", relatedPaths: ["D:/dev/library"] };
+    const group = state.registerProject(DEMO_PATH, config);
+    state.toggleSessionStarred(group, "session", "agent");
+    state.openWorkspace("D:/dev/current");
+    await state.removeFromRecent(group);
+    const restarted = createTestWorkspace().getState();
+    expect(restarted.removedProjects.map((entry) => entry.path)).toEqual([group]);
+    await state.restoreRemovedProject(group);
+    expect(useWorkspaceStore.getState()).toMatchObject({
+      removedProjects: [],
+      activePath: "D:/dev/current",
+      selectedPath: "D:/dev/current",
+      starredSessions: [],
+      projectFolders: { [group]: config },
+    });
+    await state.removeFromRecent(group);
+    await state.forgetRemovedProjects();
+    expect(createTestWorkspace().getState()).toMatchObject({
+      removedProjects: [], projectFolders: { [group]: config },
+    });
+  });
+
+  it("置顶切换与移除（语义自收藏迁移，数据同源）", async () => {
     const store = useWorkspaceStore.getState();
     store.selectWorkspace(DEMO_PATH);
     store.togglePinned(DEMO_PATH);
@@ -91,7 +180,7 @@ describe("useWorkspaceStore", () => {
     expect(useWorkspaceStore.getState().pinnedPaths).toEqual([]);
     // removeFromRecent 同时清最近与置顶
     useWorkspaceStore.getState().togglePinned(DEMO_PATH);
-    useWorkspaceStore.getState().removeFromRecent(DEMO_PATH);
+    await useWorkspaceStore.getState().removeFromRecent(DEMO_PATH);
     expect(useWorkspaceStore.getState().pinnedPaths).toEqual([]);
     expect(useWorkspaceStore.getState().recentWorkspaces).toHaveLength(0);
   });
@@ -118,11 +207,11 @@ describe("useWorkspaceStore", () => {
       ]);
     });
 
-    it("removeFromRecent 连带清掉该项目的会话级置顶（不留幽灵键）", () => {
+    it("removeFromRecent 连带清掉该项目的会话级置顶（不留幽灵键）", async () => {
       useWorkspaceStore.getState().selectWorkspace(DEMO_PATH);
       useWorkspaceStore.getState().toggleSessionPinned(DEMO_PATH, "s-1");
       useWorkspaceStore.getState().toggleSessionPinned(OTHER_PATH, "s-2");
-      useWorkspaceStore.getState().removeFromRecent(DEMO_PATH);
+      await useWorkspaceStore.getState().removeFromRecent(DEMO_PATH);
       expect(useWorkspaceStore.getState().pinnedSessions).toEqual([
         `${OTHER_PATH.toLowerCase()}\u0000s-2`,
       ]);
@@ -169,7 +258,7 @@ describe("useWorkspaceStore", () => {
     });
   });
 
-  it("星标按项目与 Agent 持久化，且不修改全局置顶", () => {
+  it("星标按项目与 Agent 持久化，且不修改全局置顶", async () => {
     const store = useWorkspaceStore.getState();
     store.toggleSessionPinned(DEMO_PATH, "global", "codeagent");
     store.toggleSessionStarred(DEMO_PATH, "same", "codeagent");
@@ -180,7 +269,7 @@ describe("useWorkspaceStore", () => {
     store.toggleSessionStarred("d:/DEV/demo", "same", "icode");
     expect(useWorkspaceStore.getState().starredSessions).toHaveLength(1);
     expect(useWorkspaceStore.getState().pinnedSessions).toHaveLength(1);
-    store.removeFromRecent(DEMO_PATH);
+    await store.removeFromRecent(DEMO_PATH);
     expect(useWorkspaceStore.getState().starredSessions).toEqual([]);
   });
 
@@ -195,10 +284,18 @@ describe("useWorkspaceStore", () => {
     expect(useWorkspaceStore.getState().activePath).toBeNull();
   });
 
-
-
-
-
+  it("用比较用的小写写法打开时仍落在登记的真实路径；登记成小写的用真实路径修正", () => {
+    const real = "D:\\Dev\\MyApp";
+    useWorkspaceStore.getState().openWorkspace(real);
+    useWorkspaceStore.getState().openWorkspace("d:/dev/myapp");
+    expect(useWorkspaceStore.getState()).toMatchObject({ activePath: real, selectedPath: real });
+    const poisoned = "d:/dev/another";
+    useWorkspaceStore.getState().openWorkspace(poisoned);
+    useWorkspaceStore.getState().openWorkspace("D:\\Dev\\Another");
+    const state = useWorkspaceStore.getState();
+    expect(state.activePath).toBe("D:\\Dev\\Another");
+    expect(state.recentWorkspaces.map((entry) => entry.path)).not.toContain(poisoned);
+  });
 
   it("持久化往返：recent / favorites（置顶集合，JSON 键不变）/ toolPaths 写入并可恢复", () => {
     const store = useWorkspaceStore.getState();

@@ -1,5 +1,5 @@
 import type { Logger } from "../../../shared/logging/logger.ts";
-import type { AcpSessionPort } from "../../acpRuntime/types.ts";
+import type { SessionPort } from "../../agentRuntime/types.ts";
 import type { ProjectForegroundStores } from "./foreground.ts";
 import {
   readContextUsage,
@@ -8,10 +8,15 @@ import {
 } from "./contextUsageStorage.ts";
 
 export function attachContextUsage(
-  session: Pick<AcpSessionPort, "sessionId">,
+  session: Pick<SessionPort, "sessionId">,
   sessionStore: ProjectForegroundStores["session"],
   status: ProjectForegroundStores["runtime"],
-  scope: { workspace: string; agent: string; canWrite: () => boolean },
+  scope: {
+    runtimeId?: string;
+    workspace: string;
+    agent: string;
+    canWrite: () => boolean;
+  },
   logger?: Logger,
 ): () => void {
   let isActive = true;

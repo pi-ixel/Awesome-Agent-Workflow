@@ -1,15 +1,43 @@
+import type { BrandIconSource } from "../../../shared/ui/BrandIcon.tsx";
 import type { HistoryEvidence } from "../../host/types.ts";
 import type { AgentMcpManagement } from "../../../contracts/mcp/management.ts";
 import type { AcpDiagnosticPrivacy } from "../../../contracts/acp/diagnosticPrivacy.ts";
 import type { SkillProvider } from "../../host/types.ts";
 import type { AcpDialect, AgentDialectHooks } from "../../acpRuntime/types.ts";
 import type { AcpSessionEvent } from "../../acpRuntime/events.ts";
-import type { AgentSettingsData } from "../configuration/types.ts";
-import type { AgentExecutableConfiguration } from "../configuration/types.ts";
-import type { SkillInstallation, SkillPackageManager } from "../../skills/types.ts";
-import type { AcpProxyPolicy, HostAgentCommands, HostCommands } from "../../host/types.ts";
+import type {
+  AgentExecutableConfiguration,
+  AgentRuntimeMode,
+  AgentSettingsData,
+} from "../configuration/types.ts";
+import type {
+  SkillInstallation,
+  SkillPackageManager,
+} from "../../skills/types.ts";
+import type {
+  AcpProxyPolicy,
+  AcpTransport,
+  HostAgentCommands,
+  HostCommands,
+  HostDiscoveryCommands,
+} from "../../host/types.ts";
 import type { HostArchiveFiles } from "../../host/types.ts";
 import type { LoggerFactory } from "../../../shared/logging/logger.ts";
+import type { IsolatedConfiguration } from "../../../contracts/optimization/types.ts";
+
+export interface AgentSkillIsolation {
+  readonly provider: string;
+  launch(base: AgentLaunch, configuration: IsolatedConfiguration): AgentLaunch;
+  verify(
+    request: (
+      method: string,
+      params: Record<string, unknown>,
+    ) => Promise<unknown>,
+    sessionId: string,
+    expected: { name: string; path: string } | null,
+    modelId: string,
+  ): Promise<void>;
+}
 
 /** 一次 agent 启动的完整描述（transport 工厂的入参形状）。 */
 export interface AgentLaunch {
@@ -36,7 +64,30 @@ export interface AgentConfigurationContext {
   readonly createLogger?: LoggerFactory;
 }
 
+/** 自定义传输层构造上下文（供不说 ACP 的 Agent 把原生协议桥接成标准 ACP）。 */
+export interface AgentTransportContext {
+  readonly createRawTransport: (
+    launch: AgentLaunch,
+  ) => Promise<AcpTransport | null>;
+  readonly commands: HostCommands;
+  readonly isolated?: boolean;
+  readonly signal?: AbortSignal;
+}
+
+/** 静态限制不能替代运行插件对当前通道的资格验证。 */
+interface InlineEditRequirements {
+  readonly effort: "none" | "verified";
+  readonly unverified: string;
+}
+
 export interface AgentAdapter {
+  readonly inlineEditRequirements?: Readonly<
+    Partial<Record<AgentRuntimeMode, InlineEditRequirements>>
+  >;
+  readonly skillIsolation?: AgentSkillIsolation;
+  /** 同一原生会话可以在多个运行方式之间交接，AAW 的存储按来源分开。 */
+  readonly runtimeStores?: readonly string[];
+  readonly journalDiff?: boolean;
   readonly diagnosticPrivacy?: AcpDiagnosticPrivacy;
   readonly mcpManagement?: AgentMcpManagement;
   readonly deleteSession?: (
@@ -45,9 +96,15 @@ export interface AgentAdapter {
     sessionId: string,
   ) => Promise<void>;
   readonly imageOnlyPromptFallback?: boolean;
+  /** 识别回放在已知带图原文之后追加的内容。 */
+  readonly matchesImageReplaySuffix?: (suffix: string) => boolean;
   /** Opt-in cancel-and-follow-up interaction, never a native ACP steer claim. */
   readonly supportsSteer?: boolean;
-  readonly readHistoryEvidence?: (host: HostArchiveFiles, sessionId: string, cwd: string) => Promise<HistoryEvidence | null>;
+  readonly readHistoryEvidence?: (
+    host: HostArchiveFiles,
+    sessionId: string,
+    cwd: string,
+  ) => Promise<HistoryEvidence | null>;
   /** Canonical identity for reporting only; never changes ACP model IDs. */
   readonly usageModelId?: (model: string) => string;
   /** Whether prompt-result totals define the displayed context usage. */
@@ -77,6 +134,7 @@ export interface AgentAdapter {
   readonly executableConfiguration?: (
     settings: object,
     context: AgentConfigurationContext,
+    mode?: AgentRuntimeMode,
   ) => AgentExecutableConfiguration;
   readonly configuredExecutable?: (
     settings: object,
@@ -93,14 +151,21 @@ export interface AgentAdapter {
   readonly id: string;
   /** 展示名（界面与日志）。 */
   readonly displayName: string;
+  /** 品牌图标；省略时用通用图标。 */
+  readonly icon?: BrandIconSource;
   /** 产出启动描述。 */
   buildLaunch(context: AgentLaunchContext): AgentLaunch;
-  /** 可选的异步启动校验/归一化，不改写用户配置或连接身份。 */
+  /** 可选的异步启动校验/归一化（含找到本机实际安装的程序），不改写用户配置或连接身份。 */
   readonly prepareLaunch?: (
     launch: AgentLaunch,
-    commands: HostCommands,
+    commands: HostDiscoveryCommands,
     signal?: AbortSignal,
   ) => Promise<AgentLaunch>;
+  /** 可选的自定义传输层构造器；缺省直连标准宿主 stdio transport。 */
+  readonly createTransport?: (
+    launch: AgentLaunch,
+    context: AgentTransportContext,
+  ) => Promise<AcpTransport | null>;
   /** initialize 握手的客户端标识（AcpSession clientInfo）。 */
   readonly clientInfo: { readonly name: string; readonly version?: string };
   /**

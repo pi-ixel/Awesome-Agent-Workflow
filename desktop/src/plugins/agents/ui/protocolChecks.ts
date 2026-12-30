@@ -606,3 +606,14 @@ export function probeSummary(groups: readonly CheckGroup[]): {
   }
   return { ok: okCount, warn: warnCount, danger: dangerCount };
 }
+
+/** 一句话结论：几项满足、几项缺失、几项失败、用时。 */
+export function reportSummary(result: AgentProbeResult): string {
+  const summary = probeSummary(deriveProtocolChecks(result));
+  return [
+    `${String(summary.ok)} 项满足`,
+    `${String(summary.warn)} 项缺失`,
+    ...(summary.danger > 0 ? [`${String(summary.danger)} 项失败`] : []),
+    `${(result.elapsedMs / 1000).toFixed(1)}s`,
+  ].join(" · ");
+}

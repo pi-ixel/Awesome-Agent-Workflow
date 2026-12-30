@@ -142,7 +142,7 @@ export class OpsSidecarClient {
     }
   }
 
-  private async ensureStarted(): Promise<number> {
+  async ensureStarted(): Promise<number> {
     if (this.disposed) {
       throw new OpsSidecarError("disposed", "远程项目服务已关闭");
     }

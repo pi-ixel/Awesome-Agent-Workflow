@@ -38,6 +38,20 @@ function setup(shown: boolean | Error = true) {
 const notice = { id: 1, title: "工作流等你回复", body: "验收 · 点击查看", extra: { source: "workflow", project: "D:/a b", runId: "r&1" }, tag: "workflow:r1:run" };
 
 describe("通知链接", () => {
+  it("以独立动作分发启动和转交的资源管理器目录", async () => {
+    const h = setup();
+    const path = "D:\\中文 项目 & #100%";
+    const route = "aaw://open-project?" + new URLSearchParams({ path }).toString();
+    h.queue.push(route, "aaw://open-project?path=D%3A%2Fa&path=D%3A%2Fb");
+    const receive = vi.fn();
+    const stop = await h.host.listen(receive);
+    await vi.waitFor(() => expect(receive).toHaveBeenCalledExactlyOnceWith({ actionId: "open-project", extra: { path } }));
+    h.queue.push(route);
+    h.fire();
+    await vi.waitFor(() => expect(receive).toHaveBeenCalledTimes(2));
+    await stop();
+  });
+
   it("跳转信息编码进链接后能原样还原，其他链接不认", () => {
     const route = notificationRoute(notice.extra);
     expect(route.startsWith("aaw://notification?")).toBe(true);

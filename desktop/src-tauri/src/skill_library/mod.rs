@@ -1,6 +1,7 @@
 mod catalog;
 mod changes;
 pub(crate) use changes::copy_tree;
+mod cleanup;
 mod files;
 mod profiles;
 #[cfg(test)]
@@ -10,7 +11,6 @@ use serde::{Deserialize, Serialize};
 use std::{
     fs, io,
     path::{Path, PathBuf},
-    sync::Mutex,
 };
 use tauri::{AppHandle, Manager};
 
@@ -35,6 +35,7 @@ pub struct Query {
 }
 
 struct Locations {
+    codeagent: std::result::Result<PathBuf, &'static str>,
     home: PathBuf,
     chrys: PathBuf,
     trash: PathBuf,
@@ -50,6 +51,7 @@ impl Locations {
         .unwrap()
         .to_owned();
         Ok(Self {
+            codeagent: crate::codeagent_config::root(&home),
             home,
             chrys,
             trash: crate::storage_location::data_dir(app)?
@@ -92,7 +94,6 @@ pub struct Entry {
     status: String,
     status_label: Option<String>,
     skill_file_path: Option<PathBuf>,
-    usage_count: Option<u64>,
 }
 
 #[derive(Debug, Serialize)]
@@ -104,6 +105,24 @@ pub struct Catalog {
     entries: Vec<Entry>,
     trash: Vec<changes::TrashItem>,
     warnings: Vec<String>,
+}
+pub(crate) fn optimization_target(
+    app: &AppHandle,
+    query: &Query,
+    path: &Path,
+    revision: &str,
+) -> std::result::Result<String, String> {
+    let loc = Locations::resolve(app)?;
+    let catalog = catalog::list(&loc, query).map_err(|e| e.to_string())?;
+    let entry = catalog
+        .entries
+        .iter()
+        .find(|entry| entry.path == path && entry.revision == revision)
+        .ok_or("技能已经变化，请刷新后重新选择")?;
+    if entry.kind != Kind::Directory || entry.is_link || entry.status != "正常" {
+        return Err("首版仅支持已启用的本地普通目录技能".into());
+    }
+    Ok(entry.name.clone())
 }
 fn children(path: &Path) -> Result<Vec<PathBuf>> {
     match fs::read_dir(path) {
@@ -144,6 +163,59 @@ pub(super) fn candidates(from: &Path) -> Result<Vec<PathBuf>> {
         .filter(|p| p.join("SKILL.md").is_file())
         .collect())
 }
+
+pub(crate) fn marketplace_skill_name(source: &Path) -> Result<String> {
+    let manifest = source.join("SKILL.md");
+    if fs::metadata(&manifest)?.len() > 1024 * 1024 {
+        return Err(error("技能说明超过长度限制"));
+    }
+    let metadata = catalog::metadata(&fs::read_to_string(manifest)?)?;
+    let name = metadata["name"].as_str().unwrap_or_default();
+    if name.is_empty()
+        || name.len() > 64
+        || name.split('-').any(|part| {
+            part.is_empty()
+                || !part
+                    .bytes()
+                    .all(|c| c.is_ascii_lowercase() || c.is_ascii_digit())
+        })
+        || metadata["description"]
+            .as_str()
+            .is_none_or(|value| value.trim().is_empty())
+    {
+        return Err(error("缺少符合 CodeAgent 格式的技能名称或描述"));
+    }
+    Ok(name.into())
+}
+
+pub(crate) fn marketplace_skill_target(home: &Path, name: &str) -> Result<PathBuf> {
+    let dir = crate::codeagent_config::root(home).map_err(error)?;
+    let target = dir.join("skills");
+    for path in [&dir, &target] {
+        if present(path)? && (files::is_link_metadata(path) || !path.is_dir()) {
+            return Err(error("CodeAgent 用户技能路径不是普通目录"));
+        }
+    }
+    for source in [dir, home.join(".agents"), home.join(".claude")] {
+        if present(&source.join("skills").join(name))? {
+            return Err(error("CodeAgent 用户技能库存在同名条目"));
+        }
+    }
+    Ok(target)
+}
+
+pub(crate) fn marketplace_skill_install(home: &Path, source: &Path) -> Result<String> {
+    let name = marketplace_skill_name(source)?;
+    if name != basename(source) {
+        return Err(error("技能包与预检结果不匹配"));
+    }
+    let target = marketplace_skill_target(home, &name)?;
+    if changes::import(source, &target, Provider::CodeAgent)? != "已导入" {
+        return Err(error("CodeAgent 用户技能库存在同名条目"));
+    }
+    Ok(name)
+}
+
 #[tauri::command]
 pub async fn skill_library_candidates(from: PathBuf) -> std::result::Result<Vec<String>, String> {
     tauri::async_runtime::spawn_blocking(move || {
@@ -153,7 +225,6 @@ pub async fn skill_library_candidates(from: PathBuf) -> std::result::Result<Vec<
     .map_err(|e| e.to_string())?
     .map_err(|e| e.to_string())
 }
-static OPERATIONS: Mutex<()> = Mutex::new(());
 #[tauri::command]
 pub async fn skill_library_toggle(
     app: AppHandle,
@@ -165,13 +236,10 @@ pub async fn skill_library_toggle(
         return Err("只有主窗口可以启停技能".into());
     }
     let locations = Locations::resolve(&app)?;
-    tauri::async_runtime::spawn_blocking(move || {
-        let _lock = OPERATIONS.lock().map_err(error)?;
-        changes::toggle(&locations, &query, action)
-    })
-    .await
-    .map_err(|error| error.to_string())?
-    .map_err(|error| error.to_string())
+    tauri::async_runtime::spawn_blocking(move || changes::toggle(&locations, &query, action))
+        .await
+        .map_err(|error| error.to_string())?
+        .map_err(|error| error.to_string())
 }
 #[tauri::command]
 pub async fn skill_library_list(
@@ -179,13 +247,10 @@ pub async fn skill_library_list(
     query: Query,
 ) -> std::result::Result<Catalog, String> {
     let locations = Locations::resolve(&app)?;
-    tauri::async_runtime::spawn_blocking(move || {
-        let _lock = OPERATIONS.lock().map_err(error)?;
-        catalog::list(&locations, &query)
-    })
-    .await
-    .map_err(|e| e.to_string())?
-    .map_err(|e| e.to_string())
+    tauri::async_runtime::spawn_blocking(move || catalog::list(&locations, &query))
+        .await
+        .map_err(|e| e.to_string())?
+        .map_err(|e| e.to_string())
 }
 #[tauri::command]
 pub async fn skill_library_change(
@@ -194,9 +259,25 @@ pub async fn skill_library_change(
     action: changes::Action,
 ) -> std::result::Result<Vec<String>, String> {
     let locations = Locations::resolve(&app)?;
+    tauri::async_runtime::spawn_blocking(move || changes::apply(&locations, &query, action))
+        .await
+        .map_err(|e| e.to_string())?
+        .map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+pub async fn skill_library_remove(
+    app: AppHandle,
+    webview: tauri::Webview,
+    query: Query,
+    action: changes::Removal,
+) -> std::result::Result<Vec<changes::RemovalResult>, String> {
+    if webview.label() != "main" {
+        return Err("只有主窗口可以删除技能".into());
+    }
+    let locations = Locations::resolve(&app)?;
     tauri::async_runtime::spawn_blocking(move || {
-        let _lock = OPERATIONS.lock().map_err(error)?;
-        changes::apply(&locations, &query, action)
+        changes::remove_selected(&locations, &query, action)
     })
     .await
     .map_err(|e| e.to_string())?
@@ -204,22 +285,18 @@ pub async fn skill_library_change(
 }
 
 #[tauri::command]
-pub async fn skill_library_sizes(
+pub async fn skill_library_cleanup_codeagent(
     app: AppHandle,
     webview: tauri::Webview,
-    query: Query,
-    skills: Vec<files::Selection>,
-) -> std::result::Result<Vec<Option<u64>>, String> {
+    identity: String,
+    version: Option<String>,
+) -> std::result::Result<Vec<changes::RemovalResult>, String> {
     if webview.label() != "main" {
-        return Err("只有主窗口可以读取技能目录大小".into());
-    }
-    if skills.len() > files::MAX_SIZE_SELECTIONS {
-        return Err("请求的技能数量超过上限".into());
+        return Err("只有主窗口可以清理内置技能".into());
     }
     let locations = Locations::resolve(&app)?;
-    // 目录遍历不占用技能列表和修改操作的锁。
     tauri::async_runtime::spawn_blocking(move || {
-        files::directory_sizes(&locations, &query, &skills)
+        cleanup::run(&locations, &identity, version.as_deref())
     })
     .await
     .map_err(|e| e.to_string())?
@@ -238,11 +315,8 @@ pub async fn skill_library_files(
         return Err("只有主窗口可以查看技能文件".into());
     }
     let locations = Locations::resolve(&app)?;
-    tauri::async_runtime::spawn_blocking(move || {
-        let _lock = OPERATIONS.lock().map_err(error)?;
-        files::browse(&locations, &query, &skill, request)
-    })
-    .await
-    .map_err(|e| e.to_string())?
-    .map_err(|e| e.to_string())
+    tauri::async_runtime::spawn_blocking(move || files::browse(&locations, &query, &skill, request))
+        .await
+        .map_err(|e| e.to_string())?
+        .map_err(|e| e.to_string())
 }

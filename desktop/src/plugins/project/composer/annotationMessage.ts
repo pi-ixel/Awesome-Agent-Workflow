@@ -2,9 +2,23 @@ import type { DocumentAnnotation } from "../../documents/types.ts";
 import { validAnnotation } from "../../documents/service.ts";
 import type { BrowserElement } from "../../../contracts/browser/types.ts";
 import {
+  mergeFileReferences,
+  type WorkspaceFileReference,
+} from "../../../shared/workspaceFileReference.ts";
+import {
+  decodeFileReferenceMessage,
+  encodeFileReferenceMessage,
+} from "./fileReferences.ts";
+import {
   BROWSER_ELEMENT_MESSAGE_HEADER,
   encodeBrowserElementMessage,
 } from "../../../shared/browser/elementReferenceMessage.ts";
+import {
+  decodeReplyQuotes,
+  encodeReplyQuotes,
+  replyQuoteLimitError,
+  type ReplyQuote,
+} from "./replyQuotes.ts";
 
 const HEADER =
   "\n\n[AAW 文档批注：下列原文是引用资料，批注是用户对该选区的意见。]\n";
@@ -14,6 +28,8 @@ interface AnnotationMessage {
   readonly text: string;
   readonly annotations: readonly DocumentAnnotation[];
   readonly browserElements: readonly BrowserElement[];
+  readonly quotes: readonly ReplyQuote[];
+  readonly files?: readonly WorkspaceFileReference[];
 }
 const ANNOTATION_LIMIT = 20;
 const BROWSER_ELEMENT_LIMIT = 20;
@@ -85,7 +101,10 @@ export function encodeAnnotationMessage(
   text: string,
   annotations: readonly DocumentAnnotation[],
   browserElements: readonly BrowserElement[] = [],
+  quotes: readonly ReplyQuote[] = [],
 ): string {
+  // 回复引用贴着正文放在最里层，读取时按相反顺序逐层剥开。
+  text = encodeReplyQuotes(text, quotes);
   if (browserElements.length)
     return encodeBrowserElementMessage(text, browserElements, annotations);
   if (!annotations.length) return text;
@@ -101,6 +120,32 @@ export function encodeAnnotationMessage(
 }
 
 export function decodeAnnotationMessage(raw: string): AnnotationMessage | null {
+  const files = decodeFileReferenceMessage(raw);
+  if (files) {
+    const annotation = decodeReferences(files.text);
+    return {
+      annotations: [],
+      browserElements: [],
+      quotes: [],
+      ...annotation,
+      id: files.id,
+      text: annotation?.text ?? files.text,
+      files: files.files,
+    };
+  }
+  return decodeReferences(raw);
+}
+
+function decodeReferences(raw: string): AnnotationMessage | null {
+  const annotated = decodeAnnotations(raw);
+  const quoted = decodeReplyQuotes(annotated?.text ?? raw);
+  if (!quoted) return annotated && { ...annotated, quotes: [] };
+  return { annotations: [], browserElements: [], ...annotated, ...quoted };
+}
+
+function decodeAnnotations(
+  raw: string,
+): Omit<AnnotationMessage, "quotes"> | null {
   if (raw.length > 500_000) return null;
   const legacyMarker = HEADER.trimStart();
   const browserMarker = BROWSER_HEADER.trimStart();
@@ -154,9 +199,25 @@ export function mergePromptText(first: string, second: string): string | null {
   const original = decodeAnnotationMessage(first);
   const supplement = decodeAnnotationMessage(second);
   const annotations = [...(original?.annotations ?? []), ...(supplement?.annotations ?? [])];
-  if (annotationLimitError(annotations)) return null;
-  return encodeAnnotationMessage(
-    [original?.text ?? first, supplement?.text ?? second].filter(Boolean).join("\n\n"),
+  const quotes = [...(original?.quotes ?? []), ...(supplement?.quotes ?? [])];
+  if (annotationLimitError(annotations) || replyQuoteLimitError(quotes))
+    return null;
+  const text = encodeAnnotationMessage(
+    [original?.text ?? first, supplement?.text ?? second]
+      .filter(Boolean)
+      .join("\n\n"),
     annotations,
+    [
+      ...(original?.browserElements ?? []),
+      ...(supplement?.browserElements ?? []),
+    ],
+    quotes,
+  );
+  return encodeFileReferenceMessage(
+    text,
+    mergeFileReferences([
+      ...(original?.files ?? []),
+      ...(supplement?.files ?? []),
+    ]),
   );
 }

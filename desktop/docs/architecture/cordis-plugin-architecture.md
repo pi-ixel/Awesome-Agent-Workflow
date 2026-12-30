@@ -4,7 +4,11 @@
 
 状态：本轮 Cordis 迁移已验收。公开接口见各插件的 `service.ts`，验证依据见[项目移除与服务验收](../history/cordis-plugin-migration.md#项目移除与服务验收)。
 
+完整离线版按构建标志装配 voiceInput，详见[本地语音输入需求单 006](../需求单/006-Desktop-本地语音输入.md)。
+
 保留现有 Cordis、连接池、工厂和运行时重构成果，按职责逐步归位，不因插件改名重写已有机制。本文定义目标边界；[现有 ACP 运行时设计](../history/acp-runtime-design.md)用于核对当前实现和迁移进度。
+
+代码编辑、项目语义和聊天引用的待实施边界见[编辑器技术设计](../code-editor/architecture.md)。
 
 ## 1. 架构原则
 
@@ -27,7 +31,7 @@ project、optimization → agentRuntime ← acpRuntime → acpConnection → hos
 
 ## 2. 插件与目录
 
-生产目录包含 30 个插件。
+生产目录包含 34 个插件。
 
 ```text
 src/
@@ -55,6 +59,7 @@ src/
     skills/
     optimization/
     mcp/
+    deskpilot/
     marketplace/
     account/
     tools/
@@ -65,7 +70,9 @@ src/
     taskBoard/
     experiments/
     supervisor/
+    voiceInput/
     visual/
+    festival/
     workbench/
   shared/                     # 通用工具、展示组件、无状态日志接口
 ```
@@ -151,10 +158,12 @@ Project 的 `ProjectFactory` 和 `ProjectContext` 管理项目归属、历史目
 | **project**   | 项目登记、会话目录与管理、conversation、草稿附件、队列、审批/问答/表单、工具/子代理、用量、搜索 | `project`：项目与会话操作、发送/排队/取消、草稿操作、交互响应、消息与目录查询、上下文和生命周期事件 | agentRuntime、agents、configuration、diagnostics、host 存储；技能/文档上下文通过可选接口接入 | 项目资料、会话产品身份与归属、标题/归档/置顶/未读、草稿、队列、消息投影、交互待办；运行状态引用运行时事实       | 项目树、项目总览、会话视图、输入区、审批/表单、会话设置、关闭检查 | 持久化本地数据，停止队列，结束待办，解除订阅，释放所属运行时句柄和附件临时资源 |
 | **documents** | 文件树、预览、编辑、批注、搜索、文件监听、保存冲突                                              | `documents` 提供文件操作、批注、选区与未保存检查，`documentsUi` 打开指定项目的文件树或指定行        | host、configuration、diagnostics；项目路径作为明确入参                                     | 打开的文档、编辑缓冲、未保存状态、批注跳转、文件索引、目录队列、监听和文件搜索焦点。对话批注草稿由 Project 持有 | 文件面板、文档视图、预览、聊天文件候选、未保存导航与退出检查      | 撤销注册和浏览器监听，结束未保存确认和排队读取，清除索引、批注跳转和编辑缓冲   |
 | **office**    | 本机 PPTX 的预览、编辑、批注和保存 | `office` 提供演示文稿宿主能力 | host；通过 workbench 登记路径与标签，批注由 project 写入会话输入框 | 标签持有编辑器会话，文稿原件及草稿由 Rust 编辑器管理 | 演示文稿标签、PPTX 路径解析 | 标签关闭时释放编辑器，最后一个标签关闭后终止编辑进程 |
-| **git**       | 仓库发现、状态查询、差异、统计、审阅上下文、缓存失效                                            | `git`：查询仓库/变更/差异、生成审阅上下文、订阅失效                                                 | host、configuration、diagnostics；仓库路径作为入参                                         | 查询缓存、刷新任务、仓库订阅与面板选择；不拥有文件内容或会话消息                                                | Git 面板、差异视图、审阅操作                                      | 取消查询与相关进程，停止监听和刷新，清理缓存及 UI 注册                         |
+| **git**       | 仓库发现、状态查询、差异、统计、审阅上下文、缓存失效                                            | `git`：查询仓库/变更/差异、生成审阅上下文、订阅失效                                                 | host、configuration、diagnostics；UI 使用 agents、agentRuntime 执行独立建议；仓库路径作为入参                                         | 查询缓存、刷新任务、仓库订阅与面板选择；不拥有文件内容或会话消息                                                | Git 面板、差异视图、审阅操作                                      | 取消查询与相关进程，停止监听和刷新，清理缓存及 UI 注册                         |
 | **terminal**  | PTY 会话、输出缓冲、输入、尺寸、标签、链接处理                                                  | `terminal`：创建/关闭终端、写入、调整尺寸、订阅输出                                                 | host、configuration、diagnostics；工作目录作为入参                                         | 每个实例的标签、连接错误、PTY 句柄、路由和输出缓冲                                                              | Dock、顶栏与新标签页终端入口、项目关闭及窗口退出                  | 撤销 Dock，清除旧标签和错误，解除原生监听，等待迟到启动并回收 PTY              |
 | **workflow**  | 引擎客户端、节点会话宿主、问题池中继、画布快照、工作流健康检查                                  | `workflow`：工作流库、运行控制、干预、运行列表与画布快照                                            | host、project、agents、configuration、diagnostics                              | 运行列表、画布快照、会话与运行的关联；节点会话及其历史由 Project 呈现和管理                                     | 工作流面板、入口、侧栏会话分组、工作区健康检查                    | 结束引擎客户端与宿主装配，解除广播、健康检查和退出参与注册                     |
+| **voiceInput** | 完整离线版本地听写 | voiceInput | host、workbench、project | 本机偏好与词典 | 输入栏动作与设置 | 停止采集并回收进程 |
 | **visual**    | 讲解图分流（Shadow DOM 内联 / 沙箱 iframe）、v-* 设计套件、高度缓存 | `visual`：接管的围栏语言 | 无必需依赖；可选 host、project；UI 部分依赖 workbench | 解析与高度缓存（仅内存） | 向 workbench 的 `markdownCodeRenderers` 登记 ```visual 渲染器；向 project 登记会话附加工具，随会话下发可视化演示 MCP（只返回写法） | 撤销渲染器与会话附加工具登记；已注册的 v-* 自定义元素随窗口存续。详见 [讲解图插件](../../src/plugins/visual/docs/visual-explain.md) |
+| **festival**  | 节日日历、小狐狸的节日头饰、输入框装饰和配色 | `festival`：今天过什么节（只读） | project | 今天的节日（按本机日期推算，不保存） | 到节日时用 `project.conversation.wearCostume` 登记一套装扮（占位文案、头饰、装饰、配色名），过了零点自动换；project 只认“有没有装扮”，不知道节日 | 停用时停下日历并收回装扮，输入区回到平时的样子 |
 
 > 2026-11-11（ADR 024 批次一）：workflow 插件由「AAW CLI 状态查询」重写为
 > 「Rust 引擎的 Cordis 宿主」。公开服务面、依赖清单（83 条依赖关系见
@@ -165,6 +174,7 @@ Project 的 `ProjectFactory` 和 `ProjectContext` 管理项目归属、历史目
 > 节点会话由 Project 收养并经公共运行时打开。选择 ACP 时使用配置分区及共享的物理连接额度；恢复规则见 ADR 032，连接额度见 [ACP 架构](acp-architecture.md#物理连接额度与配置复用)。
 > | **skills** | 技能目录、候选查询、安装来源、安装计划、执行与状态 | `skills`：查询候选、获取技能内容、安装/卸载、查询安装状态 | host、agents、configuration、diagnostics | 技能索引、安装任务、安装结果缓存；专属路径与规则由增强提供 | 技能管理、安装设置、对话技能候选扩展 | 结束或安全取消安装任务，停止索引/监听，清理本次安装临时资源和 UI |
 > | **mcp** | Agent 原生 MCP 配置与全局 AAW 会话注入 | `mcp` 提供 MCP 管理页、批量预览和提交，并登记会话工具提供方 | host、agents、project、diagnostics | 应用数据目录中按 Agent 保存的全局注入配置、Agent 原生配置更新、按实际会话归属的注入结果 | 统一 MCP 卡片页、HTTP 草稿测试和内置浏览器开关 | 取消登记会话工具提供方，临时 ACP 连接由 agents 回收 |
+> | **deskpilot** | 桌面自动化会话工具、应用授权、接管提示层与审计 | `deskpilot` 提供启停、状态、授权清单和审计导出 | host、project、workbench、diagnostics、configuration | 应用授权、会话租约、原生提示层和 sidecar 生命周期 | Computer Use 设置、蓝色提示层与人工接管入口 | 取消会话工具和事件登记，释放在途动作、租约、提示层及 sidecar |
 
 project 内部包含 sessions、conversation、composer、queue、interactions 等功能模块，不将它们再拆成独立插件。
 

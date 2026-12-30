@@ -5,11 +5,10 @@ import { createOwnedSession, sessionConnection } from "../../helpers/ownedSessio
  * 握手与版本协商、会话生命周期、通知流派发为类型化事件、取消、
  * 反向请求（权限 / 结构化提问）。
  *
- * 事件夹具形状对照 skill-eval/tests/test_acp_events.py 的 wire 样本
- * （tool_call / tool_call_update / 嵌套 content）。
+ * 事件夹具覆盖 tool_call、tool_call_update 和嵌套 content。
  */
 
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 
 import {
   AcpResponseError,
@@ -22,6 +21,7 @@ import { EchoAgent } from "../../helpers/echo-agent.ts";
 import { createTransportPair } from "../../../src/plugins/acpConnection/protocol/transport/inMemoryTransport.ts";
 import type { PermissionOption } from "../../../src/plugins/acpRuntime/types.ts";
 import { createChrysDialect } from "../../../src/plugins/agents/enhancements/icode/chrysDialect.ts";
+import { createAcpSession } from "../../../src/plugins/acpRuntime/sessions/channelSession.ts";
 
 type SessionOptions = ConstructorParameters<typeof AcpSession>[1];
 
@@ -68,6 +68,77 @@ function collectEvents(
     });
   });
 }
+
+it("ACP prompt 将投递前后钩子传到同一条 RPC，取消前置检查不会产生回执", async () => {
+  const { session } = await makeReadySession();
+  const events: string[] = [];
+  const afterDispatch = () => { events.push("delivered"); };
+  await expect(session.prompt("拦截", {
+    beforeDispatch: () => { throw new Error("未发送"); },
+    afterDispatch,
+  })).rejects.toThrow("未发送");
+  expect(events).toEqual([]);
+  await session.prompt("允许", {
+    beforeDispatch: () => { events.push("before"); },
+    afterDispatch,
+  });
+  expect(events).toEqual(["before", "delivered"]);
+});
+
+it.each(["cancel", "close", "disconnect"] as const)(
+  "ACP 在最终核验期间 %s 立即收口，迟到的授权不能写出",
+  async (action) => {
+    const { session, agent, peer } = await makeReadySession();
+    let release!: () => void;
+    const beforeDispatch = vi.fn();
+    const afterDispatch = vi.fn();
+    const pending = session.prompt("不得写出", {
+      verifyDispatch: () => new Promise<void>((resolve) => { release = resolve; }),
+      beforeDispatch,
+      afterDispatch,
+    });
+    await vi.waitFor(() => expect(release).toBeDefined());
+    if (action === "cancel") {
+      session.cancel();
+      await expect(pending).resolves.toMatchObject({ stopReason: "cancelled" });
+    } else {
+      const closed = expect(pending).rejects.toThrow();
+      if (action === "disconnect") peer.exit(1);
+      else await session.closeSession();
+      await closed;
+    }
+    release();
+    await Promise.resolve();
+    expect(agent.receivedRequests.some((r) => r.method === "session/prompt")).toBe(false);
+    expect(beforeDispatch).not.toHaveBeenCalled();
+    expect(afterDispatch).not.toHaveBeenCalled();
+  },
+);
+
+it("ACP 占用全部调度名额后，排队的请求须等实际准入才复核授权", async () => {
+  const { session, agent } = await makeReadySession();
+  const gates: (() => void)[] = [];
+  const occupying = Array.from({ length: 5 }, () => session.prompt("占用通道", {
+    verifyDispatch: () => new Promise<void>((_, reject) => {
+      gates.push(() => reject(new Error("释放名额")));
+    }),
+  }));
+  const drained = Promise.allSettled(occupying);
+  await vi.waitFor(() => expect(gates).toHaveLength(5));
+  let allowed = true;
+  const verifyDispatch = vi.fn(() =>
+    allowed ? Promise.resolve() : Promise.reject(new Error("权限已撤销")));
+  const waiting = session.prompt("曾获授权", { verifyDispatch });
+  await Promise.resolve();
+  expect(verifyDispatch).not.toHaveBeenCalled();
+  allowed = false;
+  gates.forEach((release) => release());
+  await expect(waiting).rejects.toThrow("权限已撤销");
+  await drained;
+  expect(verifyDispatch).toHaveBeenCalledTimes(1);
+  expect(agent.receivedRequests.some((r) => r.method === "session/prompt")).toBe(false);
+  await expect(session.prompt("普通消息")).resolves.toMatchObject({ stopReason: "end_turn" });
+});
 
 describe("握手与版本协商", () => {
   it("initialize 成功：版本 1，agentInfo 回读", async () => {
@@ -238,6 +309,124 @@ describe("会话生命周期", () => {
     });
   });
 
+  it("附加目录随原会话加载重新下发，显式空列表清除范围", async () => {
+    const { client, peer } = createTransportPair();
+    const requests: {
+      id: number;
+      method: string;
+      params: Record<string, unknown>;
+    }[] = [];
+    peer.onLine((line) => {
+      const request = JSON.parse(line) as (typeof requests)[number];
+      if (typeof request.id !== "number") return;
+      requests.push(request);
+      const result =
+        request.method === "initialize"
+          ? {
+              protocolVersion: 1,
+              agentInfo: { name: "fixture", version: "1" },
+              agentCapabilities: {
+                loadSession: true,
+                sessionCapabilities: { additionalDirectories: {} },
+              },
+            }
+          : request.method === "session/new"
+            ? { sessionId: "same-session" }
+            : {};
+      peer.writeLine(
+        JSON.stringify({ jsonrpc: "2.0", id: request.id, result }),
+      );
+    });
+    const session = createOwnedSession(client);
+    await session.initialize();
+    await session.newSession("D:/primary", {
+      additionalDirectories: ["D:/related"],
+    });
+    await session.loadSession("same-session", "D:/primary", {
+      additionalDirectories: ["D:/new-related"],
+    });
+    await session.loadSession("same-session", "D:/primary", {
+      additionalDirectories: [],
+    });
+    expect(requests.slice(1).map((request) => request.params)).toEqual([
+      {
+        cwd: "D:/primary",
+        mcpServers: [],
+        additionalDirectories: ["D:/related"],
+      },
+      {
+        sessionId: "same-session",
+        cwd: "D:/primary",
+        mcpServers: [],
+        additionalDirectories: ["D:/new-related"],
+      },
+      {
+        sessionId: "same-session",
+        cwd: "D:/primary",
+        mcpServers: [],
+        additionalDirectories: [],
+      },
+    ]);
+  });
+
+  it("重载前单条会话关闭失败保留通道，同进程其它会话仍可发送", async () => {
+    const { client, peer } = createTransportPair();
+    let canClose = false;
+    let isLoadStalled = false;
+    peer.onLine((line) => {
+      const request = JSON.parse(line) as { id?: unknown; method: string };
+      if (typeof request.id !== "number") return;
+      if (request.method === "session/load" && isLoadStalled) return;
+      const result =
+        request.method === "initialize"
+          ? {
+              protocolVersion: 1,
+              agentInfo: { name: "fixture", version: "1" },
+              agentCapabilities: { loadSession: true },
+            }
+          : request.method === "session/prompt"
+            ? { stopReason: "end_turn" }
+            : {};
+      peer.writeLine(
+        JSON.stringify({
+          jsonrpc: "2.0",
+          id: request.id,
+          ...(request.method === "session/close" && !canClose
+            ? { error: { code: -32603, message: "关闭失败" } }
+            : { result }),
+        }),
+      );
+    });
+    const original = createOwnedSession(client);
+    const neighbor = createAcpSession(sessionConnection(original));
+    await original.initialize();
+    await neighbor.initialize();
+    await original.loadSession("target", "D:/primary");
+    await neighbor.loadSession("neighbor", "D:/other");
+    await expect(original.closeRemoteForReload()).rejects.toThrow("关闭失败");
+    expect(original.sessionId).toBe("target");
+    await expect(neighbor.prompt("仍可执行")).resolves.toMatchObject({
+      stopReason: "end_turn",
+    });
+    canClose = true;
+    await original.closeRemoteForReload();
+    expect(original.sessionId).toBeNull();
+    const candidate = createAcpSession(sessionConnection(original));
+    await candidate.initialize();
+    isLoadStalled = true;
+    await expect(
+      candidate.loadSession("target", "D:/primary", {
+        scopeReload: true,
+        timeoutMs: 25,
+      }),
+    ).rejects.toBeInstanceOf(AcpTimeoutError);
+    expect(candidate.sessionId).toBe("target");
+    await expect(neighbor.prompt("依然可执行")).resolves.toMatchObject({
+      stopReason: "end_turn",
+    });
+    await candidate.closeRemoteForReload();
+  });
+
   it("setMode 触发 current_mode_update 事件", async () => {
     const { session } = await makeReadySession();
     const eventsPromise = collectEvents(session, (list) =>
@@ -347,7 +536,6 @@ describe("prompt 轮次与事件派发", () => {
         },
         { sessionUpdate: "agent_thought_chunk", content: { text: "思考中" } },
         {
-          // 夹具对照 skill-eval/tests/test_acp_events.py::_tool_call
           sessionUpdate: "tool_call",
           toolCallId: "tc-1",
           title: "read_file",
@@ -356,7 +544,6 @@ describe("prompt 轮次与事件派发", () => {
           rawInput: { path: "AGENTS.md" },
         },
         {
-          // 夹具对照 skill-eval/tests/test_acp_events.py::_tool_call_update
           sessionUpdate: "tool_call_update",
           toolCallId: "tc-1",
           status: "completed",
@@ -544,7 +731,7 @@ describe("prompt 轮次与事件派发", () => {
     );
   });
 
-  it("嵌套 content 形状（skill-eval 夹具）宽容抽取文本", () => {
+  it("从嵌套的 content 中抽取文本", () => {
     expect(
       parseChunkText([{ content: { text: "1| line one\n2| line two" } }]),
     ).toBe("1| line one\n2| line two");

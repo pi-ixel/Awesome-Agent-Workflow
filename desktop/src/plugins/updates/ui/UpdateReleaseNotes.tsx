@@ -28,7 +28,12 @@ export function ReleaseNotes({
           {date.replace(/^(\d+)-(\d+)-(\d+)$/, "$1年$2月$3日")}
         </time>
       ) : null}
-      <div className="max-h-72 overflow-y-auto overscroll-contain border-t border-line pt-3 [overflow-wrap:anywhere] [&_h1]:text-ui-lg [&_h2]:text-sm [&_h3]:text-sm">
+      <div
+        tabIndex={0}
+        role="group"
+        aria-label="更新说明正文"
+        className="max-h-72 overflow-y-auto overscroll-contain border-t border-line pt-3 focus-visible:keyboard-focus-marker [overflow-wrap:anywhere] [&_h1]:text-ui-lg [&_h2]:text-sm [&_h3]:text-sm"
+      >
         <MarkdownView
           text={release.notes.trim() || "新版本已准备就绪，暂无详细更新说明。"}
           onOpenExternal={openExternal}
@@ -43,7 +48,9 @@ export function UpdateReleaseNotes({
   release,
   openExternal,
   children,
+  summary,
 }: {
+  readonly summary?: ReactNode;
   readonly release: UpdateManifest;
   readonly openExternal: UpdatesService["openExternal"];
   readonly children: ReactNode;
@@ -201,8 +208,9 @@ export function UpdateReleaseNotes({
           onMouseLeave={scheduleClose}
           onFocus={clearTimer}
           onClick={(event) => event.stopPropagation()}
-          className="fixed z-[60] flex w-96 max-w-[calc(100vw-32px)] flex-col overflow-y-auto p-4 focus-visible:outline focus-visible:outline-focus-ring"
+          className={`fixed z-[60] flex ${summary ? "w-60" : "w-96"} max-w-[calc(100vw-32px)] flex-col overflow-y-auto p-4 focus-visible:keyboard-focus-marker`}
         >
+          {summary ? <div id={id}>{summary}</div> : <>
           <h2 id={id} className="mb-1 text-sm font-medium">
             v{release.version} 更新日志
           </h2>
@@ -218,6 +226,7 @@ export function UpdateReleaseNotes({
           >
             查看全部更新日志
           </TextLink>
+          </>}
         </HintSurface>,
         document.body,
       )}

@@ -1,10 +1,17 @@
+import { rememberReadingPosition, resumeScrollTop, type ProjectResumeRef } from "./sessionResume.ts";
+import { containOffscreenReplies, readVisibleMessageAnchor, readingAdjustment } from "./conversationResize.ts";
 import { IconButton } from "../../../../shared/ui/IconButton.tsx";
+import type { ComposerCostume } from "../../types.ts";
 import type { SessionHandoff, SessionItem } from "../types.ts";
 import type { SkillsService } from "../../../skills/service.ts";
 import type { GitService } from "../../../git/service.ts";
 import type { GitReviewNavigation } from "../../../git/types.ts";
 import type { ProjectExtension, ProjectSlashEntry } from "../../ui/extension.ts";
-import { useRightPanelSliding } from "../../../workbench/service.ts";
+import {
+  useFullViewConversation,
+  useRightPanelWidthHold,
+  useWorkbenchColumnResizing,
+} from "../../../workbench/service.ts";
 import {
   useSessionValue,
   useApprovalValue,
@@ -12,6 +19,7 @@ import {
 } from "../../ui/bindings/conversationView.ts";
 import { useProjectComposer } from "../../ui/bindings/composerView.ts";
 import {
+  useProjectName,
   useWorkspaceCommands,
   useWorkspaceValue,
 } from "../../ui/bindings/workspaceView.ts";
@@ -26,7 +34,7 @@ import { useRegisteredSnapshot } from "../../../../shared/state/useRegisteredSna
 import { useWindowDisplayed } from "../../../workbench/service.ts";
 import type { ProjectService, ProjectWorkspace } from "../../service.ts";
 import { useSessionCommands } from "./useSessionCommands.ts";
-import type { ContentBlock } from "../../../../contracts/acp/protocol.ts";
+import type { ContentBlock } from "../../../../contracts/agent/session.ts";
 import { ElicitationDock } from "../../interactions/ui/ElicitationModal.tsx";
 import { ArchiveNotice } from "../../ui/ArchiveNotice.tsx";
 import { ReconnectButton } from "./ReconnectButton.tsx";
@@ -65,26 +73,32 @@ import {
 import {
   memo,
   useCallback,
+  useContext,
   useEffect,
   useLayoutEffect,
   useMemo,
   useRef,
   useState,
   type CSSProperties,
+  type ReactNode,
 } from "react";
 import { chatWidthClassOf, chatWidthOptions } from "./chatWidth.ts";
 import { useProjectPreferences } from "../../ui/preferencesView.tsx";
 import { ActionButton, Spinner } from "../../../../shared/ui/controls.tsx";
+import { Callout } from "../../../../shared/ui/Callout.tsx";
 import { ScopedErrorBoundary } from "../../../../shared/ui/ErrorBoundary.tsx";
 import {
   ArrowDownIcon,
   WidthFullIcon,
   WidthStandardIcon,
   WidthWideIcon,
-  XIcon,
 } from "../../../../shared/ui/icons.tsx";
 import { AssistantMessage } from "./AssistantMessage.tsx";
-import { ChatInput } from "./ChatInput.tsx";
+import { ChatInput, idlePlaceholder } from "./ChatInput.tsx";
+import { ComposerPet, type ComposerPetPose } from "./ComposerPet.tsx";
+import { ProjectWelcomeArt } from "../../ui/ProjectWelcomeArt.tsx";
+import { pathKey, projectFolderPath } from "../../../../shared/panelPaths.ts";
+import { isRelatedScopeBlocked } from "../../sessions/relatedProjects.ts";
 import { PlanCard } from "./PlanCard.tsx";
 import { QuestionDock } from "../../interactions/ui/QuestionDock.tsx";
 import { QueueDock } from "./QueueDock.tsx";
@@ -95,6 +109,19 @@ import { SystemNotice } from "./SystemNotice.tsx";
 import { ThoughtBlock } from "./ThoughtBlock.tsx";
 import { ToolCallCard } from "./ToolCallCard.tsx";
 import { createConversationTurns } from "./conversationTurns.ts";
+import { decodeAnnotationMessage } from "../../composer/annotationMessage.ts";
+import type { ReplyQuote } from "../../composer/replyQuotes.ts";
+import { composerScopeKey } from "../../composer/scope.ts";
+import { ConversationDocumentContext } from "./documentView.ts";
+import { ReplyQuoteNavigation } from "./replyQuoteView.ts";
+import { ReplyQuoteSelection } from "./ReplyQuoteSelection.tsx";
+import { revealReplyQuote } from "./replyQuoteJump.ts";
+import { findQuotedReply } from "./replyText.ts";
+import {
+  expansionKey,
+  expansionScope,
+  turnHistoryId,
+} from "./useExpansionState.ts";
 import { ConversationTurnView } from "./ConversationTurnView.tsx";
 import { ExpansionScopeProvider } from "./expansionState.tsx";
 import {
@@ -180,6 +207,14 @@ const renderSessionItem = (item: SessionItem): React.JSX.Element => (
   <SessionItemView item={item} />
 );
 
+/** 只摆对话本身时，附给 Agent 的说明不摆。 */
+const renderPlainItem = (item: SessionItem): React.JSX.Element =>
+  item.kind === "user" ? (
+    <UserMessage item={item} showContext={false} />
+  ) : (
+    renderSessionItem(item)
+  );
+
 /** 时段问候（hero 主标题的一部分；测试以系统时间驱动）。 */
 function greetingOfHour(hour: number): string {
   if (hour < 5) {
@@ -224,11 +259,12 @@ function resolveDraftGreetingFontSizePx(
   );
 }
 
-/** 空会话的 hero（ZCode ConversationDraftEmptyState 式空态）：大 logo 水印
- * 垫底（底部渐隐）、品牌名独立行、时段问候按共享标题字号和容器宽度自适应。
+/** 空会话的欢迎区：品牌插画、品牌名与时段问候按容器宽度自适应。
  * 入口 chips 不在这里——它们跟随输入区渲染（见 DraftPromptChips）。 */
 function EmptyPrompts() {
-  const greeting = `${greetingOfHour(new Date().getHours())}，今天想推进什么？`;
+  const profile = useProjectView()?.greetingProfile;
+  const name = useRegisteredSnapshot(profile, (state) => state?.name.trim() ?? "");
+  const greeting = `${greetingOfHour(new Date().getHours())}，${name ? `${name}，` : ""}今天想推进什么？`;
   const [greetingFontSizePx, setGreetingFontSizePx] = useState<number>();
   const greetingContainerRef = useRef<HTMLHeadingElement | null>(null);
   const greetingMeasureRef = useRef<HTMLSpanElement | null>(null);
@@ -293,8 +329,9 @@ function EmptyPrompts() {
   return (
     <div
       data-testid="draft-greeting-hero"
-      className="draft-greeting-hero relative flex flex-col items-center gap-4 pb-2 pt-1 text-center"
+      className="relative flex flex-col items-center gap-4 pb-2 pt-1 text-center"
     >
+      <ProjectWelcomeArt />
       <p aria-hidden={true} className="draft-greeting-brand">
         Awesome Agent <span>Workspace</span>
       </p>
@@ -309,12 +346,10 @@ function EmptyPrompts() {
               } as CSSProperties)
         }
       >
-        <span
-          ref={greetingMeasureRef}
-          aria-hidden={true}
-          className="draft-greeting-measure"
-        >
-          {greeting}
+        <span aria-hidden={true} className="absolute size-0 overflow-hidden">
+          <span ref={greetingMeasureRef} className="draft-greeting-measure">
+            {greeting}
+          </span>
         </span>
         {greeting}
       </h2>
@@ -327,21 +362,32 @@ const NO_EXTENSION_ENTRIES: readonly ProjectSlashEntry[] = [];
 /** 空态常用入口 chips：渲染在居中输入区下方（ZCode 式空态的呈现顺序：
  * 问候 → 输入框 → chips）。文字类 chip 预填输入框，过目可改，再自己发送；
  * 扩展给的快捷动作直接执行（如工作流：有进行中的运行时去看它，否则去启动）。 */
+export interface DraftPrompt {
+  readonly label: string;
+  readonly text: string;
+}
+
+const projectDraftPrompts: readonly DraftPrompt[] = [
+  { label: "介绍这个项目", text: "请介绍当前项目的结构与主要功能。" },
+  {
+    label: "梳理可继续的事项",
+    text: "请根据当前项目状态，梳理可以继续推进的事项。",
+  },
+];
+
 function DraftPromptChips({
   quickAction,
+  draftPrompts = projectDraftPrompts,
   widthClass,
 }: {
   readonly quickAction: { readonly label: string; readonly run: () => void } | null;
+  readonly draftPrompts?: readonly DraftPrompt[];
   readonly widthClass: string;
 }) {
   const composer = useProjectComposer();
   const prompts: readonly { label: string; text?: string; run?: () => void }[] = [
     ...(quickAction ? [{ label: quickAction.label, run: quickAction.run }] : []),
-    { label: "介绍这个项目", text: "请介绍当前项目的结构与主要功能。" },
-    {
-      label: "梳理可继续的事项",
-      text: "请根据当前项目状态，梳理可以继续推进的事项。",
-    },
+    ...draftPrompts,
   ];
   return (
     <div
@@ -366,16 +412,8 @@ function DraftPromptChips({
   );
 }
 
-function readVisibleMessageAnchor(scroll: HTMLElement) {
-  const top = scroll.getBoundingClientRect().top;
-  for (const item of scroll.querySelectorAll<HTMLElement>("[data-item-id]")) {
-    const rect = item.getBoundingClientRect();
-    if (rect.bottom > top && rect.height > 0) return { item, offset: top - rect.top };
-  }
-  return null;
-}
-
 export function SessionView({
+  projectResume,
   fileCandidates,
   ownsFindShortcut,
   skillCandidates,
@@ -386,7 +424,19 @@ export function SessionView({
   extension,
   openDiagnostics,
   openArchiveSettings,
+  showComposerPet = true,
+  composerPetPose,
+  composerDecoration,
+  costume = null,
+  draftPrompts,
+  lead,
+  tail,
+  isPlain = false,
+  draftOwner,
+  placeholder,
+  approvalNote,
 }: {
+  readonly projectResume?: ProjectResumeRef;
   readonly fileCandidates?: ConversationDocumentView["fileCandidates"];
   readonly ownsFindShortcut?: ConversationDocumentView["ownsFindShortcut"];
   readonly skillCandidates?: SkillsService["candidates"];
@@ -397,13 +447,33 @@ export function SessionView({
   readonly extension?: ProjectExtension;
   readonly openDiagnostics?: () => void;
   readonly openArchiveSettings?: () => void;
+  readonly showComposerPet?: boolean;
+  readonly composerPetPose?: ComposerPetPose;
+  /** 换掉输入框上沿的小狐狸；null 不显示。 */
+  readonly composerDecoration?: ReactNode;
+  /** 小狐狸和输入框穿的装扮。 */
+  readonly costume?: ComposerCostume | null;
+  /** 空会话下方的建议，点了填进输入框；不给时用项目会话的默认建议。 */
+  readonly draftPrompts?: readonly DraftPrompt[];
+  /** 接在第一条消息前面的内容；有它时空会话不显示问候。 */
+  readonly lead?: ReactNode;
+  /** 接在最后一条消息后面的内容；有它时空会话不显示问候。 */
+  readonly tail?: ReactNode;
+  /** 只摆对话本身：提问导航、宽度切换和附给 Agent 的说明不显示。 */
+  readonly isPlain?: boolean;
+  /** 草稿归在谁名下；不给时跟着会话。 */
+  readonly draftOwner?: string;
+  /** 输入框平时的提示文字。 */
+  readonly placeholder?: string;
+  /** 每次询问时，这里和平常的会话有什么不同。 */
+  readonly approvalNote?: string;
 }) {
   const navigation = useProjectNavigation();
   const page = useProjectPage();
   const projectView = useProjectView();
   const project = projectView?.project;
-  const rightPanelSliding = useRightPanelSliding();
-  const ExtensionSessionBanner = extension?.SessionBanner;
+  const columnResizing = useWorkbenchColumnResizing();
+  const fullView = useFullViewConversation();
   const {
     sendPrompt,
     enqueuePrompt,
@@ -425,6 +495,8 @@ export function SessionView({
     findOpen && findQuery.trim() ? state.historyPreview?.items ?? state.items : undefined,
   );
   const isAgentRunning = useSessionValue((state) => state.isAgentRunning);
+  const hasPet = composerDecoration === undefined && showComposerPet;
+  const worn = hasPet ? costume : null;
   const turnState = useSessionValue((state) => state.turnState);
   const isAwaitingUser = useSessionValue((state) => state.isAwaitingUser);
   const {
@@ -432,6 +504,14 @@ export function SessionView({
     values: { messageStreamShowTodos: showPlans, messageStreamMode, chatWidth },
   } = useProjectPreferences();
   const activeSessionId = useSessionValue((state) => state.activeSessionId);
+  const relatedProjects = useSessionValue((state) => state.relatedProjects);
+  const fileCandidateProjects = useMemo(
+    () =>
+      relatedProjects?.paths.length
+        ? [relatedProjects.primary, ...relatedProjects.paths]
+        : undefined,
+    [relatedProjects],
+  );
   const agentKey = useSessionValue((state) => state.agentKey);
   const hasCumulativePromptUsage = useSessionValue(
     (state) => state.hasCumulativePromptUsage,
@@ -452,6 +532,48 @@ export function SessionView({
   // 项目已关闭（activePath 落空）时的空态改为「重新打开项目」入口
   const openWorkspace = useWorkspaceCommands()?.openWorkspace;
   const contextPath = useProjectPageValue((state) => state.contextPath);
+  const displayedSessionId = openingSessionId ?? activeSessionId;
+  const floatingProjectName = useProjectName(contextPath ?? activePath ?? "");
+  const title = useSessionValue((state) => {
+    if (!contextPath || !displayedSessionId) return undefined;
+    const key = pathKey(contextPath);
+    const path = Object.keys(state.sessionsByPath).find(
+      (path) => pathKey(path) === key,
+    );
+    const sessions = path ? state.sessionsByPath[path] : undefined;
+    return sessions?.find((session) => session.id === displayedSessionId)
+      ?.title;
+  }) || (contextPath && displayedSessionId && agentKey
+    ? project?.sessions.sessionOrigin?.({ workspacePath: contextPath, sessionId: displayedSessionId, agentKey: agentKey })?.title
+    : undefined) || "会话";
+  const floatingSession = useRef<{
+    scope: string;
+    id: string | null;
+    key: string;
+  } | null>(null);
+  const registerFullViewConversation = fullView?.setConversation;
+  useLayoutEffect(() => {
+    if (!registerFullViewConversation) return;
+    const scope = JSON.stringify([contextPath, agentKey]);
+    const previous = floatingSession.current;
+    // 草稿发出首条消息后拿到会话 ID，继续沿用浮窗位置。
+    const sameSession =
+      previous?.scope === scope &&
+      (previous.id === displayedSessionId ||
+        (previous.id === null && !openingSessionId));
+    const key = sameSession ? previous.key : crypto.randomUUID();
+    floatingSession.current = { scope, id: displayedSessionId, key };
+    registerFullViewConversation({ key, title, projectName: floatingProjectName, running: isAgentRunning });
+  }, [
+    registerFullViewConversation,
+    contextPath,
+    agentKey,
+    displayedSessionId,
+    openingSessionId,
+    title,
+    floatingProjectName,
+    isAgentRunning,
+  ]);
   const extensionAction = useRegisteredSnapshot(
     extension?.quickAction,
     (state) => state ?? null,
@@ -460,6 +582,19 @@ export function SessionView({
     extension?.slashEntries,
     (state) => state ?? NO_EXTENSION_ENTRIES,
   );
+  const promptSkills = useRegisteredSnapshot(
+    projectView?.project.conversation.promptSkills,
+    (state) => state,
+  );
+  const slashEntries = useMemo(() => [
+    ...extensionEntries,
+    ...(promptSkills ?? []).map(({ command, description }) => ({
+      id: `builtin-skill:${command}`,
+      label: command,
+      description,
+      insertText: `/${command}`,
+    })),
+  ], [extensionEntries, promptSkills]);
   const quickAction =
     extensionAction && contextPath
       ? { label: extensionAction.label, run: () => extensionAction.run(contextPath) }
@@ -479,13 +614,14 @@ export function SessionView({
   // 交接中（ADR 039）：那句话已经发出、扩展还没接手，像平常发消息一样显示在信息流末尾。
   const handoff = useSessionValue((state) => state.handoff ?? null);
   const isCenteredEmpty =
-    showConnectionIntro || (items.length === 0 && pendingCount === 0 && handoff === null);
-  // chips 只跟随「可发首条消息」的空态：连接中与项目已关闭不显示
+    !fullView?.isFloating &&
+    (showConnectionIntro ||
+      (items.length === 0 && pendingCount === 0 && handoff === null && !lead && !tail));
+  // 草稿可编辑时保留快捷入口，避免模型加载完成后改变居中布局。
   const showDraftChips =
     isCenteredEmpty &&
-    !connectionPending &&
     !showConnectionIntro &&
-    !(activePath === null && contextPath !== null);
+    (isDraftPreparing || (!connectionPending && !(activePath === null && contextPath !== null)));
   // 内容宽度档：消息流 / 输入卡 / 停靠坞共用（对齐），就地三档循环
   const widthClass = chatWidthClassOf(chatWidth);
   const nextWidth =
@@ -541,7 +677,9 @@ export function SessionView({
   useEffect(() => {
     function handleFindKeys(event: KeyboardEvent): void {
       if (ownsFindShortcut?.(event)) return;
-      if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === "f") {
+      // 被别的页面盖住（隐藏）的会话视图不接快捷键，归正在显示的那个
+      if (scrollRef.current?.closest("[hidden]")) return;
+      if ((event.ctrlKey || event.metaKey) && !event.shiftKey && !event.altKey && !event.isComposing && event.key.toLowerCase() === "f") {
         event.preventDefault();
         event.stopPropagation();
         setFindOpen(true);
@@ -581,28 +719,55 @@ export function SessionView({
     };
   }, [findOpen, findQuery, findActiveIndex, findIndex, findMatchedItemIds, messageStreamMode]);
   const footerRef = useRef<HTMLDivElement | null>(null);
-  // 消息流的原生滚动条占位也同步给底部，标准/宽/全宽均沿同一边界居中。
+  // 空会话按两行草稿算出居中时的下边距。正文变高只消耗上方空间，
+  // 欢迎区放不下时沿用消息区滚动，避免输入卡和快捷入口被挤出窗口。
   useLayoutEffect(() => {
-    const scroll = scrollRef.current;
+    if (!isCenteredEmpty || showConnectionIntro || typeof ResizeObserver === "undefined") return;
     const footer = footerRef.current;
-    if (!scroll || !footer) return;
-    const align = (): void => {
-      footer.style.paddingRight = `${scroll.offsetWidth - scroll.clientWidth}px`;
+    const container = footer?.parentElement;
+    const scroll = scrollRef.current;
+    const card = footer?.querySelector<HTMLElement>(".composer-card");
+    const editor = card?.querySelector<HTMLElement>(".composer-editor");
+    if (!footer || !container || !scroll || !card || !editor) return;
+    const observer = new ResizeObserver(() => {
+      // 附件挤占正文高度时，卡片上沿到正文下沿的总高度保持不变。
+      const growth = editor.getBoundingClientRect().bottom - card.getBoundingClientRect().top
+        - parseFloat(getComputedStyle(editor).minHeight);
+      const spare = container.clientHeight - footer.getBoundingClientRect().height - scroll.scrollHeight;
+      const margin = `${Math.max(0, (spare + growth) / 2)}px`;
+      if (footer.style.marginBottom !== margin) footer.style.marginBottom = margin;
+    });
+    // 下边距本身会改变滚动视口，监听内容列，避免反复触发布局。
+    for (const node of [container, editor, footer]) observer.observe(node);
+    if (messageColumnRef.current) observer.observe(messageColumnRef.current);
+    return () => {
+      observer.disconnect();
+      footer.style.removeProperty("margin-bottom");
     };
-    align();
-    const observer =
-      typeof ResizeObserver === "undefined" ? null : new ResizeObserver(align);
-    observer?.observe(scroll);
-    return () => observer?.disconnect();
-  }, []);
-  const [visibleCount, setVisibleCount] = useState(WINDOW_CHUNK);
-  // 渐进上屏：首帧只挂尾部少量回合（视口在底部），其余用 rAF 分批补完。
-  // 首次加载的 reconcile 从「150 条一帧做完」变成「头部立刻可见，后台追赶」。
-  const [mountedTurnCount, setMountedTurnCount] = useState(FIRST_MOUNT_TURNS);
+  }, [isCenteredEmpty, showConnectionIntro]);
+  const scope = JSON.stringify([agentKey, activeSessionId, contextPath]);
+  const [viewScope, setViewScope] = useState(scope);
+  const switching = viewScope !== scope;
+  const [resume, setResume] = useState(() => {
+    const saved = projectResume?.current;
+    return saved?.scope === scope && items.length > saved.windowStart ? saved : null;
+  });
+  const [windowSize, setWindowSize] = useState(WINDOW_CHUNK);
   // following 只由真实用户滚动输入改变（ZCode timelineScrollAnchor 语义）：
   // ref 是同步权威值——capture handler 与内容 commit 的 layout effect 在
   // state 落定之前就要读写；state 只驱动「回到底部」按钮的呈现。
-  const [isFollowing, setIsFollowing] = useState(initialFollowing());
+  const [isFollowing, setIsFollowing] = useState(!resume && initialFollowing());
+  // 阅读历史时固定窗口起点。等到布局提交后再扩窗会先卸载正在看的消息。
+  const [readingStart, setReadingStart] = useState(resume?.windowStart ?? null);
+  const visibleCount = switching ? WINDOW_CHUNK : readingStart === null
+    ? windowSize
+    : Math.max(windowSize, items.length - readingStart);
+  const windowStart = Math.max(0, items.length - visibleCount);
+  if (!isFollowing && readingStart !== windowStart) setReadingStart(windowStart);
+  if (isFollowing && readingStart !== null) {
+    setReadingStart(null);
+    setWindowSize(visibleCount);
+  }
   const isWindowDisplayed = useWindowDisplayed();
   useLayoutEffect(() => {
     const setFollowing = foreground?.setPlaybackFollowing;
@@ -616,7 +781,7 @@ export function SessionView({
       setFollowing(false);
     };
   }, [foreground, isFollowing, isWindowDisplayed]);
-  const followingRef = useRef(initialFollowing());
+  const followingRef = useRef(isFollowing);
   const commitFollowing = useCallback((following: boolean): void => {
     if (followingRef.current === following) return;
     followingRef.current = following;
@@ -643,6 +808,7 @@ export function SessionView({
     scope: string;
     anchor: ReturnType<typeof readVisibleMessageAnchor>;
   } | null>(null);
+  const resizeAnchorRef = useRef<ReturnType<typeof readVisibleMessageAnchor>>(null);
   // 最近一次已账目的可见布局：折叠思考/工具的分片也更新 items 但不改可见
   // 高度——布局未变时不重复写 scrollTop，不打断贴底阈值内的阅读位置。
   const lastAnchorLayoutRef = useRef<{
@@ -699,29 +865,38 @@ export function SessionView({
     [buildTurns, items, visibleCount, isAgentRunning, turnState, showPlans, hasCumulativePromptUsage],
   );
 
-  // 渐进上屏追赶循环：每帧多挂一批回合，直到窗口内全部就绪。流式新回合
-  // 到来时 slice(-n) 先短暂让最早的回合退场，下一帧即追回（叶子卡片 memo，
-  // 重挂成本可忽略）。挂载批会让内容在顶部撑高——rAF 里先记「距底锚」，
-  // 渲染后按它平移 scrollTop：跟随中即贴底，阅读中视口钉在原内容上。
+  // 分批加载时按回合 ID 锚住首条，避免窗口两端变化让已挂载的回复退场。
+  // undefined 等待首批历史，null 表示追赶完成，此后直接追加。
+  const startId = !visibleTurns.length ? undefined
+    : (!switching && resume) || visibleTurns.length <= FIRST_MOUNT_TURNS ? null
+    : visibleTurns[visibleTurns.length - FIRST_MOUNT_TURNS]!.id;
+  const [firstId, setFirstId] = useState(startId);
+  if (!switching && firstId === undefined && startId !== undefined) setFirstId(startId);
+  const firstTurn = firstId
+    ? Math.max(0, visibleTurns.findIndex((turn) => turn.id === firstId))
+    : 0;
+  const nextId = firstTurn > MOUNT_STEP ? visibleTurns[firstTurn - MOUNT_STEP]!.id : null;
   useEffect(() => {
-    if (mountedTurnCount >= visibleTurns.length) {
-      return;
-    }
-    const handle = requestAnimationFrame(() => {
+    if (firstTurn === 0) return;
+    // rAF 在绘制前执行，直接补挂会把首屏和下一批挤在同一帧。
+    let timer: number | undefined;
+    const frame = requestAnimationFrame(() => {
+      timer = window.setTimeout(mountOlder, 0);
+    });
+    function mountOlder() {
       const element = scrollRef.current;
       if (element !== null && prependAnchorRef.current === null) {
         prependAnchorRef.current = element.scrollHeight - element.scrollTop;
       }
-      setMountedTurnCount((count) =>
-        Math.min(count + MOUNT_STEP, visibleTurns.length),
-      );
-    });
-    return () => cancelAnimationFrame(handle);
-  }, [mountedTurnCount, visibleTurns.length]);
-  const fullyMounted = mountedTurnCount >= visibleTurns.length;
-  const mountedTurns = fullyMounted
-    ? visibleTurns
-    : visibleTurns.slice(-mountedTurnCount);
+      setFirstId(nextId);
+    }
+    return () => {
+      cancelAnimationFrame(frame);
+      window.clearTimeout(timer);
+    };
+  }, [scope, firstTurn, nextId]);
+  const fullyMounted = firstTurn === 0;
+  const mountedTurns = fullyMounted ? visibleTurns : visibleTurns.slice(firstTurn);
 
   // 项目或会话变化时创建新目录，避免同名或复用条目引用跨会话串缓存。
   const queryBuilder = useMemo(
@@ -735,16 +910,17 @@ export function SessionView({
     [queryBuilder, items, isAgentRunning],
   );
   // 只让内部内容列留位，主滚动视口始终延伸到悬浮卡右边。
-  const queryRailInset = queries.length >= 2
-    ? "@min-[864px]/conversation:pl-[max(28px,calc(var(--ui-icon-unit)*36_-_8px))]"
+  const queryRailInset = !isPlain && queries.length >= 2
+    ? "pl-[clamp(0px,calc(100cqw_-_816px),max(28px,calc(var(--ui-icon-unit)*36_-_8px)))]"
     : "";
   const syncActiveQuery = useCallback((): void => {
     const scroll = scrollRef.current;
     if (!scroll) return;
-    const positions = Array.from(
-      scroll.querySelectorAll<HTMLElement>("[data-query-id]"),
-    ).map((node) => ({ id: node.dataset.queryId ?? "", top: node.offsetTop }));
     const anchor = queryAnchorRef.current;
+    const positions = queries.length < 2 && !anchor ? [] : Array.from(
+      scroll.querySelectorAll<HTMLElement>("[data-query-id]"),
+      (node) => ({ id: node.dataset.queryId ?? "", top: node.offsetTop }),
+    );
     const anchored = navigationPausedRef.current && anchor
       ? positions.find(position => position.id === anchor.id)
       : undefined;
@@ -758,55 +934,47 @@ export function SessionView({
         lastObservedScrollTopRef.current = scroll.scrollTop;
       }
       setActiveQueryId(anchor.id);
-      return;
+    } else {
+      setActiveQueryId(activeQueryAt(queries, positions, scroll.scrollTop, windowStart));
     }
-    setActiveQueryId(
-      activeQueryAt(
-        queries,
-        positions,
-        scroll.scrollTop,
-        Math.max(0, items.length - visibleCount),
-      ),
-    );
-  }, [queries, items.length, visibleCount, markProgrammaticScroll]);
-  const scope = JSON.stringify([agentKey, activeSessionId, contextPath]);
-  const [viewScope, setViewScope] = useState(scope);
-  if (viewScope !== scope) {
+    if (projectResume)
+      rememberReadingPosition(projectResume, scope, scroll, windowStart, followingRef.current, positions);
+  }, [queries, windowStart, markProgrammaticScroll, projectResume, scope]);
+  if (switching) {
     setViewScope(scope);
-    setVisibleCount(WINDOW_CHUNK);
-    setMountedTurnCount(FIRST_MOUNT_TURNS);
+    setWindowSize(WINDOW_CHUNK);
+    setReadingStart(null);
+    setFirstId(startId);
+    setResume(null);
     setIsFollowing(true);
   }
   useLayoutEffect(() => {
     navigationPausedRef.current = false;
-    followingRef.current = initialFollowing();
+    followingRef.current = !resume && initialFollowing();
     clearUserScrollIntent();
     prependAnchorRef.current = null;
     lastAnchorLayoutRef.current = null;
     lastLengthRef.current = 0;
+    if (resume && scrollRef.current) {
+      scrollRef.current.scrollTop = resumeScrollTop(scrollRef.current, resume);
+    }
     lastObservedScrollTopRef.current = scrollRef.current?.scrollTop ?? 0;
     layoutScrollGuardUntilRef.current = 0;
     programmaticScrollFrameRef.current = null;
     jumpTargetRef.current = null;
     queryAnchorRef.current = null;
-  }, [scope, clearUserScrollIntent]);
+  }, [scope, clearUserScrollIntent, resume]);
   useLayoutEffect(() => {
     syncActiveQuery();
-    const observer =
-      typeof ResizeObserver === "undefined"
-        ? null
-        : new ResizeObserver(syncActiveQuery);
-    if (messageColumnRef.current) observer?.observe(messageColumnRef.current);
-    return () => observer?.disconnect();
   }, [syncActiveQuery, visibleTurns]);
   const jumpToQuery = (query: QueryNavigationItem): void => {
     navigationPausedRef.current = true;
     prependAnchorRef.current = null;
     clearUserScrollIntent();
     commitFollowing(false);
-    setVisibleCount((count) => Math.max(count, items.length - query.itemIndex));
+    setWindowSize(Math.max(visibleCount, items.length - query.itemIndex));
     // 导航是用户点名要看的位置：立即全量挂载，不做渐进追赶
-    setMountedTurnCount(Number.MAX_SAFE_INTEGER);
+    setFirstId(null);
     queryAnchorRef.current = null;
     jumpTargetRef.current = query.id;
     setJumpRevision((revision) => revision + 1);
@@ -834,6 +1002,100 @@ export function SessionView({
     jumpTargetRef.current = null;
   }, [jumpRevision, visibleCount, markProgrammaticScroll]);
 
+  // ---- 跳回引用的原文：先挂载、展开它所在的位置，再滚动并短暂标出 ----
+  const showToast = useContext(ConversationDocumentContext)?.showToast;
+  const [quoteJump, setQuoteJump] = useState<{
+    readonly quote: ReplyQuote;
+    readonly itemId: string;
+  } | null>(null);
+  const isConclusionOnly = messageStreamMode === "conclusion";
+  const expansion = project?.conversation.expansion;
+  const expansionProject = contextPath ?? activePath ?? "";
+  const jumpToQuote = useCallback(
+    (quote: ReplyQuote): void => {
+      const session = foregroundSession?.getState();
+      if (!session) return;
+      const items =
+        session.historyPreview?.items ?? session.timelineItems ?? session.items;
+      const found = findQuotedReply(items, quote);
+      if (!found) {
+        showToast?.({ message: "原文已不在这个会话里", variant: "warn" });
+        return;
+      }
+      const itemId = found.item.id;
+      const turn = isConclusionOnly
+        ? createConversationTurns()(
+            items,
+            items.length,
+            session.isAgentRunning,
+            session.turnState,
+            true,
+          ).find((entry) => entry.history.some(({ id }) => id === itemId))
+        : undefined;
+      if (turn)
+        expansion?.set(
+          expansionKey(
+            expansionScope(
+              expansionProject,
+              session.activeSessionId ?? "",
+              session.agentKey,
+            ),
+            turnHistoryId(turn.id),
+          ),
+          true,
+        );
+      navigationPausedRef.current = true;
+      prependAnchorRef.current = null;
+      jumpTargetRef.current = null;
+      queryAnchorRef.current = null;
+      clearUserScrollIntent();
+      commitFollowing(false);
+      // 多带一段前文：只从这条回复开始挂载的话，原文会顶在最上面，看不到上下文。
+      setWindowSize((count) =>
+        Math.max(
+          count,
+          Math.min(items.length, items.length - found.index + WINDOW_CHUNK),
+        ),
+      );
+      setFirstId(null);
+      setQuoteJump({ quote, itemId });
+    },
+    [
+      foregroundSession,
+      showToast,
+      isConclusionOnly,
+      expansion,
+      expansionProject,
+      clearUserScrollIntent,
+      commitFollowing,
+    ],
+  );
+  useEffect(() => {
+    const scroll = scrollRef.current;
+    if (!quoteJump || !scroll) return;
+    return revealReplyQuote({
+      ...quoteJump,
+      scroll,
+      isCurrent: () =>
+        navigationPausedRef.current &&
+        jumpTargetRef.current === null &&
+        queryAnchorRef.current === null,
+      onScroll: () => {
+        markProgrammaticScroll();
+        lastObservedScrollTopRef.current = scroll.scrollTop;
+      },
+    });
+  }, [quoteJump, markProgrammaticScroll]);
+  const quoteScope =
+    activePath === null
+      ? null
+      : composerScopeKey(activePath, activeSessionId, agentKey, draftOwner);
+  const focusComposer = useCallback(() => {
+    footerRef.current
+      ?.querySelector<HTMLTextAreaElement>("[data-chat-input] textarea")
+      ?.focus({ preventScroll: true });
+  }, []);
+
   // ---- Esc 全局停止：agent 运行中按 Esc 直接取消当前轮 ----
   // 让位规则（不误停）：IME 组词中；mention 面板 / 审批弹窗 / 提问面板 /
   // 关闭确认 / 项目添加浮层 / 覆盖页 / 时间线抽屉打开时——前四者各自
@@ -858,6 +1120,10 @@ export function SessionView({
       if (page?.getState().overlayOpen) {
         return;
       }
+      // 切到 Supervisor、看板等页面时会话只是藏起来，在那里按 Esc 与它无关。
+      if (scrollRef.current?.closest("[hidden]")) {
+        return;
+      }
       event.preventDefault();
       requestCancel();
     }
@@ -880,17 +1146,14 @@ export function SessionView({
     const previous = lastLengthRef.current;
     lastLengthRef.current = items.length;
     if (items.length < previous) {
-      setVisibleCount(WINDOW_CHUNK);
-      setMountedTurnCount(FIRST_MOUNT_TURNS);
+      setWindowSize(WINDOW_CHUNK);
+      setReadingStart(null);
+      setFirstId(undefined);
+      setResume(null);
       followingRef.current = initialFollowing();
       setIsFollowing(true);
       lastAnchorLayoutRef.current = null;
       return;
-    }
-    if (items.length > previous && !followingRef.current) {
-      setVisibleCount((count) =>
-        Math.min(items.length, count + items.length - previous),
-      );
     }
     const element = scrollRef.current;
     if (element === null) {
@@ -933,16 +1196,38 @@ export function SessionView({
       lastObservedScrollTopRef.current = element.scrollTop;
     }
   }, [
+    scope,
     items,
     visibleCount,
-    mountedTurnCount,
+    firstTurn,
     markLayoutScrollGuard,
     markProgrammaticScroll,
     commitFollowing,
     getActiveUserScrollIntent,
   ]);
 
-  // 叶子正文独立提交，内容或视口尺寸变化时仍按原跟随状态贴底。
+  useLayoutEffect(() => {
+    const element = scrollRef.current;
+    // 按住分隔线后，之前滚轮的惯性标志不再代表新的滚动输入。
+    if (columnResizing) clearUserScrollIntent();
+    const previous = resizeAnchorRef.current;
+    // pointerup 可能比最后一帧更早到达，先按最终宽度校正阅读点。
+    if (!columnResizing && previous && element?.contains(previous.item) &&
+        !followingRef.current && !navigationPausedRef.current) {
+      const adjustment = readingAdjustment(element, previous);
+      if (Math.abs(adjustment) >= 1) {
+        markLayoutScrollGuard();
+        markProgrammaticScroll();
+        element.scrollTop += adjustment;
+        lastObservedScrollTopRef.current = element.scrollTop;
+      }
+    }
+    resizeAnchorRef.current = columnResizing && element && !followingRef.current &&
+      !navigationPausedRef.current ? readVisibleMessageAnchor(element) : null;
+    if (columnResizing && element) return containOffscreenReplies(element);
+  }, [columnResizing, scope, markLayoutScrollGuard, markProgrammaticScroll, clearUserScrollIntent]);
+
+  // 在同一次布局通知内先校正滚动位置，再刷新提问刻度。
   useLayoutEffect(() => {
     const element = scrollRef.current;
     const column = messageColumnRef.current;
@@ -950,26 +1235,42 @@ export function SessionView({
     const observer = new ResizeObserver(() => {
       const viewport = element.clientHeight;
       const height = element.scrollHeight;
+      const width = element.clientWidth;
       const layout = lastAnchorLayoutRef.current;
-      if (viewport === layout?.viewport && height === layout.height) return;
+      const resized = width !== lastWidth;
+      lastWidth = width;
+      const changed = resized || viewport !== layout?.viewport || height !== layout.height;
+      if (!changed && !resizeAnchorRef.current) return;
       lastAnchorLayoutRef.current = { viewport, height };
-      if (!followingRef.current || getActiveUserScrollIntent() === "awayFromBottom") return;
-      markLayoutScrollGuard();
-      markProgrammaticScroll();
-      element.scrollTop = height;
-      lastObservedScrollTopRef.current = element.scrollTop;
+      const userScrolling = getActiveUserScrollIntent() === "awayFromBottom";
+      // 流式追加也可能改变前面轮次的操作区高度，宽度没变时同样要补偿。
+      const anchor = !navigationPausedRef.current ? resizeAnchorRef.current : null;
+      let top = element.scrollTop;
+      if (!userScrolling && followingRef.current) {
+        top = height - viewport;
+      } else if (anchor && element.contains(anchor.item)) {
+        top += readingAdjustment(element, anchor);
+      }
+      top = Math.max(0, Math.min(top, height - viewport));
+      if (Math.abs(element.scrollTop - top) >= 1) {
+        markLayoutScrollGuard();
+        markProgrammaticScroll();
+        element.scrollTop = top;
+        lastObservedScrollTopRef.current = element.scrollTop;
+      }
+      syncActiveQuery();
     });
+    let lastWidth = element.clientWidth;
     observer.observe(element);
     observer.observe(column);
     return () => observer.disconnect();
-  }, [markLayoutScrollGuard, markProgrammaticScroll, getActiveUserScrollIntent]);
+  }, [markLayoutScrollGuard, markProgrammaticScroll, getActiveUserScrollIntent, syncActiveQuery]);
 
-  // The right panel holds the old chat width until the slide ends. Anchor the
-  // single width change before paint, using the current follow/reading state.
-  useLayoutEffect(() => {
+  // 右栏一次提交新宽度，绘制前恢复贴底或当前阅读位置。
+  const restorePanelScroll = useCallback((held: boolean) => {
     const viewport = scrollRef.current;
     if (!viewport) return;
-    if (rightPanelSliding) {
+    if (held) {
       panelScrollRef.current = {
         viewport, scope, width: viewport.clientWidth,
         anchor: followingRef.current ? null : readVisibleMessageAnchor(viewport),
@@ -986,29 +1287,35 @@ export function SessionView({
       markProgrammaticScroll();
       viewport.scrollTop = viewport.scrollHeight;
     } else if (anchor && viewport.contains(anchor.item)) {
-      const rect = anchor.item.getBoundingClientRect();
       markProgrammaticScroll();
-      viewport.scrollTop += rect.top - viewport.getBoundingClientRect().top +
-        Math.min(anchor.offset, Math.max(0, rect.height - 1));
+      viewport.scrollTop += readingAdjustment(viewport, anchor);
     }
     lastObservedScrollTopRef.current = viewport.scrollTop;
-  }, [rightPanelSliding, scope, markLayoutScrollGuard, markProgrammaticScroll]);
+  }, [scope, markLayoutScrollGuard, markProgrammaticScroll]);
+  useRightPanelWidthHold(restorePanelScroll);
 
   // 滚动区为两侧滚动条槽预留空间；停靠区同步实际槽宽，统一内容列基准。
   useLayoutEffect(() => {
     const scroll = scrollRef.current;
     const footer = footerRef.current;
     if (!scroll || !footer) return;
+    // 浮窗里输入卡自身就是窗口的边缘，正文滚动条不再向内让出消息区的槽宽。
+    if (fullView?.isFloating) {
+      footer.style.removeProperty("padding-inline");
+      return;
+    }
     const align = () => {
       const inset = Math.max(0, scroll.offsetWidth - scroll.clientWidth) / 2;
-      footer.style.paddingInline = `${inset}px`;
+      const padding = `${inset}px`;
+      if (footer.style.paddingInline !== padding)
+        footer.style.paddingInline = padding;
     };
     align();
     if (typeof ResizeObserver === "undefined") return;
     const observer = new ResizeObserver(align);
     observer.observe(scroll);
     return () => observer.disconnect();
-  }, []);
+  }, [fullView?.isFloating]);
 
   const { layerRef: sendMorphLayerRef, sendWithMorph } = useSendMorph(
     () => foregroundSession?.getState().items ?? [],
@@ -1020,10 +1327,10 @@ export function SessionView({
     if (element === null) {
       return;
     }
-    syncActiveQuery();
     // 导航动画期间（刻度跳转的平滑滚动）不裁决跟随；只有用户主动滚动或
     // 回到底部才恢复。
     if (navigationPausedRef.current) {
+      syncActiveQuery();
       lastObservedScrollTopRef.current = element.scrollTop;
       return;
     }
@@ -1053,18 +1360,23 @@ export function SessionView({
         },
       }),
     );
+    syncActiveQuery();
     const panelScroll = panelScrollRef.current;
     if (panelScroll?.viewport === element) {
       panelScroll.anchor = followingRef.current ? null : readVisibleMessageAnchor(element);
     }
+    if (columnResizing && !programmaticScroll && scrollSource === "user")
+      resizeAnchorRef.current = followingRef.current ? null : readVisibleMessageAnchor(element);
+    // 切换时旧视口被压回顶部、首批消息自动贴底也会触发 scroll，不能因此取消渐进挂载。
     if (
+      scrollSource === "user" &&
       prependAnchorRef.current === null &&
       shouldLoadOlder(element.scrollTop, items.length - visibleCount)
     ) {
       prependAnchorRef.current = element.scrollHeight - element.scrollTop;
-      setVisibleCount((count) => Math.min(items.length, count + WINDOW_CHUNK));
+      setWindowSize(Math.min(items.length, visibleCount + WINDOW_CHUNK));
       // 补载是用户主动上翻要看的内容：立即全量挂载（渐进只属于会话首挂）
-      setMountedTurnCount(Number.MAX_SAFE_INTEGER);
+      setFirstId(null);
     }
   };
 
@@ -1073,6 +1385,8 @@ export function SessionView({
     jumpTargetRef.current = null;
     queryAnchorRef.current = null;
     clearUserScrollIntent();
+    // 已经处在物理底部时不会再触发 scroll，同步阅读位置前就要恢复跟随。
+    commitFollowing(true);
     const element = scrollRef.current;
     if (element !== null) {
       // 立即贴底，避免平滑滚动中间帧再次退出跟随。
@@ -1081,7 +1395,17 @@ export function SessionView({
       lastObservedScrollTopRef.current = element.scrollTop;
       syncActiveQuery();
     }
-    commitFollowing(true);
+  };
+  // 引用旧回复要先往上翻，发出后回到底部才看得到这条消息和回答；
+  // 只摆对话本身时，回答和接着要问的都在最下面，说了就回到那里。
+  const sendAndReveal: typeof sendPrompt = (text, ...rest) => {
+    const accepted = sendPrompt(text, ...rest);
+    if (
+      accepted !== false &&
+      (isPlain || decodeAnnotationMessage(text)?.quotes.length)
+    )
+      backToBottom();
+    return accepted;
   };
 
   const runRecoveryCommand = (
@@ -1103,6 +1427,7 @@ export function SessionView({
   };
 
   return (
+    <ReplyQuoteNavigation.Provider value={jumpToQuote}>
     <div className="flex h-full min-h-0">
       <section
         aria-label="会话视图"
@@ -1117,16 +1442,15 @@ export function SessionView({
           hidden
         />
         <ArchiveNotice openSettings={openArchiveSettings} />
-        {isDraftPreparing ? (
-          <div
-            role={draftError ? "alert" : "status"}
-            className="flex flex-wrap items-center gap-3 border-b border-line px-4 py-2 text-ui-sm text-ink-mute"
+        {isDraftPreparing && draftError ? (
+          <Callout
+            role="alert"
+            tone="danger"
+            className="m-2 flex-none"
+            title="会话连接失败"
+            details={draftError}
           >
-            <span className={draftError ? "text-danger-ink" : ""}>
-              {draftError ??
-                "正在准备会话，可先编辑草稿，就绪后即可选择模型并发送。"}
-            </span>
-            {draftError && contextPath ? (
+            {contextPath ? (
               <ActionButton
                 tone="secondary"
                 size="compact"
@@ -1138,13 +1462,13 @@ export function SessionView({
                 重试连接
               </ActionButton>
             ) : null}
-          </div>
+          </Callout>
         ) : null}
         {recovery.state !== "idle" || connectionFailure ? (
-          <div
-            role="status"
-            className="flex flex-wrap items-center gap-3 border-b border-line bg-raised px-4 py-2 text-sm"
-          >
+          <Callout role="status" tone={recovery.state === "reconnecting" ? "neutral" : "warn"}
+            className="m-2 flex-none"
+            details={recovery.state === "reconnecting" ? undefined : recovery.reason || connectionFailure}
+            title={
             <span
               className={
                 recovery.state === "reconnecting"
@@ -1155,9 +1479,10 @@ export function SessionView({
               {recovery.state === "reconnecting" ? (
                 `正在恢复原会话（${recovery.attempt}/3）`
               ) : (
-                <>原会话连接尚未恢复 · {recovery.reason || connectionFailure}</>
+                "原会话连接尚未恢复"
               )}
-            </span>
+            </span>}>
+            <div className="flex flex-wrap gap-2">
             <ReconnectButton />
             {recovery.state === "reconnecting" ? (
               <ActionButton
@@ -1192,16 +1517,12 @@ export function SessionView({
                 新建会话继续
               </ActionButton>
             )}
-          </div>
+            </div>
+          </Callout>
         ) : null}
         {agentCrashed !== null ? (
-          <div
-            role="alert"
-            className="flex flex-none flex-wrap items-center gap-3 border-b border-line bg-danger-bg px-4 py-2.5 text-sm text-danger-ink"
-          >
-            <span className="font-medium">agent 已意外退出</span>
-            <span className="text-xs opacity-80">{agentCrashed.reason}</span>
-            <span className="flex-1" />
+          <Callout tone="danger" title="agent 已意外退出" details={agentCrashed.reason} className="m-2 flex-none">
+            <div className="flex flex-wrap gap-2">
             <ActionButton
               tone="secondary"
               size="compact"
@@ -1231,7 +1552,8 @@ export function SessionView({
                 打开诊断
               </ActionButton>
             )}
-          </div>
+            </div>
+          </Callout>
         ) : null}
         {/* 消息流：窗口化渲染（最近 WINDOW_CHUNK 条，贴顶补载）+ 跟随
             状态机（贴底自动滚入；上翻解除并给回底按钮）；relative 承载
@@ -1243,6 +1565,7 @@ export function SessionView({
           extension={extension}
           project={contextPath}
           enabled={
+            !fullView?.isFullView &&
             !!activeSessionId &&
             items.length > 0 &&
             !isConnecting &&
@@ -1268,30 +1591,22 @@ export function SessionView({
                       onClick={backToBottom}
                       aria-label="回到底部"
                       data-hint="回到底部"
-                      className="absolute bottom-full left-1/2 z-30 mb-2 flex -translate-x-1/2 items-center justify-center rounded-pill border border-line-strong bg-surface text-ink shadow-sm transition-colors hover:bg-raised focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-focus-ring"
+                      className="absolute bottom-full left-1/2 z-30 mb-2 flex -translate-x-1/2 items-center justify-center rounded-pill border border-line-strong bg-surface text-ink shadow-sm transition-colors hover:bg-raised focus-visible:keyboard-focus-marker"
                     >
                       <ArrowDownIcon className="ui-icon-16" />
                     </IconButton>
                   ) : null}
                   {turnError !== null && !isAgentRunning ? (
                     <div className="px-5">
-                      <div
-                        role="alert"
-                        className={`mx-auto mb-2 flex w-full flex-wrap items-center gap-3 rounded-control border border-line bg-surface px-4 py-2.5 text-sm text-danger-ink ${widthClass}`}
+                      <Callout
+                        tone="danger"
+                        className={`mx-auto mb-2 w-full ${widthClass}`}
+                        title={turnError.category === "auth" ? "模型或密钥配置异常" : turnError.category === "timeout" ? "请求超时" : "请求失败"}
+                        details={turnError.message}
+                        dismissLabel="关闭错误提示"
+                        onDismiss={clearTurnError}
                       >
-                        <span className="font-medium">
-                          {turnError.category === "auth"
-                            ? "模型或密钥配置异常"
-                            : turnError.category === "timeout"
-                              ? "请求超时"
-                              : "请求失败"}
-                        </span>
-                        <span
-                          className="min-w-0 flex-1 truncate text-xs text-ink-mute"
-                          data-hint={turnError.message}
-                        >
-                          {turnError.message}
-                        </span>
+                        <div className="flex flex-wrap gap-2">
                         <ActionButton
                           tone="secondary"
                           size="compact"
@@ -1330,15 +1645,8 @@ export function SessionView({
                             打开设置
                           </ActionButton>
                         ) : null}
-                        <IconButton iconSize="compact"
-                          type="button"
-                          aria-label="关闭错误提示"
-                          onClick={clearTurnError}
-                          className="rounded-control text-ink-faint hover:text-ink"
-                        >
-                          <XIcon className="ui-icon-12" />
-                        </IconButton>
-                      </div>
+                        </div>
+                      </Callout>
                     </div>
                   ) : null}
                   {/* 会话停靠坞：问答 > 队列——队列永远紧挨输入框；任务步骤在
@@ -1346,35 +1654,92 @@ export function SessionView({
                   {/* data-composer-dock：SessionDock+ChatInput 的实测高包裹层
             （完整视图浮窗收起态按它裁剪）；普通块级包裹，不改布局、composer
             不重挂 */}
-                  <div data-composer-dock>
+                  <div
+                    data-composer-dock
+                    data-composer-costume={fullView?.isFloating ? undefined : worn?.id}
+                    className={fullView?.messagesHidden ? "[&>:not([data-chat-input])]:hidden" : undefined}
+                  >
                     <SessionDock>
                       {/* 结构化问答：不弹窗、不遮会话——回答所需上下文就在上方 */}
                       <QuestionDock />
                       <ElicitationDock />
                     </SessionDock>
-                    <ChatInput
-                      queue={<QueueDock />}
-                      header={ExtensionSessionBanner && contextPath && activeSessionId ? (
-                        <ScopedErrorBoundary
-                          scope="工作流节点信息"
-                          resetKey={`${contextPath}:${activeSessionId}`}
+                    {relatedProjects?.isApplying ? (
+                      <div className="mx-4 mb-2">
+                        <Callout tone="info" title="正在应用项目目录" />
+                      </div>
+                    ) : relatedProjects?.error ? (
+                      <div className="mx-4 mb-2 space-y-1">
+                        <Callout
+                          tone="danger"
+                          title="关联目录未生效，发送已暂停"
                         >
-                          <ExtensionSessionBanner project={contextPath} sessionId={activeSessionId} />
-                        </ScopedErrorBoundary>
-                      ) : undefined}
+                          {relatedProjects.error}
+                        </Callout>
+                        <div className="flex flex-wrap gap-1">
+                          <ActionButton
+                            size="compact"
+                            tone="secondary"
+                            onClick={() => void relatedProjects.retry()}
+                          >
+                            重试
+                          </ActionButton>
+                          <ActionButton
+                            size="compact"
+                            tone="ghost"
+                            onClick={() =>
+                              void relatedProjects.usePrimaryOnly()
+                            }
+                          >
+                            仅用主目录
+                          </ActionButton>
+                        </div>
+                      </div>
+                    ) : null}
+                    <ChatInput
+                      compact={fullView?.isFloating}
+                      hideDetails={fullView?.messagesHidden}
+                      approvalNote={approvalNote}
+                      placeholder={placeholder ?? (worn ? `${worn.greeting} ${idlePlaceholder}` : undefined)}
+                      draftOwner={draftOwner}
+                      composerDecoration={
+                        !isWindowDisplayed
+                          ? undefined
+                          : hasPet
+                            ? (inputRef, isRunning) => (
+                                <>
+                                  {worn && <worn.Garland isRunning={isRunning} />}
+                                  <ComposerPet
+                                    key={contextPath ?? "default"}
+                                    sessionId={activeSessionId}
+                                    inputRef={inputRef}
+                                    costume={worn}
+                                    previewPose={composerPetPose}
+                                  />
+                                </>
+                              )
+                            : composerDecoration
+                              ? () => composerDecoration
+                              : undefined
+                      }
+                      queue={<QueueDock />}
                       fileCandidates={fileCandidates}
+                      fileCandidateProjects={fileCandidateProjects}
                       skillCandidates={skillCandidates}
                       resolveSlashSkills={resolveSlashSkills}
-                      skillWorkspace={contextPath ?? activePath}
-                      extensionEntries={extensionEntries}
+                      skillWorkspace={projectFolderPath(contextPath ?? activePath ?? "") || null}
+                      extensionEntries={slashEntries}
                       extensionGroup={extension?.slashGroup}
                       openDiagnostics={openDiagnostics}
                       isAgentRunning={isAgentRunning}
                       disabled={isConnecting && !isDraftPreparing}
                       sendDisabled={
-                        isDraftPreparing || isConnecting || isApplyingModel
+                        isDraftPreparing ||
+                        isConnecting ||
+                        isApplyingModel ||
+                        isRelatedScopeBlocked(relatedProjects)
                       }
-                      onSend={sendPrompt}
+                      onSend={sendAndReveal}
                       onSendWithMotion={sendWithMorph}
                       onEnqueue={enqueuePrompt}
                       onSteer={steerPrompt}
@@ -1385,6 +1750,7 @@ export function SessionView({
                     <div className="mt-3 px-4">
                       <DraftPromptChips
                         quickAction={quickAction}
+                        draftPrompts={draftPrompts}
                         widthClass={widthClass}
                       />
                     </div>
@@ -1396,7 +1762,7 @@ export function SessionView({
           topLeft={
             <>
               {/* 宽度切换：钉在会话区左上角（外层定位容器），三档循环（标准 / 宽 / 全宽），档位持久化 */}
-              <IconButton iconSize="compact"
+              {!fullView?.isFloating && !isPlain && <IconButton iconSize="compact"
                 type="button"
                 aria-label={`内容宽度：${
                   chatWidthOptions.find((option) => option.value === chatWidth)
@@ -1421,7 +1787,7 @@ export function SessionView({
                 ) : (
                   <WidthStandardIcon className="ui-icon-14" />
                 )}
-              </IconButton>
+              </IconButton>}
               {/* 会话查找浮层（Ctrl/Cmd+F）：浮在消息流顶部居中（ZCode
                TaskFindDialog chat 放置同位）；查找状态在本组件持有 */}
               {findOpen ? (
@@ -1450,12 +1816,14 @@ export function SessionView({
             </>
           }
         >
-          <ConversationNavigator
-            key={`${contextPath}:${activeSessionId}`}
-            items={queries}
-            activeId={activeQueryId}
-            onJump={jumpToQuery}
-          />
+          {!isPlain && (
+            <ConversationNavigator
+              key={`${contextPath}:${activeSessionId}`}
+              items={queries}
+              activeId={activeQueryId}
+              onJump={jumpToQuery}
+            />
+          )}
           <div
             ref={scrollRef}
             onScroll={handleScroll}
@@ -1530,7 +1898,8 @@ export function SessionView({
             aria-live="polite"
             aria-label="消息流"
             data-session-messages=""
-            className="conversation-scroll relative h-full overflow-x-hidden overflow-y-auto px-4 py-5 [scrollbar-gutter:stable_both-edges]"
+            inert={fullView?.messagesHidden}
+            className="conversation-scroll relative h-full overflow-x-hidden overflow-y-auto px-4 py-5 [overflow-anchor:none] [scrollbar-gutter:stable_both-edges]"
           >
             <div
               ref={messageColumnRef}
@@ -1545,7 +1914,7 @@ export function SessionView({
                     <BrandLoading immersive />
                   </div>
                 ) : items.length === 0 &&
-                  activePath === null &&
+                  !isDraftPreparing && activePath === null &&
                   contextPath !== null ? (
                   /* 项目已关闭（无 activePath）：给「重新打开项目」的可行出口，
                    替代指路不通的「连接 agent」文案 */
@@ -1565,7 +1934,7 @@ export function SessionView({
                       将重新连接 agent 并恢复该项目的会话。
                     </p>
                   </div>
-                ) : items.length === 0 && handoff === null ? (
+                ) : items.length === 0 && handoff === null && !lead && !tail ? (
                   pendingCount > 0 ? (
                     <p className="py-16 text-center text-sm leading-relaxed text-ink-faint">
                       会话暂无消息，当前有 {pendingCount}{" "}
@@ -1582,8 +1951,11 @@ export function SessionView({
                     agentKey={agentKey}
                     state={project?.conversation.expansion}
                   >
+                    {lead && fullyMounted && visibleCount >= items.length && (
+                      <div className={`mx-auto mb-5 ${widthClass}`}>{lead}</div>
+                    )}
                     <ol
-                      className={`mx-auto flex list-none flex-col gap-5 p-0 ${widthClass}`}
+                      className={`conversation-turns mx-auto flow-root list-none space-y-5 p-0 ${widthClass}`}
                     >
                       {mountedTurns.map((turn) => (
                         <li key={turn.id}>
@@ -1598,9 +1970,9 @@ export function SessionView({
                             }
                             workGroupShimmerPaused={
                               turn.running &&
-                              (turnState !== "running" || isAwaitingUser)
+                              (turnState !== "running" || isAwaitingUser || !isWindowDisplayed || !!fullView?.messagesHidden)
                             }
-                            renderItem={renderSessionItem}
+                            renderItem={isPlain ? renderPlainItem : renderSessionItem}
                           />
                         </li>
                       ))}
@@ -1612,13 +1984,26 @@ export function SessionView({
                       {/* 轮次相位行长在消息流末尾：思考中 / 工具运行中 n / 生成中 */}
                       <TurnStatusRow />
                     </ol>
+                    {tail && (
+                      <div className={`mx-auto mt-5 ${widthClass}`}>{tail}</div>
+                    )}
                   </ExpansionScopeProvider>
                 )}
               </ScopedErrorBoundary>
             </div>
           </div>
         </SessionStatusOverlay>
+        {quoteScope !== null && !fullView?.messagesHidden && (
+          <ReplyQuoteSelection
+            key={quoteScope}
+            viewport={scrollRef}
+            items={items}
+            scope={quoteScope}
+            onQuoted={focusComposer}
+          />
+        )}
       </section>
     </div>
+    </ReplyQuoteNavigation.Provider>
   );
 }

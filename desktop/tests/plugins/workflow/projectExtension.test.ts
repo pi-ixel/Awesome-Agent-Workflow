@@ -40,12 +40,18 @@ it("把进行中的运行交给状态浮层，快捷动作按有没有在等你�
   expect(items[0]).toMatchObject({ id: "r1", title: "登录页", openLabel: "查看工作流运行：登录页" });
   // 运行自己的会话里由会话横幅说明，状态卡据此不再重复列出。
   expect(items[0]!.sessionIds).toEqual(["s1"]);
+  expect(waiting.extension.activities.getState().bySession?.s1).toMatchObject({
+    id: "r1",
+    title: "实现与测试",
+    detail: "登录页",
+    openLabel: "查看工作流运行：登录页",
+  });
   expect(items[0]!.detail.startsWith("AAW dev")).toBe(true);
   expect(items[0]!.summary.startsWith("登录页 · ")).toBe(true);
   expect(waiting.extension.quickAction.getState()?.label).toBe(items[0]!.attention ? "回复进行中的工作流" : "查看进行中的工作流");
 });
 
-it("切换 Agent 前列出进行中的运行（不含已归档、已结束的），说明由工作流给，确认后逐个停下", async () => {
+it("切换 Agent 前列出进行中的运行（不含已归档、已结束、引擎已不在执行的），说明由工作流给，确认后逐个停下", async () => {
   const stop = vi.fn(() => Promise.resolve());
   const guard = workflowSwitchGuard({
     runsAcrossProjects: () => Promise.resolve([
@@ -53,6 +59,7 @@ it("切换 Agent 前列出进行中的运行（不含已归档、已结束的）
       { runId: "r2", title: "整理数据", status: "waiting" },
       { runId: "r3", title: "已完成", status: "completed" },
       { runId: "r4", title: "已归档", status: "running", archivedAt: 1 },
+      { runId: "r5", title: "关卡上停着、引擎已不在执行", status: "waiting", active: false },
     ] as never),
     stop,
   });
@@ -62,6 +69,17 @@ it("切换 Agent 前列出进行中的运行（不含已归档、已结束的）
   expect(guard.describe([1, 2, 3, 4].map((n) => ({ id: `r${n}`, title: `运行${n}` })))).toContain("运行1、运行2、运行3 等");
   await guard.stopAll(work);
   expect(stop.mock.calls).toEqual([["r1"], ["r2"]]);
+});
+
+it("停运行时引擎说「没有在跑」算已停，切换照常；其余失败说人话", async () => {
+  const guard = (fail: string) => workflowSwitchGuard({
+    runsAcrossProjects: () => Promise.resolve([]),
+    stop: (runId: string) => (runId === "r2" ? Promise.reject(new Error(fail)) : Promise.resolve()),
+  });
+  const work = [{ id: "r1", title: "a" }, { id: "r2", title: "b" }];
+  await expect(guard("RUN_NOT_ACTIVE").stopAll(work)).resolves.toBeUndefined();
+  const error = await guard("RUN_NOT_FOUND").stopAll(work).then(() => null, (cause: unknown) => cause as Error);
+  expect(error?.message).toContain("找不到这次运行");
 });
 
 describe("在会话里发起（ADR 039）", () => {
@@ -108,7 +126,7 @@ describe("在会话里发起（ADR 039）", () => {
     expect(command.placeholder).toBe("本次需求，Enter 开始运行");
     await command.submit!({ session, text: "给登录页加验证码" });
     expect(start).toHaveBeenCalledWith(
-      { workflowId: "aaw-dev", entry: "dev", inputs: { requirement: "给登录页加验证码" }, entrySession: "s-1" },
+      { workflowId: "aaw-dev", entry: "dev", inputs: { requirement: "给登录页加验证码" }, entrySession: "s-1", workspacePath: "D:/p", entryAgentKey: "agent-a" },
       { revision: "rev", acceptedWarnings: [] },
     );
     expect(focusRun).toHaveBeenCalledWith("run-9");

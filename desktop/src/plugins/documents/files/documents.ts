@@ -5,7 +5,8 @@ import type { DocumentFileHost } from "../../host/types.ts";
 import { pathKey } from "../../../shared/panelPaths.ts";
 import { createLogger } from "../../../shared/logging/logger.ts";
 import { createFileFind } from "../search/fileFind.ts";
-import { createMarkdownEditor } from "../editor/editor.ts";
+import { createMarkdownEditor, markdownDirty } from "../editor/editor.ts";
+import { createChatContext } from "../editor/chatContext.ts";
 import { DIRECTORY_READ_CONCURRENCY } from "../config.ts";
 import { createSnapshotView } from "../../../shared/state/readonlySnapshot.ts";
 
@@ -17,6 +18,15 @@ export function createDocuments(
 ): DocumentsService & { dispose(this: void): void } {
   const { dispose: disposeEditor, releaseProject: releaseEditorProject, ...editor } =
     createMarkdownEditor(files);
+  const releaseDrafts = files.navigationScope?.provideDrafts?.((project) =>
+    editor.unsaved(project).flatMap(({ path }) => {
+      const doc = editor.snapshot(path);
+      return doc && markdownDirty(doc) ? [doc] : [];
+    }),
+  );
+  const context = files.editorExclusions
+    ? createChatContext(editor, files.editorExclusions.bind(files))
+    : undefined;
   const { dispose: disposeFileFind, ...fileFind } = createFileFind(
     typeof document === "undefined" ? undefined : document,
   );
@@ -43,10 +53,20 @@ export function createDocuments(
   }
 
   return {
+    editorContext: context?.source,
+    editorConfig: files.editorConfig
+      ? (project, path) => read(() => files.editorConfig!(project, path))
+      : undefined,
+    editorExclusions: files.editorExclusions
+      ? (project, path) => read(() => files.editorExclusions!(project, path))
+      : undefined,
+    fileClipboard: files.fileClipboard,
     editor,
     fileFind,
     annotationNavigation: annotationNavigation.snapshot,
     isActive: () => !disposed,
+    codeNavigation: files.codeNavigation,
+    navigationScope: files.navigationScope,
     requestAnnotation(destination) {
       if (!disposed)
         setAnnotation({
@@ -67,6 +87,12 @@ export function createDocuments(
     stat: (path) => read(() => files.stat(path)),
     openInFileManager: (path, action) => read(() => files.openInFileManager(path, action)),
     assetUrl: (path) => disposed ? undefined : files.assetUrl(path),
+    openFileSearch: files.openFileSearch
+      ? (path) => {
+          assertOpen();
+          return files.openFileSearch!(path);
+        }
+      : undefined,
     async directory(path, isCurrent = () => true) {
       assertOpen();
       if (runningDirectories >= DIRECTORY_READ_CONCURRENCY) {
@@ -77,13 +103,15 @@ export function createDocuments(
       try {
         if (!isCurrent())
           throw new DOMException("Directory read superseded", "AbortError");
-        return await read(() => files.directory(path));
+        return await read(() => files.directory(path, () => !disposed && isCurrent()));
       } finally {
         const next = queuedDirectories.shift();
         if (next) next();
         else if (!disposed) runningDirectories -= 1;
       }
     },
+    textWindow: files.textWindow?.bind(files),
+    saveWindowCopy: files.saveWindowCopy?.bind(files),
     preview: (path) => read(() => files.preview(path)),
     async listWorkspaceFiles(project) {
       const root = project.trim();
@@ -135,6 +163,7 @@ export function createDocuments(
       }
     },
     releaseProject(project) {
+      context?.release(project);
       const key = pathKey(project);
       index.delete(key);
       for (const [release, owner] of watches) {
@@ -148,6 +177,9 @@ export function createDocuments(
     dispose(this: void) {
       if (disposed) return;
       disposed = true;
+      context?.dispose();
+      files.navigationScope?.select();
+      releaseDrafts?.();
       index.clear();
       annotationNavigation.dispose();
       setAnnotation(null);

@@ -173,6 +173,22 @@ it("增量批量写入，关闭诊断后继续采集；详细日志持续采集"
         at: expect.any(Number) as number,
       },
     });
+    const replay = JSON.stringify({
+      method: "session/update",
+      params: {
+        text: JSON.stringify({
+          text: "[AAW 编辑器引用 v1\nprivate-selection",
+        }).replace("[AAW", "\\u005bAAW"),
+      },
+    });
+    context.diagnostics.recordAcpRaw(replay, "connection-test", "in");
+    await vi.advanceTimersByTimeAsync(250);
+    const last = vi
+      .mocked(invoke)
+      .mock.calls.filter(([name]) => name === "diagnostics_acp_append")
+      .at(-1);
+    expect(JSON.stringify(last)).toContain("[REDACTED]");
+    expect(JSON.stringify(last)).not.toContain("private-selection");
     vi.mocked(invoke).mockRejectedValueOnce(new Error("native queue full"));
     context.diagnostics.recordAcpRaw("retry-original", "connection-test", "in");
     const draining = context.host.updates.install();
@@ -328,6 +344,12 @@ it("reinstalls main capture on the same root while the independent reader keeps 
     expect(readerCapture.memory.samples.getState()).toEqual([]);
     expect(invoke).toHaveBeenCalledWith("diagnostics_open");
     expect(snapshot).toHaveBeenCalledOnce();
+    vi.mocked(invoke).mockRejectedValueOnce(new Error("diagnostics unavailable"));
+    action.run();
+    await vi.advanceTimersByTimeAsync(0);
+    expect(root.workbench.toasts.getState().items).toContainEqual(
+      expect.objectContaining({variant:"danger",message:"无法打开诊断",details:"Error: diagnostics unavailable"}),
+    );
 
     previousCapture.selectTab("perf");
     previous.createLogger("test").info("acknowledged-before-diagnostics-reload");

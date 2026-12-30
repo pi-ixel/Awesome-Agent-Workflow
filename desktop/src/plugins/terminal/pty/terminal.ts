@@ -1,4 +1,4 @@
-import type { PtyNativeHost, PtySpawnOptions } from "../../host/types.ts";
+import type { HostStorage, PtyNativeHost, PtySpawnOptions } from "../../host/types.ts";
 import type { TerminalService } from "../service.ts";
 import type { PtyConnection } from "../types.ts";
 import { pathKey } from "../../../shared/panelPaths.ts";
@@ -11,9 +11,10 @@ export function createTerminalService(
   host: PtyNativeHost,
   isExiting: () => boolean,
   logger?: Logger,
+  storage?: HostStorage,
 ) {
   const pty = createPtyManager(host, isExiting, logger);
-  const tabOwner = createTerminalTabStore();
+  const tabOwner = createTerminalTabStore(storage, isExiting);
   const tabs = tabOwner.store;
   const view = createSnapshotView(tabs, (state) => ({
     tabs: state.tabs,
@@ -80,6 +81,7 @@ export function createTerminalService(
     isActive: tabOwner.isActive,
     closeTab,
     closeTabs,
+    checkpoint: tabOwner.checkpoint,
     dispose(this: void) {
       if (disposal) return disposal;
       view.dispose();

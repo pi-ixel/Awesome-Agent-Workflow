@@ -3,6 +3,7 @@ import type { DesktopProject } from "../lifecycle/project.ts";
 import type { StartSessionResult } from "../types.ts";
 import type { WorkbenchLayout } from "../../workbench/types.ts";
 import { pathKey } from "../../../shared/panelPaths.ts";
+import { isPrivateWorkspace } from "../workspace/knownPaths.ts";
 /**
  * 「新建会话」与「打开会话」的共享入口（workbench 组装层）。
  *
@@ -36,21 +37,27 @@ export function startNewSession(
   layout: WorkbenchLayout,
   path: string,
   isCurrent: () => boolean,
+  /** 不切页面：页面已经是这个项目的会话页（被别的页面盖着）时用。 */
+  stay = false,
 ): Promise<StartSessionResult> {
   if (!isCurrent())
     return Promise.resolve({ ok: false, reason: "项目服务已关闭" });
+  // 私有工作区的会话由登记它的插件在自己的页面上显示：原地打开，不切到项目会话页。
+  const inPlace = stay || isPrivateWorkspace(project.workspace.getState(), path);
   if (
+    !inPlace &&
     pathKey(layout.navigation.getState().contextPath ?? "") !==
       pathKey(path) &&
     layout.navigationGuard.pending()
   )
     return layout.navigationGuard.confirm().then((allowed) =>
       allowed
-        ? startNewSession(project, layout, path, isCurrent)
+        ? startNewSession(project, layout, path, isCurrent, stay)
         : { ok: false, reason: "已取消切换" },
     );
   // 页面选择与连接准备解耦，等待队列/握手期间也只显示目标草稿。
-  layout.navigation.getState().openView(projectConversationPageId, path);
+  if (!inPlace)
+    layout.navigation.getState().openView(projectConversationPageId, path);
   const draft = project.beginDraft(path);
   project.workspace.getState().openWorkspace(path);
   return project.enqueueSessionNavigation<StartSessionResult>(

@@ -1,7 +1,7 @@
 import type { PendingPermission, PendingQuestions } from "./types.ts";
 import type { buildAnswers as buildApprovalAnswers, summarizeRawInput as summarizeApprovalInput, ApprovalStoreState } from "./approvalStore.ts";
-import type { AgentQuestion, AgentQuestionResult, PermissionOptionKind } from "../../acpRuntime/types.ts";
-import type { RequestPermissionOutcome } from "../../../contracts/acp/protocol.ts";
+import type { AgentQuestion, AgentQuestionResult, PermissionOptionKind } from "../../agentRuntime/types.ts";
+import type { RequestPermissionOutcome } from "../../../contracts/agent/session.ts";
 import { parseEditPayload } from "../conversation/editPayload.ts";
 import type { StoreApi } from "zustand";
 import type { Logger } from "../../../shared/logging/logger.ts";
@@ -48,8 +48,35 @@ export function createApprovalActions({
     string,
     (result: AgentQuestionResult | null) => void
   >();
-  /** 缺失 toolCallId 时的兜底序号。 */
+  /** 为可撤回的待办分配新一代标识，避免重连前的迟到操作命中新卡。 */
   let fallbackSeq = 0;
+
+  // 运行时撤回只移除它发起的待办。主动决定后解除监听，迟到的撤回不能影响新一代请求。
+  const withdrawals = new Set<() => void>();
+  function register<T>(
+    id: string,
+    resolvers: Map<string, (value: T) => void>,
+    resolve: (value: T) => void,
+    signal: AbortSignal | undefined,
+    cancelled: T,
+  ) {
+    if (!signal) {
+      resolvers.set(id, resolve);
+      return;
+    }
+    const withdraw = () => {
+      resolvers.get(id)?.(cancelled);
+      resolvers.delete(id);
+      removePending(id);
+    };
+    withdrawals.add(withdraw);
+    signal.addEventListener("abort", withdraw, { once: true });
+    resolvers.set(id, (value) => {
+      withdrawals.delete(withdraw);
+      signal.removeEventListener("abort", withdraw);
+      resolve(value);
+    });
+  }
 
   /** 移除一条挂起项；若它是当前焦点，则自动落到最旧的剩余项。 */
   function removePending(id: string): void {
@@ -64,7 +91,11 @@ export function createApprovalActions({
   }
 
   return {
-    offerPermission: ({ sessionId, toolCall, options }) => {
+    offerPermission: ({ sessionId, toolCall, options, request }) => {
+      if (request?.signal.aborted)
+        return Promise.resolve<RequestPermissionOutcome>({
+          outcome: "cancelled",
+        });
       const toolCallId =
         asString(toolCall["toolCallId"]) ?? `unknown-${(fallbackSeq += 1)}`;
       const match = get().pending.find(
@@ -72,6 +103,7 @@ export function createApprovalActions({
           item.stale &&
           item.kind === "permission" &&
           item.sessionId === sessionId &&
+          item.requestId === request?.requestId &&
           item.title === (asString(toolCall["title"]) ?? "") &&
           item.toolKind === asString(toolCall["kind"]) &&
           item.toolName === asString(toolCall["toolName"]) &&
@@ -79,10 +111,10 @@ export function createApprovalActions({
             JSON.stringify(toolCall["rawInput"]) &&
           JSON.stringify(item.options) === JSON.stringify(options),
       );
-      const baseId = `permission:${toolCallId}`;
+      const baseId = `permission:${request?.requestId ?? toolCallId}`;
       const id =
         match?.id ??
-        (get().pending.some((item) => item.id === baseId)
+        (request || get().pending.some((item) => item.id === baseId)
           ? `${baseId}:generation-${++fallbackSeq}`
           : baseId);
       if (
@@ -92,7 +124,9 @@ export function createApprovalActions({
             !item.stale &&
             item.kind === "permission" &&
             item.sessionId === sessionId &&
-            item.toolCallId === toolCallId,
+            (request
+              ? item.requestId === request.requestId
+              : !item.requestId && item.toolCallId === toolCallId),
         )
       ) {
         // 协议要求请求 id 唯一；重复到达属异常，安全缺省按取消回传
@@ -108,6 +142,10 @@ export function createApprovalActions({
         kind: "permission",
         id,
         sessionId,
+        ...(request && {
+          requestId: request.requestId,
+          dismissOptionId: request.dismissOptionId,
+        }),
         toolCallId,
         toolName,
         toolKind: asString(toolCall["kind"]),
@@ -127,7 +165,9 @@ export function createApprovalActions({
         optionKinds: options.map((option) => option.kind),
       });
       return new Promise<RequestPermissionOutcome>((resolve) => {
-        permissionResolvers.set(id, resolve);
+        register(id, permissionResolvers, resolve, request?.signal, {
+          outcome: "cancelled",
+        });
         set((state) => ({
           pending: [...state.pending.filter((old) => old.id !== id), item],
           activeId: state.pending.some(
@@ -171,7 +211,14 @@ export function createApprovalActions({
       removePending(id);
     },
 
-    offerQuestions: ({ sessionId, requestId, questions, callerName }) => {
+    offerQuestions: ({
+      sessionId,
+      requestId,
+      questions,
+      callerName,
+      signal,
+    }) => {
+      if (signal?.aborted) return Promise.resolve(null);
       const match = get().pending.find(
         (item) =>
           item.stale &&
@@ -183,7 +230,7 @@ export function createApprovalActions({
       const baseId = `questions:${requestId}`;
       const id =
         match?.id ??
-        (get().pending.some((item) => item.id === baseId)
+        (signal || get().pending.some((item) => item.id === baseId)
           ? `${baseId}:generation-${++fallbackSeq}`
           : baseId);
       if (
@@ -217,7 +264,7 @@ export function createApprovalActions({
         callerName,
       });
       return new Promise<AgentQuestionResult | null>((resolve) => {
-        questionResolvers.set(id, resolve);
+        register(id, questionResolvers, resolve, signal, null);
         set((state) => ({
           pending: [...state.pending.filter((old) => old.id !== id), item],
           activeId: state.pending.some(
@@ -270,6 +317,7 @@ export function createApprovalActions({
     },
 
     suspend: () => {
+      for (const withdraw of withdrawals) withdraw();
       for (const resolve of permissionResolvers.values())
         resolve({ outcome: "cancelled" });
       for (const resolve of questionResolvers.values())
@@ -281,6 +329,7 @@ export function createApprovalActions({
       }));
     },
     clear: () => {
+      for (const withdraw of withdrawals) withdraw();
       const pending = get().pending;
       if (pending.length > 0) {
         const permissions = pending.filter(

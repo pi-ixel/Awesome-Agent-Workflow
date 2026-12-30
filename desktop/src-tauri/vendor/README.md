@@ -1,11 +1,9 @@
-# WebView2 命名配置补丁
+# Windows 最小化恢复补丁
 
-这三个目录来自下列 crates.io 包，保留上游许可证。正式构建通过 Cargo 的本地补丁使用固定版本，无需修改 Cargo 缓存。
+正式构建通过 Cargo 使用本目录中的 `tauri-runtime-wry 2.13.0`，保留上游许可证。上游 crate SHA256 为 `34a8d0c102664aaec2d2bfc4e8c4375e253a4192f574bb4352517c152643c6a8`。
 
-| 包 | 版本 | 上游 crate SHA256 |
-| --- | --- | --- |
-| tauri | 2.12.4 | f316751027fc2644221d1a448564d519efb07067fda584879d9cda966391d212 |
-| tauri-runtime | 2.12.2 | 7c55766d99cea69055904d1735b93c2049302b2e09effd462120deb5581d78e9 |
-| tauri-runtime-wry | 2.12.2 | 8d61892587aea2a85245bcaec98c6fe46268874c0a0deae5535fb71ca7b93eae |
+补丁在 Windows 原生窗口最小化时保留 WebView 视口，避免把图标尺寸（实测 144×19）传给 WebView。窗口恢复时仍按实际客户区尺寸更新。通过 `node scripts/test-update-command-ipc.mjs --isolated-layout-restore` 逐帧验证三轮最小化与恢复。
 
-Windows 侧只新增一条传递链。Tauri 的 WebviewBuilder 写入配置名，Runtime 保留该属性，Runtime Wry 将它交给已锁定的 Wry 0.57.0 的 with_profile_name。未指定配置名时走原路径。上游开始提供等价入口后可以移除这三个补丁。
+站点和登录窗口由 Tauri 2.13 的 `profile_identifier` 指定 WebView2 Profile。
+
+WebView2 会将 Tauri 路径插件的初始化脚本传给 PPTX 等跨源子框架。路径插件只在内部桥接已准备好的文档中初始化。原生 Desktop 的 PPTX 打开、关闭重开与拖动验收检查期间没有运行时异常。

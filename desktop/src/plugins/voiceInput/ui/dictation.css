@@ -1,0 +1,67 @@
+/* Same fixed, widened mask for both themes. Only the composited opacity changes. */
+.voice-fog {
+  --voice-power: 0;
+  position: absolute;
+  inset: 0;
+  overflow: hidden;
+  border-radius: inherit;
+  pointer-events: none;
+  opacity: calc((0.12 + 0.56 * var(--voice-power)) * var(--voice-strength) / 0.32);
+  will-change: opacity;
+}
+.voice-fog > span {
+  position: absolute;
+  inset: 0;
+  filter: blur(12px) brightness(var(--voice-brightness));
+}
+.voice-fog > span::before {
+  inset: -19px;
+  border-radius: var(--radius-panel);
+  padding: 25px;
+}
+.voice-fog::after {
+  inset: 0;
+  border-radius: inherit;
+  padding: 2px;
+  opacity: 0.72;
+}
+.voice-fog::after,
+.voice-fog > span::before {
+  content: "";
+  position: absolute;
+  background: linear-gradient(112deg, var(--color-voice-cyan), var(--color-voice-blue) 23%, var(--color-voice-violet) 48%, var(--color-voice-lilac) 60%, var(--color-voice-indigo) 79%, var(--color-voice-sky));
+  mask: linear-gradient(white 0 0) content-box, linear-gradient(white 0 0);
+  mask-composite: exclude;
+}
+.voice-record {
+  background: var(--color-voice-record);
+  color: var(--color-voice-bars);
+}
+.voice-bars {
+  display: flex;
+  align-items: center;
+  gap: 1px;
+  height: 16px;
+}
+.voice-bars i {
+  width: 2px;
+  height: 2px;
+  border-radius: var(--radius-pill);
+  background: currentColor;
+}
+.voice-bars i:nth-child(even) { height: 4px; }
+.voice-bars i:nth-child(3) { height: 6px; }
+
+/* The live meter stays centered even while the pointer rests on the button. */
+.voice-record > .icon-hover-glyph {
+  --icon-hover-y: 0px;
+  --icon-hover-x: 0px;
+  --icon-hover-scale: 1;
+}
+@media (prefers-reduced-motion: no-preference) {
+  .voice-fog { transition: opacity 165ms linear; }
+  .voice-bars {
+    will-change: transform;
+    transition: transform 145ms linear;
+  }
+}

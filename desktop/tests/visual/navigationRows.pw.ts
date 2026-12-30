@@ -1,5 +1,7 @@
-import { expect, test, type Page } from "@playwright/test";
+import { expect, test, type Locator, type Page } from "@playwright/test";
 import { blend, color, ratio } from "./contrast.ts";
+import { expectCenteredAction } from "./actionButtonGeometry.ts";
+import { switchCoverage } from "./switchCoverage.ts";
 
 for (const theme of ["暖白", "暗夜"]) {
   test(`${theme} 下的五种导航行在三档字号下保留点击区、悬停和键盘焦点`, async ({
@@ -100,6 +102,12 @@ test("Git 变更树在双主题与三档字号下保留当前文件、展开状�
     "/tests/visual/uiScaleFixture.html?git-navigation&secondary",
   );
   const tree = review.getByRole("complementary", { name: "Git 文件导航" });
+  await review.getByRole("button", { name: "文件树", exact: true }).click();
+  await expect(tree).toBeVisible();
+  // 窄屏抽屉定位后自动关闭，固定栏才保留文件行焦点。
+  await review.locator("main").evaluate((el) => { el.style.maxWidth = "none"; });
+  await review.setViewportSize({ width: 960, height: 860 });
+  await expect(review.getByRole("button", { name: "收起文件树" })).toBeHidden();
   const folder = tree.getByRole("button", { name: "src", exact: true });
   const leaf = tree.getByRole("button", { name: /^定位 src\// });
   const folderGlyph = folder.locator("svg");
@@ -209,9 +217,9 @@ test("业务列表的定时任务与技能保留选择、焦点和各自的打�
   await collections.goto(
     "/tests/visual/sidebarTypographyFixture.html?collections",
   );
-  const tasks = collections.getByRole("region", { name: "定时任务列表" });
+  const tasks = collections.getByRole("region", { name: "自动任务列表" });
   const task = tasks.getByRole("button", {
-    name: "校验发布产物和回滚预案 已暂停",
+    name: "校验发布产物和回滚预案 已停用",
   });
   await task.press("Enter");
   await expect(task).toHaveAttribute("aria-current", "true");
@@ -252,7 +260,7 @@ test("业务列表的定时任务与技能保留选择、焦点和各自的打�
   await expect
     .poll(async () => (await longDescription.boundingBox())!.x)
     .toBeCloseTo(beforeHover, 1);
-  await expect(card.getByText("项目技能 · 6.8 KiB")).toBeVisible();
+  await expect(card.getByText("项目技能")).toBeVisible();
   await detail.press("Shift");
   for (const [theme, size] of appearanceSteps) {
     await selectAppearance(page, theme, size);
@@ -260,6 +268,7 @@ test("业务列表的定时任务与技能保留选择、焦点和各自的打�
       "font-size",
       size + "px",
     );
+    await expectCenteredAction(skillAction);
     await expect(task).toHaveAttribute("aria-current", "true");
     await expect(skills).toHaveAttribute("aria-current", "page");
     const glyphs = await nav.locator("button > svg").evaluateAll((icons) =>
@@ -344,7 +353,7 @@ test("业务列表的定时任务与技能保留选择、焦点和各自的打�
   await expect(mcp).toHaveAttribute("aria-current", "page");
   const mcpCard = collections.getByRole("article", { name: "发布服务" });
   const browser = collections.getByRole("article", { name: "AAW 内置浏览器" });
-  await expect(browser.getByRole("switch")).toBeEnabled();
+  await expect(browser.getByRole("switch")).toBeChecked();
   const mcpHeader = collections
     .getByRole("heading", { name: "MCP", exact: true })
     .locator("xpath=ancestor::header");
@@ -359,6 +368,7 @@ test("业务列表的定时任务与技能保留选择、焦点和各自的打�
     }),
   ).toEqual(skillHeaderStyle);
   const mcpAction = mcpHeader.getByRole("button", { name: "新增 MCP" });
+  await expectCenteredAction(mcpAction);
   await expect(
     collections.getByRole("searchbox", { name: "搜索 MCP" }),
   ).toHaveCSS("font-size", skillFilterFont);
@@ -369,21 +379,21 @@ test("业务列表的定时任务与技能保留选择、焦点和各自的打�
     skillActionHeight,
     1,
   );
-  expect(
-    await browser
+  await expect
+    .poll(() => browser
       .getByRole("switch")
       .locator("+ span")
       .evaluate((track) => {
         const style = getComputedStyle(track);
         return [style.width, style.height, style.backgroundColor];
-      }),
-  ).toEqual(skillSwitchStyle);
+      }))
+    .toEqual(skillSwitchStyle);
   await expect(
     browser.getByRole("button", { name: "AAW 内置浏览器", exact: true }),
   ).toBeVisible();
   const plugPath = await mcp.locator("svg path").getAttribute("d");
   expect(plugPath).toBeTruthy();
-  await expect(browser.locator("svg path")).toHaveAttribute("d", plugPath!);
+  await expect(browser.getByRole("img", { name: "AAW Desktop" })).toBeVisible();
   await expect(
     mcpCard
       .getByRole("button", { name: "发布服务", exact: true })
@@ -636,9 +646,10 @@ test("任务、会话状态和差异行随外观更新，保留折叠、阅读�
   await agent.press("Enter");
   await expect(agent).not.toHaveCSS("box-shadow", "none");
   await expect(detail.getByText("已核对回滚记录。")).toBeVisible();
+  await detail.getByRole("button", { name: /^任务进度/ }).press("Enter");
   const hidden = detail.getByRole("button", { name: /已完成 3 项/ });
-  await hidden.press("Shift");
-  const popup = detail.getByLabel("隐藏任务步骤");
+  await hidden.press("Enter");
+  const popup = detail.getByRole("region", { name: "任务步骤" });
   const row = popup.getByText("核对发布事项 1", { exact: true });
   await expect(row).toBeVisible();
   for (const [theme, size] of appearanceSteps) {
@@ -680,8 +691,8 @@ test("任务、会话状态和差异行随外观更新，保留折叠、阅读�
       4.5,
     );
   }
-  await hidden.press("Escape");
-  await expect(popup).toBeHidden();
+  await hidden.press("Enter");
+  await expect(row).toBeHidden();
   await expect(hidden).toBeFocused();
 });
 
@@ -711,6 +722,7 @@ test("存储数据行、用量记录和 Markdown 表格在大字号下保持可�
   await table.evaluate((el) => {
     el.scrollLeft = 90;
   });
+  await expect.poll(() => table.evaluate((el) => el.scrollLeft)).toBe(90);
   const shadows = table.locator("..").locator(":scope > [aria-hidden='true']");
   await expect(shadows).toHaveCount(2);
   await expect(shadows.first()).not.toHaveCSS("box-shadow", "none");
@@ -743,4 +755,244 @@ test("存储数据行、用量记录和 Markdown 表格在大字号下保持可�
   await expect
     .poll(() => table.evaluate((el) => el.scrollLeft))
     .toBeGreaterThan(90);
+});
+
+test("更新页和 MCP 同状态开关使用完全一致的墨滴样式", async ({ page }) => {
+  await page.emulateMedia({ reducedMotion: "reduce" });
+  const readStyle = (toggle: Locator) =>
+    toggle.locator("+ span").evaluate((track) => {
+      const style = getComputedStyle(track);
+      const knob = getComputedStyle(track.querySelector(".ink-switch-knob")!);
+      const dot = getComputedStyle(track.querySelector(".ink-switch-dot")!);
+      const fill = getComputedStyle(track.querySelector(".ink-switch-fill")!);
+      return {
+        width: style.width, height: style.height, track: style.backgroundColor,
+        thumb: knob.backgroundColor, shadow: knob.boxShadow,
+        dot: dot.backgroundColor, scale: dot.scale, fill: fill.backgroundColor,
+        clip: fill.clipPath,
+      };
+    });
+  await page.goto("/tests/visual/uiScaleFixture.html?update-settings");
+  const autoCheck = page.getByRole("switch", { name: "自动检查更新", exact: true });
+  const autoDownload = page.getByRole("switch", { name: "自动下载更新", exact: true });
+  await expect(autoCheck).toBeChecked();
+  await expect(autoDownload).toBeChecked();
+  const autoInstall = page.getByRole("switch", { name: "空闲时自动安装", exact: true });
+  await expect(autoInstall).toBeChecked();
+  expect(await readStyle(autoInstall)).toEqual(await readStyle(autoDownload));
+  await autoInstall.press("Space");
+  await expect(autoInstall).not.toBeChecked();
+  await expect(autoDownload).toBeChecked();
+  const checked = await readStyle(autoCheck);
+  expect(await readStyle(autoDownload)).toEqual(checked);
+  await autoCheck.press("Space");
+  await expect(autoCheck).not.toBeChecked();
+  const unchecked = await readStyle(autoCheck);
+
+  await page.goto("/tests/visual/sidebarTypographyFixture.html?collections");
+  await page.getByRole("button", { name: "MCP", exact: true }).click();
+  const mcp = page.getByRole("article", { name: "AAW 内置浏览器" }).getByRole("switch");
+  await expect(mcp).toBeChecked();
+  await expect.poll(() => readStyle(mcp)).toEqual(checked);
+  await mcp.press("Space");
+  await expect(mcp).not.toBeChecked();
+  await expect.poll(() => readStyle(mcp)).toEqual(unchecked);
+});
+
+for (const deviceScaleFactor of [1, 1.25]) {
+  test(`Desktop 各页面的开关在 ${deviceScaleFactor * 100}% 缩放下按物理像素对齐`, async ({ browser }) => {
+    const context = await browser.newContext({
+      deviceScaleFactor, viewport: { width: 1000, height: 1800 }, reducedMotion: "reduce",
+    });
+    try {
+      const page = await context.newPage();
+      const applyAppearance = async () => {
+        await page.locator('input[role="switch"]').first().waitFor({ state: "attached" });
+        await page.evaluate(() => {
+          document.documentElement.classList.add("theme-warm");
+          document.documentElement.style.setProperty("--ui-font-size", "15px");
+        });
+      };
+      const pixels = async (target: Locator) => {
+        await expect(target).toBeChecked();
+        const track = target.locator("+ span");
+        await track.scrollIntoViewIfNeeded();
+        await expect.poll(async () => {
+          const rect = (await track.boundingBox())!;
+          const errors = [rect.x, rect.y].map(value =>
+            Math.abs(value * deviceScaleFactor - Math.round(value * deviceScaleFactor)),
+          );
+          return Math.max(...errors);
+        }).toBeLessThan(0.025);
+        const box = (await track.boundingBox())!;
+        expect(box.width * deviceScaleFactor).toBeCloseTo(Math.round(32 * 15 / 14 * deviceScaleFactor), 1);
+        const screenshot = await page.screenshot();
+        return page.evaluate(async ({ data, rect, ratio }) => {
+          const image = new Image();
+          image.src = "data:image/png;base64," + data;
+          await image.decode();
+          const canvas = document.createElement("canvas");
+          canvas.width = Math.round(rect.width * ratio / 2);
+          canvas.height = Math.round(rect.height * ratio);
+          const ctx = canvas.getContext("2d")!;
+          ctx.drawImage(image, -Math.round(rect.x * ratio), -Math.round(rect.y * ratio));
+          // Measure the ink silhouette on the half without the checked-state knob.
+          const rgba = ctx.getImageData(0, 0, canvas.width, canvas.height).data;
+          return Array.from({ length: canvas.height }, (_, y) => {
+            let ink = 0;
+            for (let x = 0; x < canvas.width; x++) {
+              if (rgba[(y * canvas.width + x) * 4]! < 128) ink++;
+            }
+            return ink;
+          });
+        }, { data: screenshot.toString("base64"), rect: box, ratio: deviceScaleFactor });
+      };
+      await page.goto("/tests/visual/uiScaleFixture.html?update-settings");
+      await page.getByRole("button", { name: "暖白", exact: true }).click();
+      const font = page.getByRole("spinbutton", { name: "界面字号" });
+      await font.fill("15");
+      await font.press("Enter");
+      await applyAppearance();
+      const inspect = page.getByRole("switch", { name: "自动检查更新", exact: true });
+      const expected = await pixels(inspect);
+      expect(Math.max(...expected)).toBeGreaterThan(14 * deviceScaleFactor);
+      const verified = ["自动检查更新"];
+      const center = (widths: number[]) => widths.reduce((sum, width, y) => sum + y * width, 0) /
+        widths.reduce((sum, width) => sum + width, 0);
+      const expectSameInk = async (name: string, target = page.getByRole("switch", { name, exact: true })) => {
+        const actual = await pixels(target);
+        expect(actual).toHaveLength(expected.length);
+        expect(Math.max(...actual)).toBe(Math.max(...expected));
+        // Edge antialiasing varies by surface. A full device-pixel shift still fails.
+        expect(Math.abs(center(actual) - center(expected)), name).toBeLessThan(0.6);
+        expect(actual.slice(1, -1).reduce((difference, width, y) => difference + Math.abs(width - expected[y + 1]!), 0), name)
+          .toBeLessThanOrEqual(8);
+        verified.push(name);
+      };
+      const glass = page.getByRole("switch", { name: "玻璃效果", exact: true });
+      await glass.press("Space");
+      await glass.evaluate(element => element.blur());
+      await expectSameInk("玻璃效果", glass);
+      // 编辑器在长设置页末尾。125% 下 #root 滚动后的半个物理像素会改变边缘灰度。
+      // 保持原宽度和缩放，仅把视口临时放高到无需滚动的位置。
+      const viewport = page.viewportSize()!;
+      const contentHeight = await page.locator("#root > main").evaluate(async main => {
+        await document.fonts.ready;
+        return Math.ceil(main.getBoundingClientRect().height);
+      });
+      await page.setViewportSize({ ...viewport, height: Math.max(viewport.height, contentHeight) });
+      await page.evaluate(() => new Promise<void>(resolve =>
+        requestAnimationFrame(() => requestAnimationFrame(() => resolve())),
+      ));
+      for (const name of switchCoverage["plugins/workbench/ui/EditorSettings.tsx"].flat()) {
+        const control = page.getByRole("switch", { name, exact: true });
+        if (name === "当前 SSH 项目自动保存") {
+          await expect(control).not.toBeChecked();
+          await control.press("Space");
+          await control.evaluate(element => element.blur());
+        }
+        await expectSameInk(name, control);
+      }
+      await page.setViewportSize(viewport);
+      const nav = page.getByRole("switch", { name: "本地代码导航与全文搜索", exact: true });
+      await expect(nav).toHaveCount(1);
+      await page.getByRole("button", { name: "管理索引", exact: true }).click();
+      await expect(nav).toBeDisabled();
+      await expect(nav).not.toBeChecked();
+      for (const name of switchCoverage["plugins/workbench/ui/CodeIntelligenceSettings.tsx"].flat()) {
+        const control = page.getByRole("switch", {name, exact:true});
+        if (await control.isEnabled()) await expectSameInk(name,control);
+        else {
+          await expect(control).toBeDisabled();
+          await expect(control).toBeVisible();
+          verified.push(name);
+        }
+      }
+      await glass.press("Space");
+      for (const name of switchCoverage["plugins/updates/ui/DesktopUpdate.tsx"].slice(1).flat())
+        await expectSameInk(name);
+
+      await page.goto("/tests/visual/uiScaleFixture.html?switch-settings&browser-appearance&browser-view-settings");
+      await applyAppearance();
+      const restore = page.getByRole("switch", { name: "重启后恢复标签", exact: true });
+      await restore.press("Space");
+      await restore.evaluate(element => element.blur());
+      for (const name of [
+        ...switchCoverage["plugins/scheduledTasks/index.ts"].flat(),
+        ...switchCoverage["plugins/experiments/ui/ExperimentsSettings.tsx"].flat(),
+        ...switchCoverage["plugins/browser/ui/settings.tsx"].flat(),
+      ]) {
+        await expectSameInk(name);
+      }
+
+      await page.goto("/tests/visual/uiScaleFixture.html?secondary&voice-settings");
+      await applyAppearance();
+      for (const name of switchCoverage["plugins/voiceInput/ui/Settings.tsx"].flat()) await expectSameInk(name);
+
+      // 这一页比较长；滚动会停在小数位置，边缘的灰度跟着变，放高到不用滚动再量。
+      await page.setViewportSize({ width: 1000, height: 3000 });
+      await page.goto("/tests/visual/supervisorFixture.html?page=settings");
+      const supervisorTabs = page.getByRole("navigation", { name: "设置分类" });
+      await supervisorTabs.getByRole("button", { name: "定时任务" }).click();
+      await applyAppearance();
+      await page.mouse.move(0, 0);
+      for (const name of switchCoverage["plugins/supervisor/ui/settings/ScheduleSettings.tsx"].flat()) await expectSameInk(name);
+      await supervisorTabs.getByRole("button", { name: "通用" }).click();
+      // 收着的，展开了才量得到。
+      await page.getByRole("button", { name: "内置能力" }).click();
+      await page.mouse.move(0, 0);
+      for (const name of switchCoverage["plugins/supervisor/ui/settings/GeneralSettings.tsx"].flat()) await expectSameInk(name);
+
+      await page.goto("/tests/visual/scheduledTasksFixture.html?task=tickets");
+      await applyAppearance();
+      for (const name of switchCoverage["plugins/scheduledTasks/ui/TaskViews.tsx"].flat()) await expectSameInk(name);
+
+      await page.goto("/tests/visual/uiScaleFixture.html?additional-switches");
+      await applyAppearance();
+      for (const name of switchCoverage["plugins/project/ui/settings.tsx"].flat()) await expectSameInk(name);
+      await expectSameInk("排序键名");
+      await page.getByRole("button", { name: "添加自定义 Agent", exact: true }).click();
+      const customAnswers = page.getByRole("switch", { name: "支持自定义回答", exact: true });
+      await customAnswers.press("Space");
+      await page.mouse.move(0, 0);
+      await customAnswers.evaluate(element => element.blur());
+      await expectSameInk("支持自定义回答", customAnswers);
+
+      await page.goto("/tests/visual/sidebarTypographyFixture.html?collections");
+      await applyAppearance();
+      const skill = page.getByRole("article", { name: "发布准备和回滚预案的完整审查" }).getByRole("switch");
+      await expectSameInk("发布准备和回滚预案的完整审查", skill);
+      await page.getByRole("button", { name: "MCP", exact: true }).click();
+      await page.mouse.move(0, 0);
+      await expectSameInk("AAW 内置浏览器 启用");
+      await expectSameInk("发布服务 启用");
+      await page.getByRole("button", { name: "发布服务", exact: true }).click();
+      const details = page.getByRole("complementary", { name: "发布服务 详情" });
+      await expectSameInk("发布服务 详情开关", details.getByRole("switch", { name: "发布服务 启用", exact: true }));
+      await details.getByRole("button", { name: "收起详情" }).click();
+      await page.getByRole("button", { name: "AAW 内置浏览器", exact: true }).click();
+      await expectSameInk("browser_open 启用");
+
+      expect(verified.sort()).toEqual(Object.values(switchCoverage).flat(2).sort());
+    } finally {
+      await context.close();
+    }
+  });
+}
+
+test("代码导航在本地支持时按窗口开启和关闭", async ({page})=>{
+  await page.goto("/tests/visual/uiScaleFixture.html?update-settings&navigation-available");
+  const nav = page.getByRole("switch", {name:"本地代码导航与全文搜索",exact:true});
+  await expect(nav).not.toBeChecked();
+  await nav.press("Space");
+  await expect(nav).toBeChecked();
+  await expect(page.getByRole("switch", { name: "在本机保存索引", exact: true })).toHaveCount(0);
+  await expect(page.getByRole("status", { name: "本地索引状态" })).toHaveCount(0);
+  await page.getByRole("button", { name: "管理索引", exact: true }).click();
+  await expect(page.getByRole("status", { name: "本地索引状态" })).toBeVisible();
+  await expect(page.getByRole("switch", { name: "在本机保存索引", exact: true })).toHaveCount(0);
+  await nav.press("Space");
+  await expect(nav).not.toBeChecked();
+  await page.reload();
+  await expect(nav).not.toBeChecked();
 });

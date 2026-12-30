@@ -10,8 +10,11 @@ describe("DeskPilot 回合结束释放接管", () => {
     const unsubscribe = vi.fn();
     const sessions = {
       watchTurns: vi.fn(
-        (sessionId: string, listener: (event: { type: string }) => void) => {
-          listeners.set(sessionId, listener);
+        (
+          target: { sessionId: string | null },
+          listener: (event: { type: string }) => void,
+        ) => {
+          if (target.sessionId) listeners.set(target.sessionId, listener);
           return unsubscribe;
         },
       ),
@@ -19,12 +22,20 @@ describe("DeskPilot 回合结束释放接管", () => {
     watchDeskPilotTurns(
       { releaseLease } as unknown as DeskPilotHost,
       sessions as unknown as Context["project"]["sessions"],
-      "session-a",
+      {
+        workspacePath: "workspace-a",
+        agentKey: "agent-a",
+        sessionId: "session-a",
+      },
       vi.fn(),
     );
 
     expect(sessions.watchTurns).toHaveBeenCalledWith(
-      "session-a",
+      {
+        workspacePath: "workspace-a",
+        agentKey: "agent-a",
+        sessionId: "session-a",
+      },
       expect.any(Function),
     );
     listeners.get("session-a")!({ type: "started" });

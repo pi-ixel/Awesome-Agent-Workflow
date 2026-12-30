@@ -1,4 +1,4 @@
-import logo from "../assets/aaw-logo.png";
+import logo from "../assets/aaw-logo.webp";
 import railLogo from "../assets/aaw-logo-rail.svg";
 
 /** 品牌图形的尺寸使用 ui-icon-N，启动动画使用自身的可缩放规格。 */

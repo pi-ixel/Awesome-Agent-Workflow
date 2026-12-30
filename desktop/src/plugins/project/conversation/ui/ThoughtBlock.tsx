@@ -1,3 +1,4 @@
+import { WorkIcon } from "./WorkIcon.tsx";
 import { NavigationRow } from "../../../../shared/ui/NavigationRow.tsx";
 import type { ThoughtItem } from "../types.ts";
 import { useStreamingItem } from "./useStreamingItem.ts";
@@ -5,7 +6,7 @@ import { MessageAttachments } from "./MessageAttachments.tsx";
 /**
  * 思考行（agent_thought_chunk）：对齐 ZCode ReasoningRowView + ReasoningTrigger。
  *
- * 触发行 = 静态 BrainIcon 在前 + 语义标签 + （流式时）末行摘要 + chevron 在后；
+ * 触发行 = 思考图标 在前 + 语义标签 + （流式时）末行摘要 + chevron 在后；
  * 流式态文案「正在思考」走 turn-status-shimmer 扫光，完成态给
  * 「思考 · 持续了 X 秒」三段标签（无时刻记录的历史条目落「持续了几秒」）。
  * 流式摘要视口每次内容增长把单行推到末尾（始终显示最新一行），溢出后加
@@ -14,7 +15,7 @@ import { MessageAttachments } from "./MessageAttachments.tsx";
  * 展开区走 ZCode default variant 的左导线 + max-h-60 内滚动。
  */
 import { useEffect, useRef, useState, memo, type CSSProperties } from "react";
-import { BrainIcon, ChevronRightIcon } from "../../../../shared/ui/icons.tsx";
+import { ChevronRightIcon } from "../../../../shared/ui/icons.tsx";
 
 /** 流式摘要：取最后一个非空行（resolveReasoningStreamingSummary 语义）。 */
 function streamingSummaryOf(text: string): string {
@@ -48,7 +49,11 @@ function streamingSummaryMaskStyle(
   };
 }
 
-function ThoughtBlockBase({ item: layoutItem }: { readonly item: ThoughtItem }) {
+function ThoughtBlockBase({
+  item: layoutItem,
+}: {
+  readonly item: ThoughtItem;
+}) {
   const item = useStreamingItem(layoutItem);
   const [isOpen, setIsOpen] = useState(false);
   const [summaryOverflowing, setSummaryOverflowing] = useState(false);
@@ -109,29 +114,28 @@ function ThoughtBlockBase({ item: layoutItem }: { readonly item: ThoughtItem }) 
         onClick={() => {
           setIsOpen((current) => !current);
         }}
-        className="group/thought inline-flex! flex-none max-w-full min-w-0 items-center gap-2 self-start text-left text-ui-base transition-colors"
+        className="turn-process-row group/thought inline-flex! flex-none max-w-full min-w-0 items-center gap-2 self-start text-left text-ui-base transition-colors"
       >
-        {/* 长流式下旋转 loader 会长期占用渲染资源：glyph 固定静态脑形 */}
-        <BrainIcon className="ui-icon-16 shrink-0 text-ink-mute" />
+        <WorkIcon name="thought" active={item.isStreaming} />
         <span className="shrink-0 whitespace-nowrap">
           {item.isStreaming ? (
             /* 运行态文案扫光（turn-status-shimmer 为全应用唯一流光实现） */
             <span className="turn-status-shimmer font-medium">正在思考</span>
           ) : (
             <span className="inline-flex items-center gap-2">
-              <span className="font-medium text-ink-mute">思考</span>
-              <span className="font-normal text-ink-mute">·</span>
-              <span className="font-normal text-ink-mute">{durationLabel}</span>
+              <span className="font-medium">思考</span>
+              <span className="font-normal">·</span>
+              <span className="font-normal">{durationLabel}</span>
             </span>
           )}
         </span>
         {item.isStreaming && streamingSummary ? (
           <>
-            <span className="shrink-0 text-ink-mute">·</span>
+            <span className="shrink-0">·</span>
             {/* 单行视口：内容增长推到末尾（始终最新一行），溢出后双缘渐变 mask */}
             <span
               ref={summaryViewportRef}
-              className="min-w-0 flex-1 overflow-hidden whitespace-nowrap text-ink-soft"
+              className="min-w-0 flex-1 overflow-hidden whitespace-nowrap"
               style={streamingSummaryMaskStyle(summaryOverflowing)}
             >
               <span ref={summaryTextRef} className="inline-block min-w-max">
@@ -141,14 +145,14 @@ function ThoughtBlockBase({ item: layoutItem }: { readonly item: ThoughtItem }) 
           </>
         ) : null}
         <ChevronRightIcon
-          className={`ui-icon-16 shrink-0 text-ink-mute transition-opacity transition-transform ${isOpen ? "rotate-90 opacity-100" : "rotate-0 opacity-0 group-hover/thought:opacity-100"}`}
+          className={`ui-icon-16 shrink-0 transition-opacity transition-transform ${isOpen ? "rotate-90 opacity-100" : "rotate-0 opacity-0 group-hover/thought:opacity-100"}`}
         />
       </NavigationRow>
       {isOpen ? (
         /* pt-3 在导线容器外层：左导线上方留 12px 空隙（ZCode reasoning.tsx 同款） */
         <div className="pt-3">
           <div className="ml-2 border-line border-l pl-3.5">
-            <div className="max-h-60 space-y-2 overflow-auto text-ui-base text-ink-mute">
+            <div className="max-h-60 space-y-2 overflow-auto text-ui-base text-conversation-process">
               <p className="whitespace-pre-wrap break-words">{item.text}</p>
             </div>
           </div>

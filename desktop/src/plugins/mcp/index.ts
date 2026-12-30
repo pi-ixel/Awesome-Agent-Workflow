@@ -4,33 +4,43 @@ import { createMcpManagement } from "./runtime/management.ts";
 import { McpWorkbench } from "./ui/workbench.tsx";
 import type { McpService } from "./service.ts";
 import { activeMcpProfile } from "./runtime/profile.ts";
+import { activeMcpProject, watchForegroundMcp } from "./runtime/foreground.ts";
+import { createBuiltinMcpRegistry } from "./runtime/builtinRegistry.ts";
 
 export const name = "mcp";
 export const inject = ["host", "agents", "project", "diagnostics"];
 
 export function apply(ctx: Context): void {
   const { host, agents, project } = ctx;
+  const catalog = createBuiltinMcpRegistry();
   const management = host.mcp
     ? createMcpManagement(
         host.mcp,
         agents,
         () => project.projects.workspace.getState().toolPaths,
         ctx.diagnostics.createLogger("mcp"),
+        (agentId) => activeMcpProject(project, agents, agentId),
       )
     : null;
   ctx.effect(() => {
     const unregister = management
       ? project.sessions.registerSessionTools(management.sessionTools)
       : null;
-    return () => unregister?.();
+    const stop = host.mcp?.project && watchForegroundMcp(project, agents);
+    return () => {
+      stop?.();
+      unregister?.();
+    };
   }, "mcp:resources");
   ctx.provide(name, {
-    View: () =>
+    ...catalog,
+    View: (marketplaceProps) =>
       createElement(McpWorkbench, {
         agents,
         project,
         service: management,
-        browser: host.browser,
+        builtins: catalog.builtins,
+        ...marketplaceProps,
       }),
     previewInstall: (agentId, definitions) =>
       management

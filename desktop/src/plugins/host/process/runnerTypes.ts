@@ -18,7 +18,7 @@
  */
 
 /** 一次命令执行的失败类别。 */
-export type CliFailureKind = "spawn" | "timeout";
+export type CliFailureKind = "spawn" | "timeout" | "cancelled";
 
 /** 一次命令执行结果（对齐 Rust 端 commands.rs 的 CliRunResult）。 */
 export interface CliRunResult {
@@ -36,6 +36,7 @@ export interface CliRunResult {
 
 /** 进程执行选项。 */
 export interface CliRunOptions {
+  readonly signal?: AbortSignal;
   /** 完整 argv，如 ["uv", "run", "aaw.py", "status", "--json"]。 */
   readonly command: readonly string[];
   /** 工作目录（命令在项目目录里执行时必填）。 */

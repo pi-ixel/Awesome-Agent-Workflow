@@ -8,6 +8,7 @@ import type {
   PermissionOptionKind,
   PermissionResponder,
   SessionSetupOptions,
+  SessionLoadOptions,
 } from "../types.ts";
 import type { AcpSessionEvent } from "../events.ts";
 import type { AcpSessionConnection } from "../../acpConnection/types.ts";
@@ -50,6 +51,7 @@ import {
 } from "../../acpConnection/service.ts";
 
 import {
+  ACP_EPHEMERAL_META,
   ACP_METHOD,
   ACP_PROTOCOL_VERSION,
 } from "../../../contracts/acp/protocol.ts";
@@ -77,6 +79,9 @@ const DEFAULT_CLIENT_INFO = { name: "aaw-desktop", version: "0.1.0" } as const;
 // AcpSession
 // ---------------------------------------------------------------------------
 
+class PromptCancelledBeforeDispatch extends Error {}
+type PendingPrompt = { cancelled: boolean; stopCheck?: (error: Error) => void };
+
 export class AcpSession implements AcpSessionPort {
   private loadingConfigurationSessionId: string | null = null;
   private latestConfigurationSessionId: string | null = null;
@@ -90,6 +95,8 @@ export class AcpSession implements AcpSessionPort {
   }
   private cancellationTimer: ReturnType<typeof setTimeout> | undefined;
   private pendingPrompts = 0;
+  /** 还没发给 Agent 的轮次：这时停止，Agent 那边还没有这一轮，得由这里拦下不发。 */
+  private readonly undispatchedPrompts = new Set<PendingPrompt>();
   private readonly cancellationGraceMs: number | undefined;
   private readonly onCancellationTimeout?: () => Promise<unknown>;
   private clearCancellation(): void {
@@ -125,7 +132,7 @@ export class AcpSession implements AcpSessionPort {
   private readonly onPromptContext: AcpSessionOptions["onPromptContext"];
   private disposal?: Promise<void>;
   private browserTurn?: { started: Promise<void>; users: number };
-  private browserCleanup = Promise.resolve();
+  private browserCleanup?: Promise<void>;
 
   /** 握手结果（initialize 成功后有效）。 */
   private handshake: InitializeResult | null = null;
@@ -195,6 +202,8 @@ export class AcpSession implements AcpSessionPort {
   invalidateConnection(): void {
     if (this.invalidated) return;
     this.invalidated = true;
+    for (const prompt of this.undispatchedPrompts)
+      prompt.stopCheck?.(new Error("会话已失效，消息未发送"));
     this.listeners.clear();
     this.invalidateConfiguration();
     this.invalidateForms();
@@ -208,17 +217,37 @@ export class AcpSession implements AcpSessionPort {
   closeSession(): Promise<void> {
     return (this.closingSession ??= this.closeSessionOnly());
   }
+
+  closeRemoteForReload(): Promise<void> {
+    return this.closeRemoteSession(8_000, true);
+  }
+
+  private async closeRemoteSession(
+    timeoutMs: number,
+    scopeReload = false,
+  ): Promise<void> {
+    if (this.sessionId === null) return;
+    try {
+      await this.connection.request(
+        ACP_METHOD.sessionClose,
+        { sessionId: this.sessionId },
+        { timeoutMs, scopeReload },
+      );
+    } catch (error) {
+      if (
+        !scopeReload ||
+        !(error instanceof AcpResponseError) ||
+        !error.sessionUnavailable
+      )
+        throw error;
+    }
+    this.sessionId = null;
+  }
+
   private async closeSessionOnly(): Promise<void> {
     this.invalidateConnection();
     try {
-      if (this.sessionId !== null) {
-        await this.connection.request(
-          ACP_METHOD.sessionClose,
-          { sessionId: this.sessionId },
-          { timeoutMs: 15000 },
-        );
-        this.sessionId = null;
-      }
+      await this.closeRemoteSession(15_000);
     } finally {
       try {
         await this.disposeResources();
@@ -255,6 +284,7 @@ export class AcpSession implements AcpSessionPort {
         protocolVersion: ACP_PROTOCOL_VERSION,
         clientCapabilities: {
           fs: { readTextFile: false, writeTextFile: false },
+          session: { cursors: {} },
           ...(this.elicitationResponder ? { elicitation: { form: {} } } : {}),
         },
         clientInfo: this.clientInfo,
@@ -295,6 +325,23 @@ export class AcpSession implements AcpSessionPort {
     return this.handshake;
   }
 
+  get supportsFork(): boolean {
+    return Boolean(
+      asRecord(
+        asRecord(this.handshake?.agentCapabilities.sessionCapabilities)?.fork,
+      ),
+    );
+  }
+
+  get supportsForkCursor(): boolean {
+    const capabilities = this.handshake?.agentCapabilities;
+    return Boolean(
+      this.supportsFork &&
+      capabilities &&
+      this.dialect?.supportsForkCursor?.(capabilities),
+    );
+  }
+
   requestAgentExtension(
     method: string,
     params?: Readonly<Record<string, unknown>>,
@@ -321,6 +368,19 @@ export class AcpSession implements AcpSessionPort {
     return [...servers.values()];
   }
 
+  private sessionDirectories(additionalDirectories?: readonly string[]) {
+    if (additionalDirectories === undefined) return {};
+    const capabilities = asRecord(
+      this.handshake?.agentCapabilities.sessionCapabilities,
+    );
+    if (!asRecord(capabilities?.["additionalDirectories"])) {
+      if (additionalDirectories.length)
+        throw new Error("当前 Agent 不支持恢复关联项目");
+      return {};
+    }
+    return { additionalDirectories };
+  }
+
   /** 建新会话。 */
   async newSession(
     cwd: string,
@@ -328,10 +388,14 @@ export class AcpSession implements AcpSessionPort {
   ): Promise<NewSessionResult> {
     this.invalidateConfiguration();
     this.latestConfigurationSessionId = null;
-    const { mcpServers, ...requestOptions } = options;
+    const { mcpServers, additionalDirectories, ...requestOptions } = options;
     const raw = await this.connection.request(
       ACP_METHOD.sessionNew,
-      { cwd, mcpServers: this.mergeMcpServers(mcpServers) },
+      {
+        cwd,
+        mcpServers: this.mergeMcpServers(mcpServers),
+        ...this.sessionDirectories(additionalDirectories),
+      },
       requestOptions,
     );
     const result = asNewSessionResult(raw);
@@ -340,21 +404,55 @@ export class AcpSession implements AcpSessionPort {
         `session/new 响应形状不合法（缺少 sessionId）：${JSON.stringify(raw)?.slice(0, 300)}`,
       );
     }
-    this.sessionId = result.sessionId;
-    await this.onSessionReady?.(result.sessionId);
-    this.sessionCwd = cwd;
-    this.configOptions = Array.isArray(asRecord(raw)?.configOptions)
-      ? parseConfigOptions(
-          this.dialect?.normalizeConfigOptions?.(
-            asRecord(raw)?.configOptions,
-          ) ?? asRecord(raw)?.configOptions,
-        )
-      : this.latestConfigurationSessionId === result.sessionId
-        ? this.configOptions
-        : [];
-    this.models = configModels(this.configOptions) ?? result.models;
-    this.modes = configModes(this.configOptions) ?? result.modes;
+    await this.bindSessionResult(result.sessionId, cwd, raw, result);
     this.logger.info(`会话已建立 · sessionId ${result.sessionId.slice(0, 8)}…`);
+    return { ...result, models: this.models, modes: this.modes };
+  }
+
+  /** 成功响应建立可交互的子会话身份。 */
+  async forkSession(
+    sourceId: string,
+    cwd: string,
+    options: SessionSetupOptions & {
+      readonly cursorId?: string;
+      readonly beforeDispatch?: () => void;
+      readonly ephemeral?: boolean;
+    } = {},
+  ): Promise<NewSessionResult> {
+    if (!this.supportsFork)
+      throw new Error("当前 Agent 不支持会话分支");
+    const {
+      cursorId,
+      mcpServers,
+      additionalDirectories,
+      ephemeral,
+      ...requestOptions
+    } = options;
+    if (cursorId !== undefined && !this.supportsForkCursor)
+      throw new Error("当前 Agent 未确认支持按回复分支");
+    this.invalidateConfiguration();
+    this.latestConfigurationSessionId = null;
+    const raw = await this.connection.request(
+      ACP_METHOD.sessionFork,
+      {
+        sessionId: sourceId,
+        cwd,
+        mcpServers: this.mergeMcpServers(mcpServers),
+        ...this.sessionDirectories(additionalDirectories),
+        ...(cursorId === undefined ? {} : { cursorId }),
+        // 扩展字段：不认识的 Agent 会忽略，副本照常落盘后由调用方删除。
+        ...(ephemeral ? { _meta: { [ACP_EPHEMERAL_META]: true } } : {}),
+      },
+      { ...requestOptions, timeoutMs: requestOptions.timeoutMs ?? null },
+    );
+    const result = asNewSessionResult(raw);
+    if (
+      result === null ||
+      !result.sessionId.trim() ||
+      result.sessionId === sourceId
+    )
+      throw new AcpHandshakeError("Agent 未返回独立的分支会话 ID");
+    await this.bindSessionResult(result.sessionId, cwd, raw, result);
     return { ...result, models: this.models, modes: this.modes };
   }
 
@@ -362,29 +460,70 @@ export class AcpSession implements AcpSessionPort {
   async loadSession(
     sessionId: string,
     cwd: string,
-    options: SessionSetupOptions = {},
+    options: SessionLoadOptions = {},
   ): Promise<LoadSessionResult> {
     this.invalidateConfiguration();
     this.latestConfigurationSessionId = null;
     this.loadingConfigurationSessionId = sessionId;
-    const { mcpServers, ...requestOptions } = options;
+    const {
+      mcpServers,
+      additionalDirectories,
+      replayForkHistory,
+      ...requestOptions
+    } = options;
+    const reuseTools =
+      replayForkHistory &&
+      this.sessionId === sessionId &&
+      this.dialect?.reusesToolsOnForkReplay;
+    let didDispatch = false;
     const raw = await this.connection
       .request(
         ACP_METHOD.sessionLoad,
-        { sessionId, cwd, mcpServers: this.mergeMcpServers(mcpServers) },
-        requestOptions,
+        {
+          sessionId,
+          cwd,
+          mcpServers: reuseTools ? [] : this.mergeMcpServers(mcpServers),
+          ...this.sessionDirectories(
+            reuseTools ? undefined : additionalDirectories,
+          ),
+        },
+        options.scopeReload
+          ? {
+              ...requestOptions,
+              beforeDispatch: () => {
+                didDispatch = true;
+              },
+            }
+          : requestOptions,
       )
+      .catch((error: unknown) => {
+        if (didDispatch && !(error instanceof AcpResponseError))
+          this.sessionId = sessionId;
+        throw error;
+      })
       .finally(() => {
         this.loadingConfigurationSessionId = null;
       });
     const result = asLoadSessionResult(raw);
     if (result === null) {
+      if (didDispatch) this.sessionId = sessionId;
       throw new AcpHandshakeError(
         `session/load 响应形状不合法：${JSON.stringify(raw)?.slice(0, 300)}`,
       );
     }
+    await this.bindSessionResult(sessionId, cwd, raw, result, !reuseTools);
+    return { ...result, models: this.models, modes: this.modes };
+  }
+
+  private async bindSessionResult(
+    sessionId: string,
+    cwd: string,
+    raw: unknown,
+    result: LoadSessionResult,
+    notifyReady = true,
+  ): Promise<void> {
     this.sessionId = sessionId;
-    await this.onSessionReady?.(sessionId);
+    if (notifyReady) await this.onSessionReady?.(sessionId);
     this.sessionCwd = cwd;
     this.configOptions = Array.isArray(asRecord(raw)?.configOptions)
       ? parseConfigOptions(
@@ -397,7 +536,6 @@ export class AcpSession implements AcpSessionPort {
         : [];
     this.models = configModels(this.configOptions) ?? result.models;
     this.modes = configModes(this.configOptions) ?? result.modes;
-    return { ...result, models: this.models, modes: this.modes };
   }
 
   /** 列出该 cwd 下的已保存会话。 */
@@ -434,6 +572,8 @@ export class AcpSession implements AcpSessionPort {
     options: {
       timeoutMs?: number;
       beforeDispatch?: () => void;
+      afterDispatch?: () => void;
+      verifyDispatch?: () => Promise<void>;
       /** 插件替用户发的消息：轮次开始后把原文连同显示方式作为用户消息告诉会话视图。 */
       echo?: MessageDisplay;
     } = {},
@@ -447,6 +587,14 @@ export class AcpSession implements AcpSessionPort {
     const browserTurn = this.retainBrowserTurn(sessionId);
     let result: PromptResult | null = null;
     let hasStarted = false;
+    const undispatched: PendingPrompt = { cancelled: false };
+    const verify = options.verifyDispatch;
+    const checkSession = () => {
+      if (undispatched.cancelled) throw new PromptCancelledBeforeDispatch();
+      if (this.invalidated || this.sessionId !== sessionId)
+        throw new Error("会话已失效，消息未发送");
+    };
+    this.undispatchedPrompts.add(undispatched);
     try {
       if (browserTurn) await browserTurn;
       const context = this.onPromptContext
@@ -467,18 +615,38 @@ export class AcpSession implements AcpSessionPort {
           display: options.echo,
         });
       }
-      const raw = await this.connection
-        .request(
-          ACP_METHOD.sessionPrompt,
-          { sessionId: this.sessionId, prompt: blocks },
-          {
-            timeoutMs: options.timeoutMs ?? null,
-            beforeDispatch: options.beforeDispatch,
-          },
-        )
-        .finally(() => {
-          this.invalidateForms();
-        });
+      const raw = undispatched.cancelled
+        ? { stopReason: "cancelled" }
+        : await this.connection
+            .request(
+              ACP_METHOD.sessionPrompt,
+              { sessionId: this.sessionId, prompt: blocks },
+              {
+                timeoutMs: options.timeoutMs ?? null,
+                ...(options.afterDispatch && { afterDispatch: options.afterDispatch }),
+                ...(verify && {
+                  verifyDispatch: () => new Promise<void>((resolve, reject) => {
+                    checkSession();
+                    undispatched.stopCheck = reject;
+                    void verify().then(resolve, reject);
+                  }),
+                }),
+                beforeDispatch: () => {
+                  if (verify) checkSession();
+                  options.beforeDispatch?.();
+                  if (undispatched.cancelled) throw new PromptCancelledBeforeDispatch();
+                  this.undispatchedPrompts.delete(undispatched);
+                },
+              },
+            )
+            .catch((error: unknown) => {
+              if (error instanceof PromptCancelledBeforeDispatch)
+                return { stopReason: "cancelled" };
+              throw error;
+            })
+            .finally(() => {
+              this.invalidateForms();
+            });
       result = asPromptResult(raw);
       if (result === null) {
         throw new AcpResponseError(
@@ -488,6 +656,7 @@ export class AcpSession implements AcpSessionPort {
         );
       }
     } finally {
+      this.undispatchedPrompts.delete(undispatched);
       if (browserTurn) this.releaseBrowserTurn(sessionId);
       if (hasStarted && --this.pendingPrompts === 0) {
         this.clearCancellation();
@@ -512,9 +681,14 @@ export class AcpSession implements AcpSessionPort {
   private retainBrowserTurn(sessionId: string): Promise<void> | undefined {
     if (!this.onPromptStart && !this.onPromptSettled) return undefined;
     // 重叠的 prompt 共用同一浏览器轮次，前一轮的清理完成后再开始下一轮。
+    const start = async () => {
+      await this.onPromptStart?.(sessionId);
+    };
     const turn = (this.browserTurn ??= {
       users: 0,
-      started: this.browserCleanup.then(() => this.onPromptStart?.(sessionId)),
+      started: this.browserCleanup
+        ? this.browserCleanup.then(start)
+        : start(),
     });
     turn.users++;
     return turn.started;
@@ -524,7 +698,7 @@ export class AcpSession implements AcpSessionPort {
     const turn = this.browserTurn;
     if (!turn || --turn.users > 0) return;
     this.browserTurn = undefined;
-    this.browserCleanup = Promise.resolve()
+    const cleanup = Promise.resolve()
       .then(() => this.onPromptSettled?.(sessionId))
       .catch((error: unknown) => {
         this.logger.warn("浏览器轮次清理失败", {
@@ -532,6 +706,10 @@ export class AcpSession implements AcpSessionPort {
           reason: String(error),
         });
       });
+    this.browserCleanup = cleanup;
+    void cleanup.then(() => {
+      if (this.browserCleanup === cleanup) this.browserCleanup = undefined;
+    });
   }
 
   private async refreshSessionInfo(
@@ -582,6 +760,10 @@ export class AcpSession implements AcpSessionPort {
   cancel(): void {
     if (this.sessionId === null) {
       return;
+    }
+    for (const prompt of this.undispatchedPrompts) {
+      prompt.cancelled = true;
+      prompt.stopCheck?.(new PromptCancelledBeforeDispatch());
     }
     this.connection.notify(
       ACP_METHOD.sessionCancel,
@@ -1060,6 +1242,27 @@ function translateSessionUpdate(
     return null;
   }
   switch (kind) {
+    case "cursor_update": {
+      const cursorId = asString(update.cursorId);
+      if (!cursorId) return null;
+      const anchor = asRecord(update.anchor);
+      if (
+        anchor &&
+        (anchor.type !== "agent_message" || anchor.position !== "after")
+      )
+        return null;
+      const messageId = asString(anchor?.messageId);
+      if (anchor && !messageId) return null;
+      return {
+        type: "cursor_update",
+        sessionId,
+        cursorId,
+        ...(messageId ? { messageId } : {}),
+        ...(Object.hasOwn(update, "capabilities")
+          ? { canFork: asRecord(asRecord(update.capabilities)?.fork) !== null }
+          : {}),
+      };
+    }
     case "agent_message_chunk":
     case "agent_thought_chunk":
     case "user_message_chunk": {

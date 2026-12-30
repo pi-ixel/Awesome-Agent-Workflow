@@ -1,11 +1,12 @@
-import type { TurnUsage } from "./turnUsage.ts";
+import { combinedTurn, addTurn, type TurnUsage } from "./turnUsage.ts";
 import type { UsageScope } from "../usage/service.ts";
-import type { AcpSessionPort } from "../../acpRuntime/types.ts";
-import type { AcpSessionEvent } from "../../acpRuntime/events.ts";
+import { sessionDomains } from "../../agentRuntime/service.ts";
+import type { SessionPort } from "../../agentRuntime/types.ts";
+import type { SessionEvent } from "../../agentRuntime/events.ts";
 import type { ReadonlySnapshot } from "../../../shared/state/readonlySnapshot.ts";
 import type { ProjectFormState } from "../interactions/form.ts";
 /**
- * 项目会话视图投影：把一条 AcpSessionPort 的事件流同时接到
+ * 项目会话视图投影：把一条 SessionPort 的事件流同时接到
  * 三个消费方——
  *
  * - 会话视图（经 attachSession 订阅 sessionStore.handleEvent）；
@@ -17,16 +18,17 @@ import type { ProjectFormState } from "../interactions/form.ts";
  * 返回的解挂函数同时撤销全部订阅与下行通道绑定。
  */
 import { attachSession } from "./sessionStore.ts";
+import { attachSessionSummary } from "./sessionSummary.ts";
 import type { Logger } from "../../../shared/logging/logger.ts";
 import type { ProjectForegroundStores } from "./foreground.ts";
 import { projectStorage } from "../lifecycle/persistence.ts";
 
 export function attachSessionViews(
-  acp: AcpSessionPort,
+  acp: SessionPort,
   sessionStore: ProjectForegroundStores["session"],
   approvalStore: ProjectForegroundStores["approval"],
   statusStore: ProjectForegroundStores["runtime"],
-  onEvent?: (event: AcpSessionEvent) => void,
+  onEvent?: (event: SessionEvent) => void,
   forms?: ReadonlySnapshot<ProjectFormState>,
   logger?: Logger,
   promptUsageBasis?: "prompt-total",
@@ -93,7 +95,7 @@ export function attachSessionViews(
   };
   restoreCounters(acp.sessionId);
   restoreCounters(sessionStore.getState().openingSessionId);
-  const unsubscribeEvents = acp.onEvent((event) => {
+  const unsubscribeEvents = sessionDomains(acp).conversation.subscribe((event) => {
     if ("sessionId" in event) restoreCounters(event.sessionId);
     onEvent?.(event);
     statusStore.getState().handleSessionEvent(event);
@@ -128,31 +130,58 @@ export function attachSessionViews(
   // false，状态机的收尾不依赖正常返回路径）
   let wasRunning = sessionStore.getState().isAgentRunning;
   let lastUsage: TurnUsage | undefined;
+  let lastUsageAsOf: number | null = null;
   let previousItems:
     ReturnType<typeof sessionStore.getState>["items"] | undefined;
-  const syncUsage = (state: ReturnType<typeof sessionStore.getState>) => {
+  const syncUsage = (
+    state: ReturnType<typeof sessionStore.getState>,
+    runningChanged = false,
+  ) => {
     if (promptUsageBasis !== "prompt-total") return;
-    if (state.items === previousItems) return;
+    if (state.items === previousItems && !runningChanged) return;
     previousItems = state.items;
     let latest: TurnUsage | undefined;
-    for (let i = state.items.length - 1; i >= 0; i--) {
-      const item = state.items[i];
-      if (item?.kind === "user" && item.turnUsage) {
+    let latestTurn = 0;
+    let turnCount = 0;
+    for (const item of state.items) {
+      if (item.kind !== "user") continue;
+      turnCount += 1;
+      if (item.turnUsage) {
         latest = item.turnUsage;
-        break;
+        latestTurn = turnCount;
+      } else if (item.messageUsage) {
+        const measured = combinedTurn(item.messageUsage);
+        const cumulative = measured && addTurn(latest, measured);
+        if (cumulative) {
+          latest = cumulative;
+          latestTurn = turnCount;
+        }
       }
     }
-    if (latest !== lastUsage) {
+    // 轮次进行中，末尾的用户消息还没有用量，不算缺报。
+    const usageAsOf =
+      latest !== undefined && latestTurn < turnCount && !state.isAgentRunning
+        ? latestTurn
+        : null;
+    if (
+      (latest !== lastUsage &&
+        (latest?.totalTokens !== lastUsage?.totalTokens ||
+          latest?.inputTokens !== lastUsage?.inputTokens ||
+          latest?.outputTokens !== lastUsage?.outputTokens ||
+          latest?.cachedReadTokens !== lastUsage?.cachedReadTokens)) ||
+      usageAsOf !== lastUsageAsOf
+    ) {
       lastUsage = latest;
-      statusStore.getState().setTurnUsage(latest ?? null);
+      lastUsageAsOf = usageAsOf;
+      statusStore.getState().setTurnUsage(latest ?? null, usageAsOf);
     }
   };
   syncUsage(sessionStore.getState());
-  const unsubscribeTurn = sessionStore.subscribe((state) => {
+  const unsubscribeTurn = sessionStore.subscribe((state, previous) => {
     // activeSessionId may be a session-list fallback on a prewarmed connection;
     // only an explicit open target identifies the session being restored.
     restoreCounters(state.openingSessionId);
-    syncUsage(state);
+    syncUsage(state, state.isAgentRunning !== previous.isAgentRunning);
     if (state.isAgentRunning === wasRunning) {
       return;
     }
@@ -168,7 +197,9 @@ export function attachSessionViews(
     runtimeStatus.beginTurn();
     syncAwaitingUser();
   }
+  const detachSummary = attachSessionSummary(acp, sessionStore, statusStore);
   return () => {
+    detachSummary();
     unsubscribeForms?.();
     unsubscribeApproval();
     unsubscribeTurn();

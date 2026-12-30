@@ -5,7 +5,7 @@ import { useMemo } from "react";
 import type { ProjectService } from "../../service.ts";
 import type { ForegroundSessionTarget } from "../viewState.ts";
 import type { QuestionDraft } from "../../interactions/types.ts";
-import type { ContentBlock } from "../../../../contracts/acp/protocol.ts";
+import type { ContentBlock } from "../../../../contracts/agent/session.ts";
 import type { SendOptions } from "../sessionStore.ts";
 import type { SessionHandoff } from "../types.ts";
 
@@ -195,9 +195,21 @@ export function useSessionCommands() {
             ),
           false,
         ),
+      promoteQueuedPrompt: (id: string) =>
+        run(
+          (service, owner) =>
+            service.conversation.promoteQueuedPrompt(owner, id),
+          false,
+        ),
       switchModel: (id: string) =>
         run(
           (service, owner) => service.conversation.switchModel(owner, id),
+          undefined,
+        ),
+      switchThoughtLevel: (value: string) =>
+        run(
+          (service, owner) =>
+            service.conversation.switchThoughtLevel(owner, value),
           undefined,
         ),
       refreshModels: async (): Promise<void> => {

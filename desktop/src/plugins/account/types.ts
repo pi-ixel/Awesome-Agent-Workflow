@@ -10,6 +10,8 @@ export interface UserIdentity {
   readonly id: string;
   /** 用户名（界面展示用）。 */
   readonly name: string;
+  /** 经资料解析得到的展示姓名。旧缓存可能只有登录标识。 */
+  readonly displayName?: string;
   /** 工号（唯一区分身份）。 */
   readonly employeeId: string;
   readonly email: string | null;
@@ -29,6 +31,10 @@ export interface DevIdentityInput {
 
 export interface AccountSnapshot {
   readonly currentUser: UserIdentity | null;
+  /** 设备工具库沿用升级时的目录标识，随后独立于登录身份。 */
+  readonly toolLibraryOwner?: string;
+  readonly profileCheckedAt?: number;
+  readonly toolLibrarySaveFailed?: boolean;
   /** SSO 认证进行中（登录窗可能需要人工介入，等待可到分钟级）。 */
   readonly ssoPending: boolean;
   /** 最近一次 SSO 尝试的代次（随每次发起递增；UI 据此区分等待轮次）。 */

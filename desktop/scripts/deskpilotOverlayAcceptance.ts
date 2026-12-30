@@ -34,6 +34,10 @@ type ToolPayload = {
   data: unknown;
 };
 
+const acceptanceWorkspace =
+  process.env.AAW_ACCEPTANCE_WORKSPACE ??
+  "C:/code/workspace/Awesome-Agent-Workflow/desktop/audit/aaw-manual/workspace-glass";
+
 const win32Definitions = String.raw`
 using System;
 using System.Text;
@@ -157,7 +161,7 @@ if ($action -eq 'list') {
   Stop-Process -Id $values.pid;
 } elseif ($action -eq 'stop-sidecar') {
   Get-CimInstance Win32_Process -Filter "Name='deskpilot.exe'" |
-    Where-Object { $_.ExecutablePath -eq 'C:\\code\\workspace\\Awesome-Agent-Workflow\\desktop\\sidecar\\deskpilot\\deskpilot.exe' } |
+    Where-Object { $_.ExecutablePath -eq ${JSON.stringify(process.env.AAW_DESKPILOT_SIDECAR_EXE ?? "C:/code/workspace/Awesome-Agent-Workflow/desktop/sidecar/deskpilot/deskpilot.exe")} } |
     ForEach-Object { Stop-Process -Id $_.ProcessId };
 } elseif ($action -eq 'hold-escape') {
   $registered = [DeskPilotAcceptanceNative]::RegisterHotKey([IntPtr]::Zero, 53101, 0, 0x1b);
@@ -391,7 +395,7 @@ async function openRealSession(client: BrowserCdpClient) {
     if (!project) throw new Error("AAW 项目服务未就绪");
     window.__deskpilotAcceptanceProject = project;
     const result = await project.sessions.openSession(
-      "C:/code/workspace/Awesome-Agent-Workflow/desktop/audit/aaw-manual/workspace-glass",
+      ${JSON.stringify(acceptanceWorkspace)},
       { forceNew: true },
     );
     return result.sessionId;
@@ -896,23 +900,29 @@ async function verifyPermissions() {
     evidence.DP_M_04 = { passed: true, switchedWithoutRecreatingSession: true };
 
     await setApprovalMode(client, "auto-allow");
-    const notepadWindows = successful(
-      await callTool(config, "find_window", { process: "notepad.exe" }),
+    successful(
+      await callTool(config, "wait_for_window", {
+        target: "mspaint.exe",
+        timeout: 10,
+      }),
     );
-    const notepadTarget = (
-      notepadWindows.data as {
+    const paintWindows = successful(
+      await callTool(config, "find_window", { process: "mspaint.exe" }),
+    );
+    const paintTarget = (
+      paintWindows.data as {
         windows: Array<{ hwnd: number; title: string }>;
       }
     ).windows.sort((left, right) => right.hwnd - left.hwnd)[0];
-    assert(notepadTarget, "未找到 L3 验收记事本窗口");
-    const notepad = successful(
-      await callTool(config, "attach", { hwnd: notepadTarget.hwnd }),
+    assert(paintTarget, "未找到 L3 验收画图窗口");
+    const paint = successful(
+      await callTool(config, "attach", { hwnd: paintTarget.hwnd }),
     );
-    const token = (notepad.data as { token: string }).token;
+    const token = (paint.data as { token: string }).token;
     const firstL3 = successful(
       await callTool(config, "key", {
         token,
-        process: "notepad.exe",
+        process: "mspaint.exe",
         key: "delete",
       }),
     );
@@ -925,7 +935,7 @@ async function verifyPermissions() {
     const secondL3 = successful(
       await callTool(config, "key", {
         token,
-        process: "notepad.exe",
+        process: "mspaint.exe",
         key: "delete",
       }),
     );

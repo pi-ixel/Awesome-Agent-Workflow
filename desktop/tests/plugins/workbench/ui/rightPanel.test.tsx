@@ -50,6 +50,24 @@ beforeEach(() => {
 });
 
 describe("项目右栏", () => {
+  it("保留后台面板状态并统一隐藏未选中的控件", () => {
+    fixture.workbench.register("panels", {
+      id: "persistent",
+      keepMounted: true,
+      View: () => <input aria-label="面板草稿" />,
+    });
+    const open = () => useRightPanelStore.getState().openTab("D:/a", { id: "persistent", kind: "persistent" });
+    open();
+    render(<PanelWorkspace project="D:/a" enabled>聊天</PanelWorkspace>);
+    const draft = screen.getByRole("textbox", { name: "面板草稿" });
+    fireEvent.change(draft, { target: { value: "保留" } });
+    act(() => useRightPanelStore.getState().tool("D:/a", "files"));
+    expect(draft).not.toBeVisible();
+    expect(screen.queryByRole("textbox", { name: "面板草稿" })).toBeNull();
+    act(open);
+    expect(screen.getByRole("textbox", { name: "面板草稿" })).toBe(draft);
+    expect(draft).toHaveValue("保留");
+  });
   it("丢失指针捕获时保留最后宽度，取消下一次拖动时恢复起始宽度", () => {
     vi.stubGlobal("PointerEvent", MouseEvent);
     try {
@@ -131,15 +149,16 @@ describe("项目右栏", () => {
       });
       fireEvent.pointerDown(divider, { button: 0, clientX: 900 });
       fireEvent.pointerMove(divider, { clientX: 1100 });
-      await waitFor(() =>
-        expect(screen.getByLabelText("项目右侧工具栏")).toHaveStyle({
-          width: "340px",
-        }),
-      );
+      await waitFor(() => expect(divider).toHaveAttribute("aria-valuenow", "340"));
+      const workspace = divider.closest("[data-panel-dragging]");
+      expect(workspace).toHaveStyle({ gridTemplateColumns: "minmax(0, 1fr) 340px" });
+      expect(workspace).toHaveAttribute("data-right-dragging", "true");
       fireEvent.pointerUp(divider, { clientX: 1100 });
       expect(screen.getByLabelText("项目右侧工具栏")).toHaveStyle({
         width: "340px",
       });
+      expect(workspace).not.toHaveAttribute("data-right-dragging");
+      expect(workspace).not.toHaveStyle({ gridTemplateColumns: "minmax(0, 1fr) 340px" });
       act(() => useRightPanelStore.getState().tool("D:/a", "files"));
       expect(screen.getByLabelText("项目右侧工具栏")).toHaveStyle({
         width: "340px",
@@ -259,7 +278,12 @@ describe("项目右栏", () => {
     expect(screen.getByRole("textbox", { name: "聊天草稿" })).toBe(input);
     expect(input).toHaveValue("未发送的草稿");
   });
-  it("切项目使迟到文件读取失效，预览不建立 watcher", async () => {
+  it("切项目使迟到文件读取失效，释放旧预览监听并保留当前监听", async () => {
+    const stopA = vi.fn();
+    const stopB = vi.fn();
+    const watch = vi.spyOn(panelService, "watch").mockImplementation((paths) =>
+      Promise.resolve(paths[0]?.path === "D:/a" ? stopA : stopB),
+    );
     let finish: ((data: FilePreview) => void) | undefined;
     vi.spyOn(panelService, "preview").mockImplementation((path) =>
       path.startsWith("D:/a")
@@ -295,7 +319,14 @@ describe("项目右栏", () => {
       await Promise.resolve();
     });
     expect(screen.queryByText("迟到的项目 A")).not.toBeInTheDocument();
-    expect(vi.spyOn(panelService, "watch")).not.toHaveBeenCalled();
+    expect(watch.mock.calls.map(([paths]) => paths)).toEqual([
+      [{ path: "D:/a", recursive: false }],
+      [{ path: "D:/b", recursive: false }],
+    ]);
+    expect(stopA).toHaveBeenCalledTimes(1);
+    expect(stopB).not.toHaveBeenCalled();
+    view.unmount();
+    expect(stopB).toHaveBeenCalledTimes(1);
   });
   it("目录监听在关闭后释放，包括异步注册晚于组件卸载", async () => {
     let complete: ((stop: () => void) => void) | undefined;

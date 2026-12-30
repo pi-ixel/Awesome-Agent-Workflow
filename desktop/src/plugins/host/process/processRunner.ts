@@ -26,12 +26,15 @@ interface RawCliRunResult {
 }
 
 function normalizeFailure(failure: unknown): CliRunResult["failure"] {
-  return failure === "spawn" || failure === "timeout" ? failure : undefined;
+  return failure === "spawn" || failure === "timeout" || failure === "cancelled" ? failure : undefined;
 }
 
 export function createTauriProcessRunner(invoke: NativeInvoke = defaultInvoke): ProcessRunner {
   return {
     async run(options: CliRunOptions): Promise<CliRunResult> {
+      if(options.signal?.aborted)return {ok:false,code:-1,stdout:"",stderr:"命令已取消",failure:"cancelled",durationMs:0};
+      const operationId=crypto.randomUUID();
+      const cancel=()=>{void invoke("cancel_command",{operationId}).catch(()=>{});};
       const [program, ...args] = options.command;
       if (typeof program !== "string" || program.length === 0) {
         return {
@@ -44,7 +47,9 @@ export function createTauriProcessRunner(invoke: NativeInvoke = defaultInvoke): 
         };
       }
       try {
-        const raw = await invoke<RawCliRunResult>("run_command", {
+        options.signal?.addEventListener("abort",cancel,{once:true});
+        const raw = await invoke<RawCliRunResult>(options.signal ? "run_cancellable_command" : "run_command", {
+          ...(options.signal ? {operationId} : {}),
           program,
           args,
           cwd: options.cwd ?? null,
@@ -69,7 +74,7 @@ export function createTauriProcessRunner(invoke: NativeInvoke = defaultInvoke): 
           failure: "spawn",
           durationMs: 0,
         };
-      }
+      } finally {options.signal?.removeEventListener("abort",cancel);}
     },
     async exists(path: string): Promise<boolean> {
       try {

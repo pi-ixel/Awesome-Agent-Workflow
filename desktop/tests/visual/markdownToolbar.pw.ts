@@ -40,8 +40,12 @@ test("打开的 Mermaid 预览保留缩放与焦点，并重新绘制当前主�
   await zoomIn.press("Enter");
   const zoom = preview.getByRole("button", { name: "缩放比例" });
   const initialZoom = await zoom.innerText();
-  const node = preview.locator(".node rect").first();
-  const label = preview.locator(".node .nodeLabel").first();
+  const node = preview
+    .locator("svg[data-flowchart] [data-node-shape] rect")
+    .first();
+  const label = preview
+    .locator("svg[data-flowchart] [data-node-shape] text")
+    .first();
   const initial = await node.evaluate((el) => getComputedStyle(el).fill);
   const size = page.getByRole("spinbutton", { name: "界面字号" });
   for (const [theme, px] of [
@@ -62,7 +66,7 @@ test("打开的 Mermaid 预览保留缩放与焦点，并重新绘制当前主�
       await color(label, "--color-surface"),
     );
     expect(
-      ratio(await color(label, "color"), background),
+      ratio(await color(label, "fill"), background),
     ).toBeGreaterThanOrEqual(4.5);
   }
 });
@@ -130,7 +134,7 @@ for (const theme of ["warm", "dark"]) {
       await page.goto(
         "/tests/visual/fixture.html?markdown-toolbar&theme=" + theme,
       );
-      const copy = page.getByRole("button", { name: "复制代码" });
+      const copy = page.getByRole("button", { name: "复制 Mermaid 源码" });
       const glyph = copy.locator("svg");
       await expect(glyph).toHaveAttribute("viewBox", "0 0 24 24");
       await page.evaluate(() => {
@@ -158,7 +162,7 @@ for (const theme of ["warm", "dark"]) {
       expect(
         await page.evaluate(() => navigator.clipboard.readText()),
       ).toContain("flowchart LR");
-      await expect(copy).toHaveAttribute("data-hint", "复制代码");
+      await expect(copy).toHaveAttribute("data-hint", "复制 Mermaid 源码");
       await expect(glyph.locator("rect")).toHaveCount(1);
     },
   );
@@ -170,9 +174,13 @@ for (const theme of ["warm", "dark"]) {
       );
       const button = (name: string) =>
         page.getByRole("button", { name, exact: true });
-      for (const name of ["复制 Markdown", "下载 CSV", "表格预览"]) {
-        await checkButton(button(name), name, 24);
+      for (const name of ["复制 Markdown", "复制 CSV"]) {
+        await expect(button(name)).toHaveAttribute("data-hint", name);
+        expect(
+          (await button(name).boundingBox())!.height,
+        ).toBeGreaterThanOrEqual(24);
       }
+      await checkButton(button("表格预览"), "放大查看表格", 24);
       await button("表格预览").press("Enter");
       const table = page.getByRole("dialog", { name: "表格预览" });
       await expect(table).toBeVisible();
@@ -191,9 +199,13 @@ for (const theme of ["warm", "dark"]) {
       }
       const zoom = diagram.getByRole("button", { name: "缩放比例" });
       const initial = await zoom.innerText();
-      await button("缩小").press("Space");
+      await diagram
+        .getByRole("button", { name: "缩小", exact: true })
+        .press("Space");
       await expect(zoom).not.toHaveText(initial);
-      await button("关闭").press("Enter");
+      await diagram
+        .getByRole("button", { name: "关闭", exact: true })
+        .press("Enter");
       await expect(diagram).toBeHidden();
       await expect(button("放大预览图表")).toBeFocused();
     },

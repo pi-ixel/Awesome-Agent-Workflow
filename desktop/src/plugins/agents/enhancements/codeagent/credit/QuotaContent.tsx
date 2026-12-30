@@ -4,7 +4,6 @@ import type {
   CodeAgentTokenResult,
   CodeAgentTokenRow,
 } from "../../../../host/types.ts";
-import { UiIcon } from "../../../../../shared/ui/UiIcon.tsx";
 import { UsageMeter } from "../../../../../shared/ui/controls/UsageMeter.tsx";
 import { formatTokenCount } from "../../../../../shared/formatTokenCount.ts";
 
@@ -21,43 +20,6 @@ const tokenKinds = [
 const creditCount = new Intl.NumberFormat("zh-CN", {
   maximumFractionDigits: 2,
 });
-
-export function CreditIcon({
-  className,
-  ratio = null,
-}: {
-  readonly className?: string;
-  readonly ratio?: number | null;
-}) {
-  const fill = ratio === null ? null : Math.max(0, Math.min(1, ratio));
-  return (
-    <UiIcon className={className} viewBox="0 0 24 24" fill="none">
-      <circle
-        cx="12"
-        cy="12"
-        r="10"
-        stroke="currentColor"
-        strokeWidth="1.8"
-        opacity=".2"
-      />
-      {fill !== null && fill > 0 && (
-        <circle
-          data-credit-ring=""
-          cx="12"
-          cy="12"
-          r="10"
-          pathLength="100"
-          stroke="currentColor"
-          strokeWidth="1.8"
-          strokeLinecap="round"
-          strokeDasharray={`${fill * 100} 100`}
-          transform="rotate(-90 12 12)"
-        />
-      )}
-      <path d="m12 7 5 5-5 5-5-5z" fill="currentColor" opacity=".5" />
-    </UiIcon>
-  );
-}
 
 function QuotaRow({
   label,

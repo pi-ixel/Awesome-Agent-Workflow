@@ -52,6 +52,22 @@ function isIcon(node: ts.Node, source: ts.SourceFile): boolean {
   return false;
 }
 
+// 只检查实际呈现的子节点，提示文字、属性和 SVG 几何不属于图标字体。
+function hasTextGlyph(node: ts.Node): boolean {
+  if (ts.isJsxText(node) || ts.isStringLiteralLike(node))
+    return /^[\u25a0-\u25ff×✕✓★]+$/u.test(node.text.trim());
+  if (ts.isJsxElement(node) || ts.isJsxFragment(node))
+    return node.children.some(hasTextGlyph);
+  if (ts.isJsxExpression(node))
+    return !!node.expression && hasTextGlyph(node.expression);
+  if (ts.isParenthesizedExpression(node)) return hasTextGlyph(node.expression);
+  if (ts.isConditionalExpression(node))
+    return hasTextGlyph(node.whenTrue) || hasTextGlyph(node.whenFalse);
+  if (ts.isBinaryExpression(node) && node.operatorToken.kind === ts.SyntaxKind.AmpersandAmpersandToken)
+    return hasTextGlyph(node.right);
+  return false;
+}
+
 describe("全应用图标按钮公共能力", () => {
   it("复制按钮从共享图标库取得复制和完成图形", () => {
     const source = read("shared/ui/CopyButton.tsx");
@@ -95,6 +111,8 @@ describe("全应用图标按钮公共能力", () => {
               );
           }
           if (tag === "IconButton") {
+            if (hasTextGlyph(node))
+              violations.push(file + ":" + line + " 使用共享图标，禁止用几何字符代替图标");
             const style =
               opening.attributes.properties
                 .find(
@@ -206,7 +224,7 @@ describe("全应用图标按钮公共能力", () => {
     },
     {
       file: "shared/ui/markdown/MarkdownTable.tsx",
-      names: ["复制 Markdown", "下载 CSV", "表格预览"],
+      names: ["表格预览", "表格更多操作"],
       toolbar: true,
     },
   ])("$file 的图标操作直接使用公共外观", ({ file, names, toolbar }) => {
@@ -264,4 +282,15 @@ describe("全应用图标按钮公共能力", () => {
     if (!toolbar)
       expect(read(file)).toContain('<EllipsisIcon className="ui-icon-14" />');
   });
+});
+
+it("图标按钮拦截嵌套及条件分支中的字体方块，不误判提示文字", () => {
+  function check(jsx: string) {
+    const source = ts.createSourceFile("Icon.tsx", jsx, ts.ScriptTarget.Latest, true, ts.ScriptKind.TSX);
+    const stmt = source.statements[0]!;
+    return ts.isExpressionStatement(stmt) && hasTextGlyph(stmt.expression);
+  }
+  expect(check('<IconButton><span>{on ? "◧" : "▧"}</span></IconButton>')).toBe(true);
+  expect(check('<IconButton>{on ? <CodeIcon /> : "▧"}</IconButton>')).toBe(true);
+  expect(check('<IconButton aria-label="▧">{on ? <CodeIcon /> : <FileReadIcon />}</IconButton>')).toBe(false);
 });

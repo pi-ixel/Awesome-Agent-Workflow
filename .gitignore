@@ -36,9 +36,8 @@ Desktop.ini
 # Environment
 .env
 
-# Local Skill Eval runtime
+# Keep local results from older checkouts out of Git
 .skill-eval-data/
-skill-eval/.coverage
 
 # Telemetry local runtime & agent workspace
 .zcode/
@@ -53,9 +52,6 @@ desktop/--help
 
 # Large vendored/bundled runtime copies are built by build scripts, not tracked
 desktop/workflow-engine-rs/dist/
-
-# Local test evidence and caches
-skill-eval/server.log
 
 # Local build overrides (e.g. crates mirror for a restricted network)
 desktop/src-tauri/.cargo/

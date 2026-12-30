@@ -12,9 +12,15 @@ declare module "cordis" {
 
 export interface UpdatesService {
   readonly state: ReadonlySnapshot<UpdateState>;
+  watchIdle(
+    exit: UpdateExit,
+    onFailure: (message: string) => void,
+    pauseInput?: () => () => void,
+  ): () => void;
   reloadStatus(): Promise<void>;
   setDialog(open: boolean): void;
   check(): Promise<void>;
+  pause(): Promise<void>;
   download(): Promise<void>;
   savePreferences(patch: Partial<UpdatePreferences>): Promise<void>;
   install(

@@ -5,9 +5,9 @@
  * text-ok-ink …，定义见 src/index.css 的 @theme）：暗夜与暖白两套主题
  * 下的具体色值由根元素 `theme-warm` 类切换，本文件不写死 neutral-*。
  *
- * 字号刻度同样来自 @theme，全站只有四档（见 index.css 的说明表）：
- * text-2xs(11) / text-xs(12) / text-md(13) / text-sm(14)。组件不写任意
- * 字号，需要更小就往 2xs 并，不再造新档。
+ * 字号跟随 --ui-font-size，使用 index.css 中的 text-ui-* 刻度。
+ * 普通命令文字最小为 text-ui-sm；说明小字不用于操作按钮。
+ * 共享文字层处理继承小字的下限，正文规格和代码路径保留自身呈现。
  *
  * 按钮三级体系（叠加尺寸类使用，如 `px-3 py-1.5 text-sm`）：
  * - primary：主题正文色实底，只给真正的主操作（发送 / 提交回答 / 新建会话），
@@ -28,32 +28,30 @@
  * 一块系统白底列表。
  */
 
-/**
- * 键盘焦点指示环（focus-visible 体系）：可交互元素的统一键盘焦点样式。
- * 只在键盘聚焦（focus-visible）时显示中性细环并隐藏默认 outline，
- * 鼠标点击不出现（保留浏览器默认 focus 语义的工具类出口）。
- */
 import { UiIcon } from "./UiIcon.tsx";
 import { forwardRef, useEffect, useId, useRef, useState, type ComponentPropsWithoutRef, type ReactNode } from "react";
 
+import { useDevicePixelAlignment } from "./controls/useDevicePixelAlignment.ts";
 import { useAnchoredPopover } from "./controls/useAnchoredPopover.ts";
 import { CheckIcon, ChevronDownIcon } from "./icons.tsx";
 
-export const focusVisibleRing =
-  "focus-visible:ring-2 focus-visible:ring-focus-ring focus-visible:outline-none";
+/** 键盘导航时为控件叠加柔和底色。 */
+export const keyboardFocusClass = "focus-visible:keyboard-focus-marker";
 
 /** 各级按钮的公共底样式（尺寸由调用处叠加）。 */
-const btnBase = `press rounded-control font-medium transition-colors disabled:cursor-not-allowed disabled:opacity-40 ${focusVisibleRing}`;
+const btnBase = `press rounded-control font-medium transition-colors disabled:cursor-not-allowed disabled:opacity-40 ${keyboardFocusClass}`;
 
 /**
  * 按钮尺寸（高度 + 内边距 + 不换行）：同组按钮同高用的那一档。
  * 从前 InlineConfirm 和工作流面板各写了一份同样的类串，改一处漏一处。
  */
-export const btnSize =
-  "inline-flex min-h-7 shrink-0 items-center justify-center gap-1 px-2.5 py-0.5 text-ui-sm leading-tight whitespace-nowrap";
+const compactDimensions =
+  "min-h-7 shrink-0 px-2.5 py-0.5 text-ui-sm leading-tight whitespace-nowrap";
+// 独立使用的按钮类需要完整布局；标准按钮的布局由 data-action-align 统一控制。
+export const btnSize = `${compactDimensions} inline-flex items-center justify-center gap-1`;
 
 /** 主操作：主题正文色实底，文字使用对应的反色。 */
-export const btnPrimary = `${btnBase} bg-ink text-foreground-inverse enabled:hover:bg-ink/90`;
+export const btnPrimary = `${btnBase} bg-ink text-foreground-inverse enabled:hover:bg-ink/90 focus-visible:[--keyboard-focus-color:var(--color-foreground-inverse)]`;
 
 /** 常规操作：描边植面。 */
 export const btnSecondary = `${btnBase} border border-line-strong bg-surface text-ink enabled:hover:border-ink-faint enabled:hover:bg-raised`;
@@ -62,26 +60,70 @@ export const btnSecondary = `${btnBase} border border-line-strong bg-surface tex
 export const btnGhost = `${btnBase} text-ink-mute enabled:hover:bg-raised/70 enabled:hover:text-ink`;
 
 /** 危险操作：浅红底色。 */
-const btnDanger = `${btnBase} bg-danger-bg text-danger-ink enabled:hover:bg-danger-bg/70`;
+const btnDanger = `${btnBase} bg-danger-bg text-danger-ink enabled:hover:bg-danger-bg/70 focus-visible:[--keyboard-focus-strength:10%]`;
 
 const actionTones = {
   primary: btnPrimary,
   secondary: btnSecondary,
   ghost: btnGhost,
+  menu: `press rounded-control text-ink font-normal enabled:hover:bg-menu-hover ${keyboardFocusClass}`,
   danger: btnDanger,
-  "danger-solid": `${btnBase} bg-danger-solid text-danger-solid-ink enabled:hover:bg-danger-solid-hover`,
+  "danger-solid": `${btnBase} bg-danger-solid text-danger-solid-ink enabled:hover:bg-danger-solid-hover focus-visible:[--keyboard-focus-color:var(--color-overlay-shade)]`,
   media: `${btnBase} border border-media-ink/30 text-media-ink enabled:hover:bg-media-ink/10`,
 };
-export const ActionButton = forwardRef<HTMLButtonElement, ComponentPropsWithoutRef<"button"> & {
+type ActionButtonProps = Omit<ComponentPropsWithoutRef<"button">, "dangerouslySetInnerHTML"> & {
   readonly tone: keyof typeof actionTones;
-  readonly size?: "compact";
-}>(function ActionButton({ tone, size, className = "", type = "button", ...props }, ref) {
-  return <button {...props} ref={ref} type={type} className={`${actionTones[tone]} ${size === "compact" ? btnSize : ""} ${className}`} />;
+  readonly size?: "regular" | "compact" | "dialog" | "field";
+  readonly leadingIcon?: ReactNode;
+  readonly trailingIcon?: ReactNode;
+  readonly labelOverflow?: "truncate" | "wrap";
+  readonly align?: "start";
+  readonly contentLayout?: "custom";
+};
+
+export const ActionButton = forwardRef<HTMLButtonElement, ActionButtonProps>(function ActionButton(
+  { tone, size, className = "", type = "button", children, leadingIcon, trailingIcon, labelOverflow, align, contentLayout, ...props },
+  ref,
+) {
+  const standard = contentLayout !== "custom";
+  const dimensions = tone === "menu"
+    ? "min-h-8 shrink-0 px-2 py-1 text-ui-base/relaxed whitespace-nowrap"
+    : size === "field"
+    ? "min-h-[34px] w-full min-w-0 px-2.5 text-ui-base aria-expanded:bg-surface-hover aria-expanded:border-focus-ring"
+    : size === "dialog"
+      ? "min-h-[30px] px-[17px] text-ui-caption whitespace-nowrap"
+      : size === "compact"
+        ? (standard ? compactDimensions : btnSize)
+        : size === "regular"
+          ? "px-3 py-1.5 text-ui-sm"
+          : standard && tone !== "ghost" ? "action-default-size" : "";
+  return (
+    <button
+      {...props}
+      ref={ref}
+      type={type}
+      className={`${actionTones[tone]} ${dimensions} ${className}`}
+      data-action-button={standard ? size ?? "regular" : undefined}
+      data-action-align={align}
+    >
+      {standard ? (
+        <>
+          {leadingIcon}
+          {children != null && children !== false && (
+            <span className="ui-control-label action-button-label" data-overflow={labelOverflow}>
+              {children}
+            </span>
+          )}
+          {trailingIcon}
+        </>
+      ) : children}
+    </button>
+  );
 });
 
-export const DangerButton = forwardRef<HTMLButtonElement, ComponentPropsWithoutRef<"button">>(
-  function DangerButton({ className = "", type = "button", ...props }, ref) {
-    return <ActionButton {...props} ref={ref} type={type} tone="danger" className={className} />;
+export const DangerButton = forwardRef<HTMLButtonElement, Omit<ActionButtonProps, "tone">>(
+  function DangerButton(props, ref) {
+    return <ActionButton {...props} ref={ref} tone="danger" />;
   },
 );
 
@@ -145,7 +187,7 @@ export function ProgressBar({
 }
 
 /** 自绘 radio 指示器：外圈 + 选中时填充点（accent 描边 + 填充强化辨识）。
- *  视觉隐藏的原生 input 承担键盘焦点，经 peer-focus-visible 显环。 */
+ *  视觉隐藏的原生 input 承担键盘焦点，外观通过 peer-focus-visible 响应。 */
 export function RadioDot({
   checked,
   appearance = "accent",
@@ -156,7 +198,7 @@ export function RadioDot({
   return (
     <span
       aria-hidden={true}
-      className={`flex ui-icon-16 shrink-0 items-center justify-center rounded-pill border transition-colors peer-focus-visible:ring-2 peer-focus-visible:ring-focus-ring peer-focus-visible:outline-none ${
+      className={`flex ui-icon-16 shrink-0 items-center justify-center rounded-pill border transition-colors peer-focus-visible:keyboard-focus-marker ${
         checked
           ? appearance === "neutral"
             ? "border-ink bg-surface"
@@ -181,6 +223,7 @@ export function RadioDot({
 export function Checkbox({
   label,
   accessibleName,
+  mixed = false,
   appearance = "label",
   checked,
   disabled = false,
@@ -189,12 +232,15 @@ export function Checkbox({
 }: {
   readonly label: ReactNode;
   readonly accessibleName?: string;
-  readonly appearance?: "label" | "pill";
+  readonly mixed?: boolean;
+  readonly appearance?: "label" | "pill" | "tree" | "square";
   readonly checked: boolean;
   readonly disabled?: boolean;
   readonly onChange: (checked: boolean) => void;
   readonly className?: string;
 }) {
+  const tree = appearance === "tree" || appearance === "square";
+  const marked = checked || mixed;
   // 将视觉隐藏的原生输入定位在标签内，避免聚焦时滚动外层弹窗。
   return (
     <label
@@ -202,6 +248,9 @@ export function Checkbox({
     >
       <input
         type="checkbox"
+        ref={(node) => {
+          if (node) node.indeterminate = mixed;
+        }}
         aria-label={accessibleName}
         className="peer sr-only"
         checked={checked}
@@ -210,7 +259,7 @@ export function Checkbox({
       />
       {appearance === "pill" ? (
         <span
-          className={`grid min-h-8 min-w-8 place-items-center rounded-pill text-ui-base transition-colors peer-focus-visible:ring-2 peer-focus-visible:ring-focus-ring ${
+          className={`grid min-h-8 min-w-8 place-items-center rounded-pill text-ui-base transition-colors peer-focus-visible:keyboard-focus-marker ${
             checked
               ? "bg-ink text-foreground-inverse"
               : "text-ink-soft peer-enabled:hover:bg-surface-hover"
@@ -222,23 +271,59 @@ export function Checkbox({
         <>
           <span
             aria-hidden="true"
-            className={`flex ui-icon-16 shrink-0 items-center justify-center rounded-control border transition-colors peer-focus-visible:ring-2 peer-focus-visible:ring-focus-ring ${
-              checked ? "border-info-ink bg-info-bg" : "border-line-strong bg-base"
-            }`}
+            className={
+              tree
+                ? "flex shrink-0 peer-focus-visible:keyboard-focus-marker"
+                : `flex ui-icon-16 shrink-0 items-center justify-center rounded-control border transition-colors peer-focus-visible:keyboard-focus-marker ${
+                    marked
+                      ? "border-info-ink bg-info-bg"
+                      : "border-line-strong bg-base"
+                  }`
+            }
           >
             <UiIcon
-              viewBox="0 0 12 12"
+              viewBox={tree ? "0 0 14 14" : "0 0 12 12"}
               fill="none"
               stroke="currentColor"
-              strokeWidth={2}
+              strokeWidth={tree ? 1.6 : 2}
               strokeLinecap="round"
               strokeLinejoin="round"
-              className={`ui-icon-12 ${checked ? "text-info-ink" : "invisible"}`}
+              className={
+                tree
+                  ? "ui-icon-14 text-foreground-inverse"
+                  : "ui-icon-12 text-info-ink"
+              }
             >
-              <path d="M2.5 6.5 5 9l4.5-6" />
+              {tree && (
+                <rect
+                  x=".5"
+                  y=".5"
+                  width="13"
+                  height="13"
+                  rx="3"
+                  strokeWidth="1"
+                  className={
+                    marked
+                      ? "fill-accent-ink stroke-accent-ink"
+                      : "fill-base stroke-line-strong"
+                  }
+                />
+              )}
+              {marked && (
+                <path
+                  transform={tree ? "translate(1 1)" : undefined}
+                  d={
+                    mixed
+                      ? "M2.5 6h7"
+                      : tree
+                        ? "M2.5 6 5 8.5l4.5-5"
+                        : "M2.5 6.5 5 9l4.5-6"
+                  }
+                />
+              )}
             </UiIcon>
           </span>
-          <span className="min-w-0 flex-1">{label}</span>
+          {appearance !== "tree" && <span className="min-w-0 flex-1">{label}</span>}
         </>
       )}
     </label>
@@ -246,6 +331,7 @@ export function Checkbox({
 }
 
 export interface ToggleSwitchProps {
+  readonly id?: string;
   readonly checked: boolean;
   readonly disabled?: boolean;
   readonly pending?: boolean;
@@ -256,17 +342,76 @@ export interface ToggleSwitchProps {
 
 /** 自绘开关（滑块式）：原生 checkbox 视觉隐藏，仅承担语义与键盘。 */
 export function ToggleSwitch({
+  id,
   checked,
   disabled = false,
   pending = false,
   onChange,
   label,
 }: ToggleSwitchProps) {
+  const track = useRef<HTMLSpanElement>(null);
+  useDevicePixelAlignment(track);
+  const previous = useRef(checked);
+
+  useEffect(() => {
+    if (previous.current === checked) return;
+    previous.current = checked;
+    const surface = track.current;
+    const knob = surface?.querySelector(".ink-switch-knob");
+    const fill = surface?.querySelector(".ink-switch-fill");
+    if (!surface || !fill || typeof knob?.animate !== "function") return;
+    const preference = matchMedia("(prefers-reduced-motion: reduce)");
+    if (preference.matches) return;
+
+    // Motion adapted from UI Moments Ink Switch, © 2026 guanmo-ai (MIT).
+    // The complete copyright and license notice is in docs/demos/ink-switch.html.
+    const circle = (radius: number, center: number) =>
+      ({ clipPath: `circle(${radius}% at ${center}% 50%)` });
+    const motions = [
+      knob.animate([
+        { scale: "1 1" },
+        { scale: "1.3 0.84", offset: 0.32 },
+        { scale: "0.94 1.06", offset: 0.68 },
+        { scale: "1 1" },
+      ], { duration: 520, easing: "cubic-bezier(.3,.7,.4,1)" }),
+      fill.animate(checked
+        ? [circle(0, 27.38), { ...circle(21, 27.38), offset: 0.18 }, circle(123, 27.38)]
+        : [circle(123, 72.62), { ...circle(28, 72.62), offset: 0.7 }, circle(0, 72.62)],
+      { duration: checked ? 640 : 460, easing: checked ? "cubic-bezier(.2,.75,.25,1)" : "cubic-bezier(.5,0,.3,1)" }),
+    ];
+    if (checked) {
+      // The animated fill owns the ink during motion. The track paints
+      // the settled shape in a single pass to avoid double edge blending.
+      motions.push(surface.animate(
+        [{ backgroundColor: "var(--ink-switch-off)" }, { backgroundColor: "var(--ink-switch-off)" }],
+        { duration: 640 },
+      ));
+      surface.querySelectorAll(".ink-switch-drop").forEach((drop, index) => {
+        const angle = (index - 1) * Math.PI / 3;
+        const x = Math.cos(angle) * (22 + index * 4) * 32 / 84;
+        const y = Math.sin(angle) * 14 * 32 / 84;
+        const travel = (distance: number) => `calc(${distance} * var(--ui-icon-unit))`;
+        motions.push(drop.animate([
+          { opacity: 1, translate: "0 0", scale: 1 },
+          { opacity: 1, translate: `${travel(x)} ${travel(y)}`, scale: 0.9, offset: 0.55 },
+          { opacity: 0, translate: `${travel(x * 1.25)} ${travel(y * 1.25)}`, scale: 0 },
+        ], { duration: 460, delay: 40 + index * 30, easing: "cubic-bezier(.2,.8,.3,1)" }));
+      });
+    }
+    const cancel = () => motions.forEach((motion) => motion.cancel());
+    preference.addEventListener("change", cancel);
+    return () => {
+      preference.removeEventListener("change", cancel);
+      cancel();
+    };
+  }, [checked]);
+
   return (
     <label
       className={`relative inline-flex min-h-6 shrink-0 items-center justify-center ${pending ? "cursor-wait opacity-70" : disabled ? "cursor-not-allowed opacity-50" : "cursor-pointer"}`}
     >
       <input
+        id={id}
         type="checkbox"
         role="switch"
         aria-label={label}
@@ -277,15 +422,26 @@ export function ToggleSwitch({
         onChange={(event) => {
           if (!pending) onChange(event.target.checked);
         }}
+        onKeyDown={(event) => {
+          if (event.key !== "Enter") return;
+          event.preventDefault();
+          if (!pending && !event.repeat) event.currentTarget.click();
+        }}
         className="peer sr-only"
       />
       <span
         aria-hidden={true}
-        className={`relative h-[calc(18*var(--ui-icon-unit))] w-[calc(32*var(--ui-icon-unit))] shrink-0 rounded-pill border transition-colors peer-focus-visible:ring-2 peer-focus-visible:ring-focus-ring ${checked ? "border-ink bg-ink" : "border-transparent bg-ink/30"}`}
+        ref={track}
+        data-checked={checked}
+        className={`ink-switch-track rounded-pill peer-focus-visible:keyboard-focus-marker ${checked ? "[--keyboard-focus-color:var(--color-foreground-inverse)]" : ""}`}
       >
-        <span
-          className={`ui-icon-14 absolute top-1/2 -translate-y-1/2 rounded-pill bg-base transition-[left] motion-reduce:transition-none ${checked ? "left-[calc(100%_-_15*var(--ui-icon-unit))]" : "left-[var(--ui-icon-unit)]"}`}
-        />
+        <span className="ink-switch-fill" />
+        <span className="ink-switch-drop rounded-pill" />
+        <span className="ink-switch-drop rounded-pill" />
+        <span className="ink-switch-drop rounded-pill" />
+        <span className="ink-switch-knob rounded-pill">
+          <span className="ink-switch-dot rounded-pill" />
+        </span>
       </span>
     </label>
   );
@@ -408,7 +564,7 @@ export interface ListboxOption {
 
 export interface ListboxProps {
   readonly appearance?: "default" | "quiet";
-  readonly triggerLabel?: string;
+  readonly triggerLabel?: ReactNode;
   readonly showSelectionMark?: boolean;
   /** 可访问名称（触发按钮的 aria-label）。 */
   readonly label: string;
@@ -592,7 +748,7 @@ export function Listbox({
           }
         }}
         onKeyDown={handleKeyDown}
-        className={`inline-flex min-h-7 items-center justify-between gap-2 rounded-control px-2.5 text-left text-ink transition-colors ${appearance === "quiet" ? "border border-transparent bg-transparent enabled:hover:bg-surface-hover" : "border border-line-strong bg-surface enabled:hover:border-ink-faint"} disabled:cursor-not-allowed disabled:opacity-40 ${focusVisibleRing} ${className} ${
+        className={`inline-flex min-h-7 items-center justify-between gap-2 rounded-control px-2.5 text-left text-ink transition-colors ${appearance === "quiet" ? "border border-transparent bg-transparent enabled:hover:bg-surface-hover" : "border border-line-strong bg-surface enabled:hover:border-ink-faint"} disabled:cursor-not-allowed disabled:opacity-40 ${keyboardFocusClass} ${className} ${
           fullWidth ? "w-full" : "min-w-24"
         }`}
       >
@@ -732,7 +888,7 @@ export function MultiListbox({
         aria-expanded={isOpen}
         onClick={() => setIsOpen((open) => !open)}
         onKeyDown={handleKeyDown}
-        className={`inline-flex min-w-24 items-center justify-between gap-2 rounded-control border border-line-strong bg-surface px-2.5 text-left text-ink transition-colors hover:border-ink-faint ${focusVisibleRing} ${className}`}
+        className={`inline-flex min-w-24 items-center justify-between gap-2 rounded-control border border-line-strong bg-surface px-2.5 text-left text-ink transition-colors hover:border-ink-faint ${keyboardFocusClass} ${className}`}
       >
         <span className="truncate">{summary}</span>
         <ChevronDownIcon className="ui-icon-12 text-ink-faint" />
@@ -782,16 +938,24 @@ export function MultiListbox({
   );
 }
 
-/** 旋转圆环加载指示（尺寸随字号，颜色随 currentColor）。 */
+/** 全局旋转周期（1 秒，与旋转动画一致），用于对齐所有 Spinner 的相位。 */
+const SPIN_PERIOD_MS = 1000;
+
+/** 旋转圆环加载指示（尺寸随字号，颜色随 currentColor；全局时钟同步旋转相位）。 */
 export function Spinner({
   className = "ui-icon-14",
 }: {
   readonly className?: string;
 }) {
+  const [phaseDelay] = useState(() => {
+    const now = typeof performance !== "undefined" ? performance.now() : Date.now();
+    return `-${Math.round(now % SPIN_PERIOD_MS)}ms`;
+  });
   return (
     <span
       aria-hidden={true}
       role="status"
+      style={{ animationDelay: phaseDelay }}
       className={`inline-block animate-spin rounded-pill border-2 border-current border-t-transparent motion-reduce:animate-none ${className}`}
     />
   );

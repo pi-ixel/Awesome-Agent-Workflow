@@ -47,7 +47,7 @@ export function SkillPackageActions({
         <div className="flex items-center justify-between gap-2 p-2" key={p.id}>
           <span>{p.id} · 插件包</span>
           <ActionButton
-            tone="secondary" className="px-2 py-1 text-ui-xs"
+            tone="secondary" className="px-2 py-1 text-ui-sm"
             disabled={busy}
             onClick={() =>
               void run(async () => {

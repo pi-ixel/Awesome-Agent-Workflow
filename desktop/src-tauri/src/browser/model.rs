@@ -50,6 +50,14 @@ pub struct TabNavigation {
     pub is_loading: bool,
 }
 
+#[derive(Clone, Debug, Default, Eq, PartialEq, Serialize)]
+pub(super) struct TabPresentation {
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub title: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub favicon: Option<String>,
+}
+
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Tab {
@@ -58,6 +66,10 @@ pub struct Tab {
     pub generation: u64,
     pub lifecycle: TabLifecycle,
     pub committed_url: Option<String>,
+    #[serde(skip)]
+    pub(super) local_preview: Option<super::preview::LocalPreview>,
+    #[serde(skip)]
+    pub(super) presentation: TabPresentation,
     #[serde(default)]
     pub navigation: TabNavigation,
     pub control: ControlLease,
@@ -73,6 +85,7 @@ pub struct BrowserSpace {
     pub generation: u64,
     pub agent_active: bool,
     pub manual_takeover: bool,
+    pub agent_handoff: bool,
     pub tabs: BTreeMap<String, Tab>,
 }
 

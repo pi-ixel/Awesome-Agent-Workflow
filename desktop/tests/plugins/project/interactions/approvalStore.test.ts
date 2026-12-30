@@ -186,7 +186,7 @@ describe("useApprovalStore 问答流", () => {
         sessionId: "s1",
         requestId: "req-1",
         questions: DEMO_QUESTIONS,
-        callerName: "skill-eval",
+        callerName: "code-review",
       }),
     );
     const state = useApprovalStore.getState();
@@ -195,7 +195,7 @@ describe("useApprovalStore 问答流", () => {
     if (item?.kind === "questions") {
       const questions: PendingQuestions = item;
       expect(questions.inboxTitle).toBe("评审严格度");
-      expect(questions.callerName).toBe("skill-eval");
+      expect(questions.callerName).toBe("code-review");
     }
 
     useApprovalStore
@@ -296,7 +296,7 @@ describe("useApprovalStore 挂起通路", () => {
         sessionId: "s1",
         requestId: "req-9",
         questions: DEMO_QUESTIONS,
-        callerName: "skill-eval",
+        callerName: "code-review",
       }),
     );
 

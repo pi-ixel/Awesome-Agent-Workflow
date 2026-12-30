@@ -96,7 +96,7 @@ describe("提问导航与正文窗口", () => {
     log.scrollTop = 480;
     fireEvent.scroll(log);
     expect(
-      screen.getByRole("button", { name: "Agent 处理了一些内容" }),
+      screen.getByRole("button", { name: "正在思考…" }),
     ).toHaveAttribute("aria-expanded", "false");
     update("正在分析代码，更多不可见的思考内容");
     expect(log.scrollTop).toBe(480);
@@ -106,8 +106,22 @@ describe("提问导航与正文窗口", () => {
     update("可见内容高度增加");
     expect(log.scrollTop).toBe(1100);
   });
+  it("会话被别的页面盖住时 Esc 不停止它，看得到时才停", () => {
+    useSessionStore.setState({ isAgentRunning: true });
+    const view = (isHidden: boolean) => (
+      <div hidden={isHidden}>
+        <SessionView />
+      </div>
+    );
+    const { rerender } = render(view(true));
+    // 处理了的 Esc 会被消费掉，fireEvent 返回 false。
+    expect(fireEvent.keyDown(window, { key: "Escape" })).toBe(true);
+    rerender(view(false));
+    expect(fireEvent.keyDown(window, { key: "Escape" })).toBe(false);
+  });
   it("回底按钮只有图标，点击立即定位并解除导航阅读锁", async () => {
-    render(<SessionView />);
+    const projectResume = { current: null };
+    render(<SessionView projectResume={projectResume} />);
     const log = screen.getByRole("log");
     Object.defineProperties(log, {
       scrollHeight: { value: 1000, configurable: true },
@@ -118,9 +132,12 @@ describe("提问导航与正文窗口", () => {
     expect(button).toHaveAttribute("data-hint", "回到底部");
     expect(button.textContent).toBe("");
     expect(log).not.toContainElement(button);
+    expect(projectResume.current).not.toBeNull();
     const smoothScroll = vi.fn();
     log.scrollTo = smoothScroll;
     await userEvent.click(button);
+    // 位于底部时浏览器不会再派发 scroll，借出前台也应保持跟随。
+    expect(projectResume.current).toBeNull();
     expect(log.scrollTop).toBe(1000);
     expect(smoothScroll).not.toHaveBeenCalled();
     expect(
@@ -154,6 +171,17 @@ describe("提问导航与正文窗口", () => {
       within(screen.getByRole("log")).getByText("历史第一个问题"),
     ).toBeInTheDocument();
   });
+  it("切换会话时的布局滚动不扩窗，主动滚到顶部才加载旧消息", () => {
+    render(<SessionView />);
+    const log = screen.getByRole("log");
+    act(() => useSessionStore.setState({ activeSessionId: "other-history" }));
+    log.scrollTop = 0;
+    fireEvent.scroll(log);
+    expect(within(log).queryByText("提问内容 0")).not.toBeInTheDocument();
+    fireEvent.wheel(log, { deltaY: -120 });
+    fireEvent.scroll(log);
+    expect(within(log).getByText("提问内容 0")).toBeInTheDocument();
+  });
   it("跳转最近150条以外的提问，补载历史；流式输出或导航滚动不会恢复吸底", async () => {
     render(<SessionView />);
     const log = screen.getByRole("log");
@@ -163,7 +191,7 @@ describe("提问导航与正文窗口", () => {
     });
     expect(within(log).queryByText("提问内容 0")).not.toBeInTheDocument();
     await userEvent.click(screen.getByRole("button", { name: "跳转 1" }));
-    expect(within(log).getByText("提问内容 0")).toBeInTheDocument();
+    const first = within(log).getByText("提问内容 0");
     log.scrollTop = 500;
     fireEvent.scroll(log);
     act(() =>
@@ -181,7 +209,7 @@ describe("提问导航与正文窗口", () => {
       }),
     );
     expect(log.scrollTop).toBe(500);
-    expect(within(log).getByText("提问内容 0")).toBeInTheDocument();
+    expect(within(log).getByText("提问内容 0")).toBe(first);
     expect(
       screen.getByRole("button", { name: "回到底部" }),
     ).toBeInTheDocument();

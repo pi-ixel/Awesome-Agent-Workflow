@@ -2,7 +2,7 @@
 import { useId, useState } from "react";
 import type { RunSummary } from "../types.ts";
 import { statusLabel } from "../status/snapshot.ts";
-import { formatAgo } from "./time.ts";
+import { formatAgo } from "../../../shared/relativeTime.ts";
 import { CircleHelpIcon } from "../../../shared/ui/icons.tsx";
 import { RUN_MARKS, runMarkKind, type RunMarkKind } from "./runMarks.tsx";
 import { hintTooltipProps } from "../../../shared/ui/controls/HintTooltip.tsx";

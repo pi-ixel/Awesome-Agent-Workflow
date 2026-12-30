@@ -2,6 +2,7 @@ import type { StorageCategory } from "../diagnostics/service.ts";
 import { createLegacyStorage, createProjectStorageProtection, projectStorageCategories, conversationScope, draftScope } from "./lifecycle/storage.ts";
 import { nativeImageDrafts, nativeSnapshots } from "./conversation/snapshotStorage.ts";
 import { loadSessionTitles, nativeSessionTitleBytes } from "./sessions/sessionTitles.ts";
+import { type SessionRecords } from "./sessions/sessionMetadata.ts";
 import { bindProjectStorage, managedProjectStorage } from "./lifecycle/persistence.ts";
 import type { Context } from "cordis";
 import { settingsStorageCategory } from "../diagnostics/service.ts";
@@ -18,14 +19,15 @@ import { createAnnotationDraftStore } from "./composer/annotationDraftStore.ts";
 import { createMessageImageHistory } from "./conversation/messageImageHistory.ts";
 import { createProjectComposer } from "./composer/service.ts";
 import { createWorkspaceStore } from "./workspace/workspaceStore.ts";
-import { parseRemoteProjectPath } from "../../shared/panelPaths.ts";
+import { createInlineInspection } from "./workspace/inlineEligibility.ts";
+import { parseRemoteProjectPath, projectFolderPath } from "../../shared/panelPaths.ts";
 import { projectPreferenceFields } from "./config.ts";
 import { createProjectPreferences } from "./configuration/preferences.ts";
 import { initializeUsage, usageStorageCategory } from "./usage/service.ts";
 
 export const name = "project";
 export const inject = [
-  "acpRuntime",
+  "agentRuntime",
   "agents",
   "configuration",
   "diagnostics",
@@ -46,8 +48,11 @@ export async function apply(
 ): Promise<void> {
   bindProjectStorage(ctx.host.storage);
   if (options.startBackground) await initializeUsage();
-  const titleMigration = loadSessionTitles();
-  if (titleMigration) await titleMigration;
+  const native = ctx.host.storage.managed;
+  const sessionRecords = native?.available()
+    ? await native.request<SessionRecords>("session_metadata_list", {})
+    : undefined;
+  if (!sessionRecords) await loadSessionTitles();
   const { getLayout } = options;
   const loggerFactory = ctx.diagnostics.createLogger;
   const registerStorage = (category: StorageCategory) => ctx.diagnostics.registerStorage({
@@ -72,12 +77,13 @@ export async function apply(
   ctx.effect(() => registerStorage(settingsStorageCategory(
     "project.settings", "会话设置", () => scope.read(), () => preferences.resetStorage(), scope.saveFailure,
   )), "project:settings-storage");
-  const protocol = ctx.acpRuntime.protocol;
+  const protocol = ctx.agentRuntime.protocol;
   const agents = ctx.agents;
   const forms = createElicitationQueue(loggerFactory("acp"));
   const indexes = createProjectSessionIndexes(
     ctx.host.storage,
     loggerFactory("session-archive-store"),
+    sessionRecords,
   );
   const annotationDrafts = createAnnotationDraftStore(ctx.host.storage);
   const composer = createProjectComposer(ctx.host.storage);
@@ -91,6 +97,12 @@ export async function apply(
     (resume, path) => getLayout()?.navigationGuard.guard(resume, path) ?? true,
     loggerFactory("store"),
   );
+  const refreshProjectEditing = () => {
+    const selection = agents.configuration.getState();
+    workspace.store.setState({ projectEditDisabled: agents.executableConfiguration?.(selection.activeAgentId)?.runtime?.value === "sdk" });
+  };
+  refreshProjectEditing();
+  ctx.effect(() => agents.configuration.subscribe(refreshProjectEditing), "project:runtime-editing");
   const operations =
     options.operations ??
     createProjectOperations({
@@ -98,6 +110,7 @@ export async function apply(
       workspace: workspace.store,
       forms,
       annotationDrafts: annotationDrafts.service,
+      flushDraftImages: () => composer.imageDrafts.flushForUpdate(),
       messageImages,
       foreground,
       getProtocol: () => protocol,
@@ -106,7 +119,7 @@ export async function apply(
       getDeskPilot: () => ctx.host.deskpilot,
       resolveSessionCwd: async (workspacePath) => {
         const remote = parseRemoteProjectPath(workspacePath);
-        if (!remote) return workspacePath;
+        if (!remote) return projectFolderPath(workspacePath);
         const dir = await ctx.host.commands.userDataDir(
           "remote-projects",
           remote.projectId,
@@ -145,7 +158,9 @@ export async function apply(
     messageImages,
     getLayout,
     ctx.host.dialogs,
+    createInlineInspection(agents, ctx.agentRuntime.inlineEdit),
     loggerFactory,
+    ctx.host.exitGate.isExiting,
   );
   ctx.provide(name, project.service);
   const protectStorage = createProjectStorageProtection(

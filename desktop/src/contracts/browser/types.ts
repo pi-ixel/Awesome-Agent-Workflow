@@ -10,6 +10,8 @@ export interface BrowserTab {
   generation: number;
   lifecycle: BrowserTabLifecycle;
   committedUrl: string | null;
+  title?: string;
+  favicon?: string;
   navigation?: {
     canGoBack: boolean;
     canGoForward: boolean;
@@ -36,7 +38,18 @@ export interface BrowserPageEvent {
   event: string;
 }
 
+export interface BlockedPopup {
+  popupId: string;
+  sourceTabId: string;
+  target: string;
+  reason: string;
+  timestampMs: number;
+  canOpen: boolean;
+}
+
 export interface BrowserSpace {
+  activeTabId?: string;
+  blockedPopups?: BlockedPopup[];
   browserId: string;
   windowId: string;
   workspaceId: string;
@@ -44,6 +57,7 @@ export interface BrowserSpace {
   generation: number;
   agentActive: boolean;
   manualTakeover: boolean;
+  agentHandoff?: boolean;
   tabs: BrowserTab[];
 }
 

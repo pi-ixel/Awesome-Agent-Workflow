@@ -100,6 +100,7 @@ export function createBrowserHost(
   };
   return {
     isAvailable: isTauriEnv,
+    isLocalHtmlAvailable: () => isTauriEnv() && /windows/i.test(navigator.userAgent),
     readRestore,
     saveRestore,
     async forgetRestore(scope) {
@@ -159,12 +160,27 @@ export function createBrowserHost(
       ),
     beginWork: (sessionId) =>
       nativeInvoke<BrowserSpace | null>("browser_begin_work", { sessionId }),
+    resumeAgent: (sessionId, generation) =>
+      nativeInvoke<BrowserSpace>("browser_resume_agent", {
+        sessionId,
+        generation,
+      }),
     cancelRequests: (sessionId) =>
       nativeInvoke<string[]>("browser_cancel_requests", { sessionId }),
     cancelWork: (sessionId) =>
       nativeInvoke<string[]>("browser_cancel_work", { sessionId }),
     closeSession: (sessionId) =>
       nativeInvoke<string[]>("browser_close_session", { sessionId }),
+    adoptSession: (fromSessionId, toSessionId) =>
+      nativeInvoke<boolean>("browser_adopt_session", {
+        fromSessionId,
+        toSessionId,
+      }),
+    onMcpStatus: (receive) =>
+      listenBrowserEvent<{ sessionId: string; status: BrowserMcpStatus }>(
+        "aaw://browser-mcp-status",
+        (event) => receive(event.payload),
+      ),
     createSpace: (windowId, workspaceId, sessionId) =>
       nativeInvoke<BrowserSpace>("browser_create_space", {
         windowId,
@@ -177,6 +193,8 @@ export function createBrowserHost(
         url,
         bounds,
       }),
+    openHtmlPreview: (sessionId, path, bounds) =>
+      nativeInvoke<BrowserTab>("browser_open_html_preview", { sessionId, path, bounds }),
     recoverTab: (sessionId, tabId, bounds) =>
       nativeInvoke<BrowserTab>("browser_recover_tab", {
         sessionId,
@@ -202,22 +220,36 @@ export function createBrowserHost(
     setVisible: async (sessionId, tabId, visible) => {
       await nativeInvoke("browser_set_visible", { sessionId, tabId, visible });
     },
+    setOcclusion: async (sessionId, tabId, overlays) => {
+      await nativeInvoke("browser_set_occlusion", { sessionId, tabId, overlays });
+    },
+    onNativePointer: (receive) => listenBrowserEvent<{ sessionId: string; tabId: string }>(
+      "aaw://browser-native-pointer", (event) => receive(event.payload),
+    ),
     setZoom: async (sessionId, tabId, zoom) => {
       await nativeInvoke("browser_set_zoom", { sessionId, tabId, zoom });
     },
+    openBlockedPopup: (sessionId, popupId) =>
+      nativeInvoke<BrowserTab>("browser_open_blocked_popup", {
+        sessionId,
+        popupId,
+      }),
     snapshot: (sessionId) =>
       nativeInvoke<BrowserSpace>("browser_snapshot", { sessionId }),
-    createMcpEndpoint: () =>
-      nativeInvoke<BrowserMcpEndpoint>("browser_mcp_create"),
+    createMcpEndpoint: (options) =>
+      nativeInvoke<BrowserMcpEndpoint>(
+        options?.inspection ? "browser_mcp_create_inspection" : "browser_mcp_create",
+      ),
     mcpStatus: (sessionId) =>
       nativeInvoke<BrowserMcpStatus>("browser_mcp_status", { sessionId }),
     mcpRegistration: (sessionId) =>
       nativeInvoke<BrowserMcpRegistration | null>("browser_mcp_registration", { sessionId }),
-    bindMcpEndpoint: (endpointId, sessionId, workspaceId) =>
+    bindMcpEndpoint: (endpointId, sessionId, workspaceId, localRoots) =>
       nativeInvoke<BrowserMcpEndpoint>("browser_mcp_bind", {
         endpointId,
         sessionId,
         workspaceId,
+        localRoots,
       }),
     setMcpCapabilities: (endpointId, imageCapable) =>
       nativeInvoke<BrowserMcpEndpoint>("browser_mcp_capabilities", {

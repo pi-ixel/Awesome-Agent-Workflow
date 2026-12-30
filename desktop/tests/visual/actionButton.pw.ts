@@ -1,10 +1,12 @@
 import { expect, test } from "@playwright/test";
 import { blend, color, ratio } from "./contrast.ts";
+import { expectSoftFocus } from "./softFocus.ts";
 
 test("图标按钮的点击区保持六档，字形随字号变化并保留键盘反馈", async ({
   page,
   context,
 }) => {
+  test.setTimeout(60_000);
   await page.goto("/tests/visual/uiScaleFixture.html");
   const feedback = await context.newPage();
   await feedback.setViewportSize({ width: 320, height: 640 });
@@ -262,7 +264,12 @@ for (const theme of ["暖白", "暗夜"]) {
           await expect.poll(readable).toBeGreaterThanOrEqual(4.5);
           await button.press("Space");
           await expect(button).toBeFocused();
-          await expect(button).not.toHaveCSS("box-shadow", "none");
+          await page.mouse.move(0, 0);
+          await button.evaluate(node => Promise.all(node.getAnimations().map(animation => animation.finished)));
+          const focus = await expectSoftFocus(button);
+          const background = blend(await color(button, "background-color"), surface);
+          expect(ratio(await color(button, "color"), blend(focus, background)), name)
+            .toBeGreaterThanOrEqual(4.5);
           const disabled = section.getByRole("button", {
             name: name + " 禁用",
           });
@@ -281,3 +288,30 @@ for (const theme of ["暖白", "暗夜"]) {
     },
   );
 }
+
+test("常规文字按钮的默认尺寸与设置页预设一致，边框不贴字", async ({ page }) => {
+  await page.goto("/tests/visual/uiScaleFixture.html?default-actions&secondary");
+  const buttons = page.getByRole("region", { name: "常规尺寸" }).getByRole("button");
+  await expect(buttons).toHaveCount(4);
+  for (const size of [12, 14, 20]) {
+    await page.evaluate((px) => {
+      document.documentElement.style.setProperty("--ui-font-size", px + "px");
+    }, size);
+    const geometry = await buttons.evaluateAll((nodes) =>
+      nodes.map((node) => {
+        const box = node.getBoundingClientRect();
+        const label = node.querySelector(".action-button-label")!.getBoundingClientRect();
+        return {
+          height: box.height,
+          x: Math.min(label.left - box.left, box.right - label.right),
+          y: Math.min(label.top - box.top, box.bottom - label.bottom),
+        };
+      }),
+    );
+    expect(geometry[0]).toEqual(geometry[1]);
+    for (const { x, y } of geometry) {
+      expect(x).toBeGreaterThanOrEqual(8);
+      expect(y).toBeGreaterThanOrEqual(3);
+    }
+  }
+});

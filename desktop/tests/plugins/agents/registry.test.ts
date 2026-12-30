@@ -18,6 +18,8 @@ describe("agentAdapters 注册表", () => {
     expect(agentAdapters.map((adapter) => adapter.id)).toEqual([
       "chrys",
       "codeagent",
+      "antigravity",
+      "codex",
     ]);
   });
 
@@ -132,7 +134,7 @@ describe("chrys 方言钩子（createDialect）", () => {
     const result = (await handler("_chrys/request_input", {
       sessionId: "s1",
       requestId: "ask-1",
-      callerName: "skill-eval",
+      callerName: "code-review",
       questions: [
         {
           question: "选分支",

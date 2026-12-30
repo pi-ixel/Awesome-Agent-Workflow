@@ -12,8 +12,20 @@ ManifestDPIAwareness PerMonitorV2
 !if "{{compression}}" == "none"
   SetCompress off
 !else
-  ; Set the compression algorithm. We default to LZMA.
-  SetCompressor /SOLID "{{compression}}"
+  ; Full installers use zlib with or without cached components. build-delta.py sets LZMA:23 for updates.
+  !ifdef AAW_COMPONENT_CACHE
+    !ifndef AAW_DELTA
+      !define AAW_USE_COMPONENTS
+    !endif
+  !endif
+  !ifndef AAW_DELTA
+    SetCompressor zlib
+  !else
+    SetCompressor /SOLID "{{compression}}"
+    !if "{{compression}}" == "lzma"
+      SetCompressorDictSize 16
+    !endif
+  !endif
 !endif
 
 ; Keep above !include to stay ahead of any plugin command
@@ -64,6 +76,8 @@ ${StrLoc}
 !define UNINSTALLERHEADERIMAGE "{{uninstaller_header_image}}"
 !define MAINBINARYNAME "{{main_binary_name}}"
 !define MAINBINARYSRCPATH "{{main_binary_path}}"
+!define AAW_EXPLORER_VERB "Software\Classes\Directory\shell\AAWDesktop.OpenProject"
+!define AAW_EXPLORER_COMMAND '$\"$INSTDIR\${MAINBINARYNAME}.exe$\" --open-project $\"%1$\"'
 !define BUNDLEID "{{bundle_id}}"
 !define COPYRIGHT "{{copyright}}"
 !define OUTFILE "{{out_file}}"
@@ -883,10 +897,19 @@ Function .onInit
   ${EndIf}
 FunctionEnd
 
+; One File instruction compresses the PE once. Each process sets its own output directory.
+Function AawExtractDesktop
+  File "${MAINBINARYSRCPATH}"
+FunctionEnd
+
 Function AawLaunchShell
   InitPluginsDir
   SetOutPath "$PLUGINSDIR"
-  File "/oname=aaw-installer.exe" "${MAINBINARYSRCPATH}"
+  ClearErrors
+  Call AawExtractDesktop
+  IfErrors shellExtractFailed
+  Rename "$PLUGINSDIR\desktop.exe" "$PLUGINSDIR\aaw-installer.exe"
+  IfErrors shellExtractFailed
   StrCpy $AawShellArgs ""
   ${If} $UpdateMode = 1
     StrCpy $AawShellArgs "--update"
@@ -911,6 +934,9 @@ Function AawLaunchShell
     SetErrorLevel $0
   ${EndIf}
   Quit
+  shellExtractFailed:
+    SetErrorLevel 1
+    Abort "无法解压安装界面，请检查临时目录后重试。"
 FunctionEnd
 
 Function AawReportStage
@@ -1093,6 +1119,115 @@ Function AawCheckRunningApp
     Abort
 FunctionEnd
 
+; 0.1.132 及更早版本退出后会留下 agent-browser 后台进程，占着安装目录里的程序。
+; 仅清理 Restart Manager 中创建时间、完整安装路径均匹配的进程。
+; 任何一步失败都跳过，安装时后面的占用检查仍会拦住。安装和卸载共用。
+!define /IfNDef ERROR_MORE_DATA 234
+!macro AawStopSidecar
+  Push $0
+  Push $1
+  Push $2
+  Push $3
+  Push $4
+  Push $5
+  Push $R0
+  Push $R1
+  Push $6
+  Push $7
+  Push $8
+  Push $9
+  Push $R2
+  ; Keep the expected file open without write/delete sharing until RM cleanup.
+  ; Only accept a fully resolved DOS path. Truncation or aliases fail closed.
+  StrLen $6 $INSTDIR
+  StrLen $7 "\agent-browser\agent-browser.exe"
+  IntOp $6 $6 + $7
+  IntOp $6 $6 + 4
+  IntCmp $6 ${NSIS_MAX_STRLEN} aawSidecarDone 0 aawSidecarDone
+  StrCpy $R2 "$INSTDIR\agent-browser\agent-browser.exe"
+  System::Call 'kernel32::CreateFileW(w R2, i 0x80, i 1, p 0, i 3, i 0, p 0) p .r8'
+  StrCmp $8 -1 aawSidecarDone
+  System::Call 'kernel32::GetFinalPathNameByHandleW(p r8, w .r9, i ${NSIS_MAX_STRLEN}, i 0) i .r0'
+  StrCmp $0 0 aawSidecarCloseFile
+  IntCmp $0 ${NSIS_MAX_STRLEN} aawSidecarCloseFile 0 aawSidecarCloseFile
+  ; The shell can supply an 8.3 installation directory. Expand it before
+  ; comparing with the kernel's normalized final path. Reject redirections.
+  System::Call 'kernel32::GetLongPathNameW(w R2, w .r7, i ${NSIS_MAX_STRLEN}) i .r0'
+  StrCmp $0 0 aawSidecarCloseFile
+  IntOp $0 $0 + 4
+  IntCmp $0 ${NSIS_MAX_STRLEN} aawSidecarCloseFile 0 aawSidecarCloseFile
+  StrCpy $R2 $7
+  StrCpy $7 "\\?\$R2"
+  System::Call 'kernel32::CompareStringOrdinal(w r9, i -1, w r7, i -1, i 0) i .r0'
+  StrCmp $0 2 0 aawSidecarCloseFile
+  !insertmacro RestartManager_StartSession $R0
+  ${If} $R0 != ""
+    !insertmacro RestartManager_RegisterFile $R0 "$INSTDIR\agent-browser\agent-browser.exe"
+    ${If} $0 = 0
+      StrCpy $1 0
+      System::Call 'RSTRTMGR::RmGetList(p R0, *i .r1, *i 0, p 0, *i) i .r0'
+      ${If} $0 = ${ERROR_MORE_DATA}
+        ; sizeof(RM_PROCESS_INFO) = 668，第一个字段是进程号。
+        IntOp $2 $1 * 668
+        System::Alloc $2
+        Pop $R1
+        StrCpy $2 $1
+        System::Call 'RSTRTMGR::RmGetList(p R0, *i .r1, *i r2r2, p R1, *i) i .r0'
+        ${If} $0 = 0
+          StrCpy $3 0
+          ${While} $3 < $2
+            IntOp $4 $3 * 668
+            IntOp $4 $R1 + $4
+            System::Call '*$4(i .r5)'
+            IntOp $4 $4 + 4
+            System::Call '*$4(l .r6)'
+            ; SYNCHRONIZE | PROCESS_QUERY_LIMITED_INFORMATION | PROCESS_TERMINATE
+            System::Call 'kernel32::OpenProcess(i 0x101001, i 0, i r5) p .r5'
+            ${If} $5 <> 0
+              ; RM_UNIQUE_PROCESS is DWORD pid followed by FILETIME creation.
+              ; Compare all 64 bits using the same handle as the eventual stop.
+              System::Call 'kernel32::GetProcessTimes(p r5, *l .r7, *l, *l, *l) i .r0'
+              StrCmp $0 0 aawSidecarCloseProcess
+              StrCmp $6 $7 0 aawSidecarCloseProcess
+              System::Call 'kernel32::QueryFullProcessImageNameW(p r5, i 0, w .r4, *i ${NSIS_MAX_STRLEN}) i .r0'
+              StrCmp $0 0 aawSidecarCloseProcess
+              System::Call 'kernel32::GetLongPathNameW(w r4, w .r7, i ${NSIS_MAX_STRLEN}) i .r0'
+              StrCmp $0 0 aawSidecarCloseProcess
+              IntCmp $0 ${NSIS_MAX_STRLEN} aawSidecarCloseProcess 0 aawSidecarCloseProcess
+              System::Call 'kernel32::CompareStringOrdinal(w r7, i -1, w R2, i -1, i 0) i .r0'
+              ${If} $0 = 2
+                System::Call 'kernel32::TerminateProcess(p r5, i 1)'
+                System::Call 'kernel32::WaitForSingleObject(p r5, i 5000)'
+              ${EndIf}
+              aawSidecarCloseProcess:
+              System::Call 'kernel32::CloseHandle(p r5)'
+            ${EndIf}
+            IntOp $3 $3 + 1
+          ${EndWhile}
+        ${EndIf}
+        System::Free $R1
+      ${EndIf}
+    ${EndIf}
+    !insertmacro RestartManager_EndSession $R0
+  ${EndIf}
+  aawSidecarCloseFile:
+  System::Call 'kernel32::CloseHandle(p r8)'
+  aawSidecarDone:
+  Pop $R2
+  Pop $9
+  Pop $8
+  Pop $7
+  Pop $6
+  Pop $R1
+  Pop $R0
+  Pop $5
+  Pop $4
+  Pop $3
+  Pop $2
+  Pop $1
+  Pop $0
+!macroend
+
 Section Install
   StrCpy $AawStage "files"
   Call AawReportStage
@@ -1108,20 +1243,198 @@ Section Install
   Call AawReportStage
 
   ; Copy main executable
-  File "${MAINBINARYSRCPATH}"
+  ; 先清掉旧版本留下的浏览器后台进程，再做占用检查。
+  !insertmacro AawStopSidecar
+  ; 只打开已有文件，不截断内容。语音资源需要重命名权限，增量包不会改写它们。
+  !macro AawCheckFile name access
+    IfFileExists "$INSTDIR\${name}" 0 +6
+    System::Call 'kernel32::CreateFileW(w "$INSTDIR\${name}", i ${access}, i 7, p 0, i 3, i 0, p 0) p.r0 ?e'
+    Pop $1
+    StrCpy $AawStage "file-error:check:$1:${name}"
+    StrCmp $0 -1 aawFileBlocked
+    System::Call 'kernel32::CloseHandle(p r0)'
+  !macroend
+  !insertmacro AawCheckFile "desktop.exe" 0x40000000
+  {{#each resources}}
+    !if "{{this.[1]}}" == "voice-input\tinyasr\zh.tzf"
+      !define AAW_REUSED_ASSET
+    !else if "{{this.[1]}}" == "voice-input\tinyasr\silero_vad.onnx"
+      !define AAW_REUSED_ASSET
+    !endif
+    !ifdef AAW_REUSED_ASSET
+      !undef AAW_REUSED_ASSET
+      !ifndef AAW_DELTA
+        !insertmacro AawCheckFile "{{this.[1]}}" 0x10000
+      !endif
+    !else
+      !insertmacro AawCheckFile "{{this.[1]}}" 0x40000000
+    !endif
+  {{/each}}
+  Goto aawFilesAvailable
+  aawResourceFailure:
+    !ifndef AAW_DELTA
+      ; 尚未开始交换模型，没有待恢复的旧文件。
+      SetOutPath "$INSTDIR"
+      RMDir /r "$R8"
+    !endif
+  aawFileBlocked:
+    Call AawReportStage
+    SetErrorLevel 2
+    Abort "应用文件正在使用或不可写，请关闭应用后重试。"
+  aawFilesAvailable:
+  StrCpy $AawStage "file-error:write:-:desktop.exe"
+  ClearErrors
+  Call AawExtractDesktop
+  IfErrors aawFileBlocked
 
+  !ifndef AAW_DELTA
+    ; 在目标卷暂存，保留旧版硬链接。
+    StrCpy $AawStage "file-error:mkdir:-:voice-input"
+    ClearErrors
+    GetTempFileName $R8 "$INSTDIR"
+    IfErrors aawVoiceAbort
+    Delete "$R8"
+    CreateDirectory "$R8\voice-input\tinyasr"
+    CreateDirectory "$R8\old\tinyasr"
+    IfErrors aawVoiceAbort
+    !ifdef AAW_USE_COMPONENTS
+      StrCpy $AawStage "file-error:unpack:-:components.exe"
+      InitPluginsDir
+      SetCompress off
+      File "/oname=$PLUGINSDIR\components.exe" "${AAW_COMPONENT_CACHE}"
+      SetCompress auto
+      IfErrors aawVoiceDiscard
+      ExecWait '"$PLUGINSDIR\components.exe" /S /D=$R8\voice-input' $0
+      IfErrors aawVoiceDiscard
+      StrCpy $AawStage "file-error:unpack:$0:components.exe"
+      StrCmp $0 0 +1 aawVoiceDiscard
+    !endif
+    !macro AawStage name
+      !if "${name}" == "voice-input\tinyasr\zh.tzf"
+        SetOutPath "$R8"
+      !else if "${name}" == "voice-input\tinyasr\silero_vad.onnx"
+        SetOutPath "$R8"
+      !endif
+    !macroend
+    !macro AawRequireAsset name
+      StrCpy $AawStage "file-error:unpack:-:voice-input\${name}"
+      IfFileExists "$R8\voice-input\${name}" 0 aawVoiceDiscard
+    !macroend
+    !macro AawSwap name
+      StrCpy $AawStage "file-error:replace:-:voice-input\${name}"
+      IfFileExists "$R8\voice-input\${name}" +2 0
+      Goto aawVoiceRestore
+      IfFileExists "$INSTDIR\voice-input\${name}" 0 +3
+      Rename "$INSTDIR\voice-input\${name}" "$R8\old\${name}"
+      IfErrors aawVoiceRestore
+      Rename "$R8\voice-input\${name}" "$INSTDIR\voice-input\${name}"
+      IfErrors aawVoiceRestore
+    !macroend
+    !macro AawUndo name
+      IfFileExists "$R8\voice-input\${name}" +2 0
+      Rename "$INSTDIR\voice-input\${name}" "$R8\voice-input\${name}"
+      IfFileExists "$R8\old\${name}" 0 +2
+      Rename "$R8\old\${name}" "$INSTDIR\voice-input\${name}"
+    !macroend
+    !macro AawCommit
+      !insertmacro AawRequireAsset "tinyasr\zh.tzf"
+      !insertmacro AawRequireAsset "tinyasr\silero_vad.onnx"
+      ClearErrors
+      !insertmacro AawSwap "tinyasr\zh.tzf"
+      !insertmacro AawSwap "tinyasr\silero_vad.onnx"
+      RMDir /r "$R8"
+      Goto aawVoiceDone
+      aawVoiceRestore:
+      ClearErrors
+      !insertmacro AawUndo "tinyasr\silero_vad.onnx"
+      !insertmacro AawUndo "tinyasr\zh.tzf"
+      ; 回滚也失败时必须保留旧文件。
+      IfErrors aawVoiceAbort
+      aawVoiceDiscard:
+      RMDir /r "$R8"
+      aawVoiceAbort:
+      Call AawReportStage
+      SetErrorLevel 2
+      Abort "语音资源未能完成替换，请关闭应用后重试。"
+      aawVoiceDone:
+      ; 新组合已就位。只回收旧安装器清单里的文件，不跟随目录联接，不强制解锁。
+      System::Call 'kernel32::GetFileAttributesW(w "$INSTDIR\voice-input") i.r0'
+      IntOp $0 $0 & 0x400
+      IntCmp $0 0 0 aawRetired aawRetired
+      Delete "$INSTDIR\voice-input\onnxruntime.dll"
+      Delete "$INSTDIR\voice-input\sherpa-onnx-c-api.dll"
+      System::Call 'kernel32::GetFileAttributesW(w "$INSTDIR\voice-input\senseready") i.r0'
+      IntOp $0 $0 & 0x400
+      IntCmp $0 0 0 aawRetired aawRetired
+      Delete "$INSTDIR\voice-input\senseready\model.int8.onnx"
+      Delete "$INSTDIR\voice-input\senseready\tokens.txt"
+      RMDir "$INSTDIR\voice-input\senseready"
+      aawRetired:
+      ClearErrors
+    !macroend
+  !endif
   ; Copy resources
   {{#each resources_dirs}}
+    StrCpy $AawStage "file-error:mkdir:-:{{this}}"
+    ClearErrors
     CreateDirectory "$INSTDIR\\{{this}}"
+    IfErrors aawResourceFailure
   {{/each}}
   {{#each resources}}
-    File /a "/oname={{this.[1]}}" "{{no-escape @key}}"
+    StrCpy $AawStage "file-error:write:-:{{this.[1]}}"
+    ClearErrors
+    !ifdef AAW_USE_COMPONENTS
+      !define AAW_CACHED_FILE
+      !if "{{this.[1]}}" == "voice-input\aaw-voice.exe"
+        CopyFiles /SILENT /FILESONLY "$R8\voice-input\aaw-voice.exe" "$INSTDIR\voice-input"
+      !else if "{{this.[1]}}" == "workflow-engine\workflow_service.exe"
+        CopyFiles /SILENT /FILESONLY "$R8\voice-input\workflow_service.exe" "$INSTDIR\workflow-engine"
+      !else if "{{this.[1]}}" == "workflow-engine\question-tracker.exe"
+        CopyFiles /SILENT /FILESONLY "$R8\voice-input\question-tracker.exe" "$INSTDIR\workflow-engine"
+      !else if "{{this.[1]}}" == "presentation\aaw-slides.exe"
+        CopyFiles /SILENT /FILESONLY "$R8\voice-input\aaw-slides.exe" "$INSTDIR\presentation"
+      !else
+        !insertmacro AawStage "{{this.[1]}}"
+        !if "{{this.[1]}}" != "voice-input\tinyasr\zh.tzf"
+        !if "{{this.[1]}}" != "voice-input\tinyasr\silero_vad.onnx"
+          !undef AAW_CACHED_FILE
+        !endif
+        !endif
+      !endif
+    !else
+      !ifndef AAW_DELTA
+        !insertmacro AawStage "{{this.[1]}}"
+      !endif
+    !endif
+    IfErrors aawResourceFailure
+    !ifdef AAW_CACHED_FILE
+      !undef AAW_CACHED_FILE
+    !else
+      File /a "/oname={{this.[1]}}" "{{no-escape @key}}"
+      IfErrors aawResourceFailure
+    !endif
+    SetOutPath "$INSTDIR"
+    IfErrors aawResourceFailure
   {{/each}}
+  !ifndef AAW_DELTA
+    !insertmacro AawCommit
+  !endif
 
   ; Copy external binaries
+  ; 命令行 aaw 放在单独的 bin 里，加进用户 PATH 后不会带出主程序和卸载程序。
+  ; 覆盖安装时它可能正被脚本使用，写不进去就沿用旧的，不让整个安装失败。
+  CreateDirectory "$INSTDIR\bin"
+  SetOverwrite try
   {{#each binaries}}
-    File /a "/oname={{this}}" "{{no-escape @key}}"
+    File /a "/oname=bin\\{{this}}" "{{no-escape @key}}"
   {{/each}}
+  SetOverwrite on
+  nsExec::Exec '"$INSTDIR\bin\aaw.exe" path add'
+  Pop $0
+  ${If} $0 != 0
+    Push "aaw was not added to PATH: $0"
+    Call AawWriteLog
+  ${EndIf}
 
   ; Create file associations
   {{#each file_associations as |association| ~}}
@@ -1137,6 +1450,12 @@ Section Install
     WriteRegStr SHCTX "Software\Classes\\{{protocol}}\DefaultIcon" "" "$\"$INSTDIR\${MAINBINARYNAME}.exe$\",0"
     WriteRegStr SHCTX "Software\Classes\\{{protocol}}\shell\open\command" "" "$\"$INSTDIR\${MAINBINARYNAME}.exe$\" $\"%1$\""
   {{/each}}
+
+  ; Register the classic File Explorer menu for a single folder.
+  WriteRegStr HKCU "${AAW_EXPLORER_VERB}" "" "在 AAW 中打开"
+  WriteRegStr HKCU "${AAW_EXPLORER_VERB}" "Icon" "$\"$INSTDIR\${MAINBINARYNAME}.exe$\",0"
+  WriteRegStr HKCU "${AAW_EXPLORER_VERB}" "MultiSelectModel" "Single"
+  WriteRegStr HKCU "${AAW_EXPLORER_VERB}\command" "" "${AAW_EXPLORER_COMMAND}"
 
   ; Create uninstaller
   StrCpy $AawStage "register"
@@ -1251,6 +1570,13 @@ Section Uninstall
   !endif
 
   !insertmacro CheckIfAppIsRunning "$INSTDIR\${MAINBINARYNAME}.exe" "${PRODUCTNAME}"
+  !insertmacro AawStopSidecar
+
+  ; Leave the menu registered if a newer installer has claimed it at a different path.
+  ReadRegStr $R7 HKCU "${AAW_EXPLORER_VERB}\command" ""
+  ${If} $R7 == "${AAW_EXPLORER_COMMAND}"
+    DeleteRegKey HKCU "${AAW_EXPLORER_VERB}"
+  ${EndIf}
 
   ; Delete the app directory and its content from disk
   ; Copy main executable
@@ -1261,10 +1587,15 @@ Section Uninstall
     Delete "$INSTDIR\\{{this.[1]}}"
   {{/each}}
 
-  ; Delete external binaries
+  ; 移出 PATH 要用 aaw 自己，所以先运行再删除。
+  ${If} $UpdateMode <> 1
+    nsExec::Exec '"$INSTDIR\bin\aaw.exe" path remove'
+    Pop $0
+  ${EndIf}
   {{#each binaries}}
-    Delete "$INSTDIR\\{{this}}"
+    Delete "$INSTDIR\bin\\{{this}}"
   {{/each}}
+  RMDir "$INSTDIR\bin"
 
   ; Delete app associations
   {{#each file_associations as |association| ~}}

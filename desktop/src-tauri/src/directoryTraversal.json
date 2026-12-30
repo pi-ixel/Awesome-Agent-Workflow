@@ -1,0 +1,5 @@
+{
+  "excluded": [".git", ".hg", ".svn", "build", "out", "target"],
+  "dependency": "node_modules",
+  "manifests": ["package.json", "package-lock.json", "pnpm-lock.yaml", "yarn.lock", "bun.lock", "bun.lockb"]
+}

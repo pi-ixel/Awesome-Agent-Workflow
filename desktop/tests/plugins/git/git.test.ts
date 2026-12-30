@@ -29,11 +29,11 @@ it("drops a review opening queued for confirmation when its provider retires", (
   review.requests.subscribe(observer);
   review.navigation.open("D:/git-waiting", "changes");
   expect(resume).toBeTypeOf("function");
-  expect(observer).toHaveBeenCalledOnce();
+  expect(observer).not.toHaveBeenCalled();
   review.dispose();
   pending = false;
   resume();
-  expect(observer).toHaveBeenCalledOnce();
+  expect(observer).not.toHaveBeenCalled();
   expect(panels.snapshot.getState().projects["d:/git-waiting"]).toBeUndefined();
   panels.dispose();
   guard.dispose();
@@ -183,3 +183,58 @@ it("revokes optional Git review queries and panels on unload and publishes the n
     else localStorage.setItem(key, previous);
   }
 });
+
+it("同快照并发读取合并，跨工作树和后续刷新独立读取",async()=>{
+ const diff=vi.fn(()=>Promise.resolve({patch:"",notice:null,beforeContent:null,afterContent:null}))
+ const git=createGitService({status:vi.fn(),watch:vi.fn(),diff},{getItem:()=>null,setItem:()=>{}})
+ const file={path:"a",source:"unstaged" as const,status:"M",oldPath:null}
+ await Promise.all([git.diff("D:/one",file),git.diff("D:/one",file),git.diff("D:/two",file)])
+ expect(diff).toHaveBeenCalledTimes(2)
+ await git.diff("D:/one",file)
+ expect(diff).toHaveBeenCalledTimes(3)
+ git.dispose()
+})
+
+it("分支收藏与最近使用按仓库保留并去重",()=>{
+ const data=new Map<string,string>()
+ const make=()=>createGitService({status:vi.fn(),watch:vi.fn(),diff:vi.fn()},{getItem:k=>data.get(k)??null,setItem:(k,v)=>{data.set(k,v)}})
+ const git=make()
+ const query=git.query("D:/repo")
+ query.favoriteBranch!("topic",true)
+ for(const branch of ["topic","main","topic"])query.visitBranch!(branch)
+ git.dispose()
+ const next=make()
+ expect(next.query("D:/repo").branchGroups!()).toEqual({favorites:["topic"],recent:["topic","main"]})
+ expect(next.query("D:/other").branchGroups!().favorites).toEqual([])
+ next.dispose()
+})
+
+it("提交草稿隔离仓库和分支，重建服务时恢复，提交清空后不再恢复",()=>{
+ const data=new Map<string,string>()
+ const make=()=>createGitService({status:vi.fn(),watch:vi.fn(),diff:vi.fn()},{getItem:k=>data.get(k)??null,setItem:(k,v)=>{data.set(k,v)}})
+ const git=make()
+ git.query("D:/repo").saveDraft!("main","保存消息")
+ git.dispose()
+ const next=make()
+ const q=next.query("D:/repo")
+ expect(q.draft!("main")).toBe("保存消息")
+ expect(q.draft!("other")).toBe("")
+ expect(next.query("D:/other").draft!("main")).toBe("")
+ q.saveDraft!("main","")
+ expect(q.draft!("main")).toBe("")
+ next.dispose()
+})
+
+it("导航成功后尚未挂载即离开，不把未领取指令留给下次打开",()=>{
+ const guard=createNavigationGuard()
+ const panels=createRightPanelStore(webviewStorage,guard)
+ const review=createGitReviewNavigation({panels:panels.snapshot})
+ const key="d:/git-cancel"
+ review.navigation.open(key,"fetch")
+ const request=review.requests.getState()[key]
+ expect(request?.source).toBe("fetch")
+ panels.snapshot.getState().openNewTab(key)
+ expect(review.requests.getState()[key]).toBeUndefined()
+ expect(request?.take?.()).toBe(false)
+ review.dispose();panels.dispose();guard.dispose()
+})

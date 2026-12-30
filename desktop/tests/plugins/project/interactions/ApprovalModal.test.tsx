@@ -5,7 +5,7 @@ import { chrysAgentAdapter } from "../../../../src/plugins/agents/enhancements/i
  * src/ui/ApprovalModal 测试：渲染关键信息、按 kind 渲染选项、
  * 决策/取消（含 Esc）经真实 store 生效。
  */
-import { render, screen } from "@testing-library/react";
+import { act, render, screen } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { ApprovalModal } from "../../../../src/plugins/project/interactions/ui/ApprovalModal";
@@ -122,6 +122,37 @@ describe("ApprovalModal", () => {
     expect(useApprovalStore.getState().pending).toHaveLength(0);
   });
 
+  it("SDK 审批按 Esc 明确选择拒绝，同一工具的下一条审批仍可独立决定", async () => {
+    const user = userEvent.setup();
+    const offer = (requestId: string) =>
+      useApprovalStore.getState().offerPermission({
+        sessionId: "s",
+        toolCall: TOOL_CALL,
+        options: CHRYS_OPTIONS,
+        request: {
+          requestId,
+          signal: new AbortController().signal,
+          dismissOptionId: "reject",
+        },
+      });
+    const first = offer("one");
+    const second = offer("two");
+    const [item, other] = useApprovalStore.getState().pending;
+    if (item?.kind !== "permission") throw new Error("应挂起审批项");
+    render(<ApprovalModal item={item} />);
+    await user.keyboard("{Escape}");
+    await expect(first).resolves.toEqual({
+      outcome: "selected",
+      optionId: "reject",
+    });
+    expect(useApprovalStore.getState().pending).toHaveLength(1);
+    act(() => useApprovalStore.getState().decidePermission(other!.id, "allow"));
+    await expect(second).resolves.toEqual({
+      outcome: "selected",
+      optionId: "allow",
+    });
+  });
+
   it("协议预留 allow_always 出现时渲染「本会话总是允许」", () => {
     const item = seedPermission([
       { optionId: "allow", name: "Allow once", kind: "allow_once" },
@@ -226,7 +257,7 @@ describe("ApprovalModal 工具预览", () => {
     expect(diff).toHaveTextContent("const a = 2;");
   });
 
-  it("形状不认识的工具回落 key=value 摘要", () => {
+  it("形状不认识的工具逐项列出完整输入", () => {
     seedWith({
       toolCallId: "call-other",
       title: "web_fetch example.com",
@@ -239,8 +270,26 @@ describe("ApprovalModal 工具预览", () => {
     }
     render(<ApprovalModal item={item} />);
     expect(screen.getByText("工具输入")).toBeInTheDocument();
-    expect(screen.getByText(/url=/)).toBeInTheDocument();
+    expect(screen.getByText("url: https://example.com")).toBeInTheDocument();
     expect(screen.queryByText("改动预览")).not.toBeInTheDocument();
+  });
+
+  it("多行文本原样显示，路径不转义；没有工具名时显示工具类型的中文名", () => {
+    seedWith({
+      toolCallId: "call-multiline",
+      title: "运行脚本",
+      kind: "other",
+      rawInput: { path: "C:\\work\\a.txt", script: "第一行\n第二行" },
+    });
+    const item = useApprovalStore.getState().pending[0];
+    if (item === undefined || item.kind !== "permission") {
+      throw new Error("应挂起审批项");
+    }
+    render(<ApprovalModal item={item} />);
+    const input = screen.getByText(/path: /);
+    expect(input.textContent).toBe("path: C:\\work\\a.txt\nscript:\n  第一行\n  第二行");
+    expect(screen.getByText("其他工具")).toBeInTheDocument();
+    expect(screen.queryByText("other")).not.toBeInTheDocument();
   });
 });
 

@@ -26,7 +26,7 @@ test("点击发送从按钮原位置变形到实际落笔的消息气泡", async
   await expect(input).toHaveValue("");
   const shape = layer.locator(":scope > div");
   expect(await shape.boundingBox()).toEqual(start);
-  await expect(shape).toHaveCSS("background-color", "rgb(59, 82, 110)");
+  await expect(shape).toHaveCSS("background-color", "rgb(135, 92, 219)");
 
   await page.clock.runFor(155);
   const rising = (await shape.boundingBox())!;
@@ -97,7 +97,7 @@ test("暗夜主题提亮起飞按钮和气泡，并保留足够的文字对比�
   const input = page.getByRole("textbox", { name: "消息输入框" });
   const button = page.getByRole("button", { name: "发送", exact: true });
   await input.fill(text);
-  await expect(button).toHaveCSS("background-color", "rgb(138, 173, 210)");
+  await expect(button).toHaveCSS("background-color", "rgb(135, 92, 219)");
   expect(
     ratio(
       await color(button, "color"),

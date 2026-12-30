@@ -4,6 +4,11 @@ export default defineConfig({
   testDir: "./tests/visual",
   testMatch: "**/*.pw.ts",
   outputDir: "./node_modules/.cache/aaw-visual-results",
+  globalSetup: "./tests/visual/warmup.ts",
+  // 每个用例都自己打开页面，互不依赖。
+  fullyParallel: true,
+  // 再多会把本机 CPU 占满：总时间不变，动画用例开始超时。
+  workers: 6,
   use: {
     baseURL: "http://127.0.0.1:4178",
     channel:

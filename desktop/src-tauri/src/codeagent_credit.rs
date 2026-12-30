@@ -83,6 +83,9 @@ pub(crate) async fn codeagent_token_quota(
 }
 
 #[cfg(windows)]
+pub(crate) use windows::token_header as codeagent_token_header;
+
+#[cfg(windows)]
 mod windows {
     use super::{CreditQuota, QuotaResult};
     use base64::{Engine, engine::general_purpose::STANDARD};
@@ -288,7 +291,7 @@ mod windows {
         result
     }
 
-    fn token_header(value: &str) -> Option<HeaderValue> {
+    pub(crate) fn token_header(value: &str) -> Option<HeaderValue> {
         let value = value.trim();
         let plain;
         let value = if value.starts_with("AQAAANCMnd8BFdER") {
@@ -312,7 +315,7 @@ mod windows {
         {
             return Ok(token);
         }
-        let raw = tokio::fs::read(home.join(".cac").join(".credentials.json"))
+        let raw = tokio::fs::read(crate::codeagent_config::root(home).map_err(|_| QuotaResult::Unavailable)?.join(".credentials.json"))
             .await
             .map_err(|error| {
                 if error.kind() == std::io::ErrorKind::NotFound {

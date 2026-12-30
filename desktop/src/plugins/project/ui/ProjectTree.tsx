@@ -1,70 +1,35 @@
+import { useSlidingSelection } from "../../../shared/ui/controls/useSlidingSelection.ts";
+import { createPortal } from "react-dom";
+import { HintSurface } from "../../../shared/ui/controls/HintSurface.tsx";
 import { ActionButton } from "../../../shared/ui/controls.tsx";
 import { fieldSurfaceClass } from "../../../shared/ui/inputStyles.ts";
 import { IconButton } from "../../../shared/ui/IconButton.tsx";
+import {
+  SessionForkDialog,
+  sessionForkLabel,
+  type SessionForkSelection,
+} from "./SessionForkDialog.tsx";
 import { ConfirmIconAction } from "../../../shared/ui/ConfirmIconAction.tsx";
 import { NavigationRow } from "../../../shared/ui/NavigationRow.tsx";
-import { TextLink } from "../../../shared/ui/TextLink.tsx";
 import { TreeBranch, treeChevronClass } from "../../../shared/ui/TreeMotion.tsx";
 import { useSessionValue } from "./bindings/conversationView.ts";
-import { useWorkspaceCommands, useWorkspaceValue } from "./bindings/workspaceView.ts";
+import { useProjectName, useWorkspaceCommands, useWorkspaceValue } from "./bindings/workspaceView.ts";
 import { useProject, useProjectNavigation, useProjectPageValue, useProjectSidebarValue, useProjectExtension } from "./bindings/projectView.tsx";
 import { useRegisteredSnapshot } from "../../../shared/state/useRegisteredSnapshot.ts";
-import { parseSessionPinKey } from "../sessions/sessionPin.ts";
+import { parseSessionPinKey, sessionPinKey } from "../sessions/sessionPin.ts";
 import { sessionArchiveKey } from "../sessions/sessionArchiveStore.ts";
 import { emptyCatalog } from "../sessions/catalog.ts";
-import { pathKey } from "../../../shared/panelPaths.ts";
+import { isRemoteProjectPath, pathKey, projectFolderPath } from "../../../shared/panelPaths.ts";
+import { getFileManagerOpenLabel } from "../../../shared/fileManager.ts";
 import { sessionActivityKey } from "../sessions/sessionActivityStore.ts";
 import type { SessionActivityState, SessionCatalogState } from "../sessions/indexTypes.ts";
 /**
- * 左栏（展开态）：列表头（标题 +【+】+ 视角菜单）+ 树体（双视角），
- * 结构对齐 ZCode project-sidebar（列表头 ProjectSidebarListHeader / 分区
- * WorkspacePurposeSection / 行 TaskListItem & ProjectNodeContent / 菜单
- * context-menu 的 desktop 等位）。
- *
- * 两个视角（切换经 workbenchUiStore 持久化，入口在列表头「切换视角」菜单，
- * radio 单选语义）：
- * - 「项目」：置顶任务带（会话级置顶，ZCode TID_PROJECT_PINNED_TASKS，
- *   侧栏最顶）→ 置顶项目带（无分组头，ZCode SortableProjects 即无头行
- *   带；按 lastOpenedAt 倒序）+「项目」分组；项目行 = folder 图标（收起
- *   合口 / 展开开口双态，置顶行悬停时被钉子图替换）+ 目录名 + 行尾健康
- *   徽标（仅检查过时出现）；右键 / 键盘 ContextMenu 键弹项目菜单
- *   （新建会话 / 置顶·取消置顶 / 从列表移除——对齐 ZCode TaskActionMenu
- *   的「动作收进菜单」形态）；展开 chevron 不常驻——悬停行时浮现在行尾，
- *   双击整行切换收起 / 展开；单击项目名仍是进总览；
- *   会话子行整块缩进，仅标题 + 前导活动徽标 / 随行徽标，分页呈现（默认
- *   最近 SESSION_LIST_PAGE_SIZE 条，「加载更多」逐页纳新，见 ProjectChildren）；
- * - 「会话」：跨项目的「最近活跃会话」扁平列表（sessionsByPath 拍平，
- *   按 updatedAt 降序），两行卡显示会话标题 + 所属项目目录名（不显示
- *   时间，#196 定案）。
- *
- * 会话子节点来自当前 Agent 的 sessionCatalogStore：后台通过 ACP 获取列表，
- * 工作会话的标题更新同步到相同来源；切换 Agent 不混用其他 Agent 的历史。
- *
- * 选中是「内容区正在显示谁」，全树**只有一个**（双焦点修复后的硬约束）：
- * - 会话视图 → 高亮的是那个会话行；项目行只算展开的父节点，不跟着亮；
- * - 总览 → 高亮的是项目行；此前活跃的会话行一并退光（activeSessionId
- *   不清，选中态取决于当前显示的是项目还是会话页）；
- * - 点会话的瞬间目标行先以「打开中」高亮（乐观，sessionStore 的
- *   openingSessionId），连接落地后转正为聚焦高亮，失败随视图回滚熄灭。
- * 行选中态统一走 `rowSelectedClass`（accent 淡底 + 左缘竖条），
- * 与中性色的悬停态分属两套颜色语言（行悬停 = bg-surface-hover，ZCode
- * TaskListItem.tsx:577 同款）。
- *
- * 数据来自 workspaceStore（收藏 / 最近 / activePath / 健康报告）与
- * sessionCatalogStore（当前 Agent 的各项目列表）；本组件只做渲染
- * 与交互派发，连接编排经共享入口完成：
- * - 点项目名 → 选中该项目，内容区切到项目总览（在总览里决定是否开始会话）；
- * - 点会话子节点（两个视角同路）→ openSessionFromEntry：内容区**立即**
- *   切到会话视图（连接加载态即时回响），连接与历史加载在后台串行队列
- *   完成，失败回滚视图；
- * - 点「＋ 新会话」/ 右键菜单「新建会话」/【+】面板的项目行 →
- *   startNewSession：**真开一条空对话**（forceNew 跳过历史恢复）。见
- *   sessionStart 的说明；
- * - 侧栏开关在顶部拖拽带（ZCode project-sidebar 的 h-12 拖拽带同位）；
- *   「设置 / 诊断」入口在底部 footer（SidebarFooter，ZCode
- *   WorkspaceSidebarFooter 同位）。
+ * 项目视角在同一分组中展示置顶会话和置顶项目，普通项目在下方。
+ * 会话视角展示按更新时间排序的跨项目列表。两种视角复用会话操作和行尾状态。
+ * 只有当前内容对应的项目或会话高亮，切换会话时优先标记正在打开的目标。
  */
 import {
+  memo,
   useCallback,
   useEffect,
   useId,
@@ -74,34 +39,46 @@ import {
   type ReactNode,
 } from "react";
 
-import { sessionPinKey } from "../sessions/sessionPin.ts";
 import { SESSION_LIST_PAGE_SIZE } from "./sidebarState.ts";
-import { Badge, StatusDot, focusVisibleRing, rowSelectedClass } from "../../../shared/ui/controls.tsx";
+import { StatusDot, keyboardFocusClass, rowSelectedClass } from "../../../shared/ui/controls.tsx";
 import { SessionRunningIndicator } from "./SessionRunningIndicator.tsx";
+import { SessionChildren } from "./SessionChildren.tsx";
 import {
   ContextMenu,
   type ContextMenuEntry,
 } from "../../../shared/ui/ContextMenu.tsx";
 import { useMenuController } from "../../../shared/ui/useMenuController.ts";
+import { ProjectRenameDialog } from "./ProjectRenameDialog.tsx";
 import {
   ChevronRightIcon,
   ClockIcon,
+  CopyIcon,
   CornerDownRightIcon,
+  ForkArrowIcon,
   FolderGlyph,
+  ProjectGlyph,
   ListFilterIcon,
   PlusIcon,
   PinIcon,
   PinOffIcon,
   XIcon,
   EllipsisIcon,
-  MessageCirclePlusIcon,
+  MessageCircleIcon,
+  TriangleAlertIcon,
+  SquareIcon,
+  SettingsIcon,
   PencilIcon,
   ArchiveIcon,
   FileTreeIcon,
+  WorkflowIcon,
   StarFilledIcon,
   StarOutlineIcon,
 } from "../../../shared/ui/icons.tsx";
-import { basenameOf } from "../../../shared/workspaceText.ts";
+import {
+  basenameOf,
+  formatCopyablePath,
+  formatWorkspacePathLabel,
+} from "../../../shared/workspaceText.ts";
 import { hintTooltipProps } from "../../../shared/ui/controls/HintTooltip.tsx";
 import { useFeedback } from "../../../shared/ui/feedback.ts";
 import type { SessionSummary } from "../conversation/sessionStore.ts";
@@ -115,6 +92,12 @@ import type { ProjectService } from "../service.ts";
 import type { SessionGroup, SessionGroupMember } from "../sessions/sessionGroups.ts";
 import { arrangeSessionChildren, prioritizeStarredSessions, type SessionChildItem } from "./sessionGroupLayout.ts";
 import { useSessionRename } from "./useSessionRename.ts";
+import {
+  ArchiveMotionContext,
+  useArchiveMotion,
+  useArchiveMotionForRow,
+  useSessionArchiveMotion,
+} from "./sessionArchiveMotion.ts";
 
 const emptyActivity: SessionActivityState = { entries: {}, unreadReplies: {} };
 const emptyArchiveKeys: ReadonlySet<string> = new Set<string>();
@@ -129,11 +112,26 @@ function useProjectActivity<T>(select: (state: SessionActivityState) => T) {
   return useRegisteredSnapshot(project?.sessions.activity, (state) => select(state ?? emptyActivity));
 }
 
-function useArchiveFilter() {
+function useArchiveFilter(retainExiting = false) {
   const project = useProject();
   const agentKey = useProjectCatalog((state) => state.agentKey);
   const archived = useRegisteredSnapshot(project?.sessions.archive, (state) => state?.archivedSessions ?? emptyArchiveKeys);
-  return (path: string, sessionId: string) => archived.has(sessionArchiveKey(path, sessionId, agentKey));
+  const motion = useContext(ArchiveMotionContext);
+  const exiting = retainExiting && motion?.direction === "archive" ? motion.key : null;
+  return (path: string, sessionId: string) => {
+    if (archived.size === 0) return false;
+    const key = sessionArchiveKey(path, sessionId, agentKey);
+    return key !== exiting && archived.has(key);
+  };
+}
+
+/** 项目视角里，置顶会话只在置顶分组出现，计数和折叠状态也遵循同一规则。 */
+function useProjectSessionFilter(path: string, retainExiting = false) {
+  const isArchived = useArchiveFilter(retainExiting);
+  const owner = useCatalogOwner();
+  const pinned = useWorkspaceValue((state) => state.pinnedSessions);
+  const keys = useMemo(() => new Set(pinned), [pinned]);
+  return (id: string) => isArchived(path, id) || (keys.size > 0 && keys.has(sessionPinKey(path, id, owner)));
 }
 
 const emptyGroups: readonly SessionGroup[] = [];
@@ -143,7 +141,7 @@ function useSessionGroups(path: string): readonly SessionGroup[] {
   return useRegisteredSnapshot(project?.sessions.groups, (state) => state?.byPath[pathKey(path)] ?? emptyGroups);
 }
 
-/** 会话所属的分组与成员信息（会话视角的副行用；不属于任何分组返回 undefined）。 */
+/** 会话所属的分组与成员信息（置顶、最近会话共用）。 */
 function findSessionGroupMembership(groups: readonly SessionGroup[], sessionId: string) {
   for (const group of groups) {
     const member = group.members.find((item) => item.sessionId === sessionId);
@@ -211,14 +209,15 @@ function isContextMenuKey(event: { key: string; shiftKey: boolean }): boolean {
 
 const projectRowActionClass =
   "rounded-control text-ink-soft transition-colors hover:bg-surface-hover hover:text-ink " +
-  focusVisibleRing;
+  keyboardFocusClass;
 const sessionRowActionReveal =
   "opacity-0 group-hover/session-row:opacity-100 group-has-[:focus-visible]/session-row:opacity-100 [@media(hover:none)]:opacity-100";
-const sessionRowActionClass = `shrink-0 rounded-control transition-opacity hover:bg-surface-hover ${sessionRowActionReveal} ${focusVisibleRing}`;
+const sessionRowActionClass = `shrink-0 rounded-control transition-opacity hover:bg-surface-hover ${sessionRowActionReveal} ${keyboardFocusClass}`;
 const sessionRowFrameClass =
-  "group/session-row relative flex min-w-0 items-center gap-1 rounded-control pr-1 transition-colors";
+  "group/session-row relative flex min-w-0 items-center gap-1 rounded-control pr-1";
+// 状态点与悬浮显示的归档图标共用同一条中线。
 const sessionRowStatusClass =
-  "flex min-w-0 shrink-0 items-center justify-end gap-2 empty:hidden";
+  "flex min-w-0 shrink-0 items-center justify-end gap-2 empty:hidden has-[>[role=img]]:w-6 has-[>[role=img]]:justify-center";
 const sessionRowStatusReveal =
   "group-hover/session-row:hidden [@media(hover:hover)]:group-has-[:focus-visible]/session-row:hidden";
 const sessionRowActionsClass = "flex shrink-0 items-center gap-1";
@@ -227,28 +226,82 @@ const sessionRowActionsReveal =
   "pointer-events-none absolute right-1 group-hover/session-row:pointer-events-auto group-hover/session-row:static group-has-[:focus-visible]/session-row:pointer-events-auto group-has-[:focus-visible]/session-row:static [@media(hover:none)]:pointer-events-auto [@media(hover:none)]:static";
 
 /** 项目名切换展开，行尾按钮与菜单提供独立操作。 */
-function ProjectNodeRow({
+const ProjectNodeRow = memo(function ProjectNodeRow({
   path,
   isPinned,
   isExpanded,
   isSelected,
+  sessions,
   menu,
 }: {
   readonly path: string;
   readonly isPinned: boolean;
   readonly isExpanded: boolean;
   readonly isSelected: boolean;
+  readonly sessions: readonly SessionSummary[] | undefined;
   readonly menu: SidebarMenuApi;
 }) {
   const projectService = useProject();
   const navigation = useProjectNavigation();
   // 扩展经 zustand store 发布（不是 ReadonlySnapshot），渲染时现取。
   const treeAction = useProjectExtension()?.getState().view?.treeAction;
+  const editDisabled = useWorkspaceValue((state) => state.projectEditDisabled === true);
   const togglePinned = projectService?.projects.togglePinned;
   const toggleExpanded = useProjectSidebarValue((state) => state.toggleExpanded);
-  const name = basenameOf(path);
+  const config = useWorkspaceValue((state) => state.projectFolders?.[pathKey(path)]);
+  const name = useProjectName(path);
+  const sessionCount = sessions?.length ?? 0;
+  const row = useRef<HTMLDivElement>(null);
+  const hoverTimer = useRef<number>(0);
+  const [card, setCard] = useState<{ left: number; top: number }>();
+  const [dialog, setDialog] = useState<"edit" | "rename">();
+  const editForm = dialog === "edit"
+    ? navigation?.renderEditProjectForm?.(path, () => setDialog(undefined))
+    : null;
+
+  const closeCard = useCallback(() => {
+    window.clearTimeout(hoverTimer.current);
+    setCard(undefined);
+  }, []);
+  useEffect(() => {
+    if (!card) return;
+    window.addEventListener("resize", closeCard);
+    return () => window.removeEventListener("resize", closeCard);
+  }, [card, closeCard]);
+  useEffect(() => () => window.clearTimeout(hoverTimer.current), []);
+
+  function beginHover() {
+    window.clearTimeout(hoverTimer.current);
+    if (card || dialog) return;
+    hoverTimer.current = window.setTimeout(() => {
+      const rect = row.current?.getBoundingClientRect();
+      if (!rect) return;
+      const width = Math.min(340, window.innerWidth - 32);
+      const height = Math.min(
+        278,
+        122 + (1 + (config?.relatedPaths.length ?? 0)) * 26,
+      );
+      setCard({
+        left: Math.max(
+          16,
+          Math.min(rect.right + 6, window.innerWidth - width - 16),
+        ),
+        top: Math.max(16, Math.min(rect.top, window.innerHeight - height - 16)),
+      });
+    }, 260);
+  }
+
+  function endHover() {
+    window.clearTimeout(hoverTimer.current);
+    hoverTimer.current = window.setTimeout(closeCard, 180);
+  }
+
+  function editProject() {
+    if (editDisabled) return;
+    closeCard();
+    setDialog("edit");
+  }
   const hintNewSession = hintTooltipProps("新建会话");
-  const hintExtension = hintTooltipProps(treeAction?.hint ?? "");
   const hintFiles = hintTooltipProps("浏览项目文件");
   const hintMoreActions = hintTooltipProps("更多操作");
   const feedback = useFeedback();
@@ -268,7 +321,38 @@ function ProjectNodeRow({
     }
   }
 
+  async function copyProjectPath() {
+    try {
+      await navigator.clipboard.writeText(formatCopyablePath(path));
+      feedback?.({ variant: "ok", message: "已复制" });
+    } catch {
+      feedback?.({ variant: "danger", message: "复制路径失败" });
+    }
+  }
+
   function buildEntries(): ContextMenuEntry[] {
+    const directories = new Map<string, string>();
+    for (const folder of [path, ...(config?.relatedPaths ?? [])]) {
+      const actual = projectFolderPath(folder);
+      if (!directories.has(pathKey(actual))) directories.set(pathKey(actual), actual);
+    }
+    const folders = [...directories.values()];
+    const openFolder = async (folder: string) => {
+      try {
+        await navigation?.openInFileManager(folder);
+      } catch (error) {
+        feedback?.({
+          variant: "danger",
+          message: `打开目录失败：${String(error)}`,
+        });
+      }
+    };
+    const openEntry = {
+      id: "open-in-file-manager",
+      label: getFileManagerOpenLabel(),
+      icon: <FolderGlyph className="ui-icon-16" />,
+      disabled: !navigation,
+    };
     return [
       {
         id: "new-session",
@@ -277,6 +361,61 @@ function ProjectNodeRow({
         onSelect: () => {
           void projectService?.sessions.startNewSession(path);
         },
+      },
+      ...(treeAction ? [{
+        id: "project-extension",
+        label: treeAction.label,
+        icon: <treeAction.Icon className="ui-icon-16" />,
+        onSelect: () => {
+          navigation?.selectOverview(path);
+          treeAction.run(path);
+        },
+      }] : []),
+      {
+        id: "edit-project",
+        label: "编辑项目",
+        icon: <SettingsIcon className="ui-icon-16" />,
+        disabled: editDisabled || !navigation?.renderEditProjectForm,
+        onSelect: editProject,
+      },
+      {
+        id: "rename-project",
+        label: "重命名项目",
+        icon: <PencilIcon className="ui-icon-16" />,
+        disabled: !projectService,
+        onSelect: () => {
+          closeCard();
+          setDialog("rename");
+        },
+      },
+      ...(!isRemoteProjectPath(path)
+        ? [
+            folders.length === 1
+              ? {
+                  ...openEntry,
+                  onSelect: () => {
+                    void openFolder(folders[0]!);
+                  },
+                }
+              : {
+                  ...openEntry,
+                  children: folders.map((folder) => ({
+                    id: folder,
+                    label: basenameOf(folder),
+                    description: folder,
+                    icon: <FolderGlyph className="ui-icon-16" />,
+                    onSelect: () => {
+                      void openFolder(folder);
+                    },
+                  })),
+                },
+          ]
+        : []),
+      {
+        id: "copy-path",
+        label: "复制路径",
+        icon: <CopyIcon className="ui-icon-16" />,
+        onSelect: () => void copyProjectPath(),
       },
       { type: "separator" },
       {
@@ -295,7 +434,6 @@ function ProjectNodeRow({
         id: "remove",
         label: "从列表移除",
         icon: <XIcon className="ui-icon-16" />,
-        danger: true,
         disabled: !navigation || removing,
         onSelect: () => setConfirmRemoval(true),
       },
@@ -304,8 +442,12 @@ function ProjectNodeRow({
 
   return (
     <div
+      ref={row}
+      onPointerLeave={endHover}
       onContextMenu={(event) => {
+        if (event.target instanceof Node && !event.currentTarget.contains(event.target)) return;
         event.preventDefault();
+        closeCard();
         menu.openAtPointer(
           event.clientX,
           event.clientY,
@@ -314,8 +456,13 @@ function ProjectNodeRow({
         );
       }}
       onKeyDown={(event) => {
-        if (isContextMenuKey(event)) {
+        if (
+          isContextMenuKey(event) &&
+          event.target instanceof Node &&
+          event.currentTarget.contains(event.target)
+        ) {
           event.preventDefault();
+          closeCard();
           menu.openAtRect(
             event.currentTarget.getBoundingClientRect(),
             "项目菜单",
@@ -323,60 +470,45 @@ function ProjectNodeRow({
           );
         }
       }}
-      className={`group group/project-row ml-2 flex h-8 min-w-0 items-center gap-1 rounded-control pr-1 transition-colors ${
-        isSelected ? rowSelectedClass : "hover:bg-surface-hover"
+      className={`group group/project-row flex min-h-9 min-w-0 items-center gap-1 rounded-control pr-1 transition-colors ${
+        isSelected ? rowSelectedClass : "hover:bg-hover"
       }`}
     >
-      {/* 点项目名进总览，悬停显示完整路径。 */}
+      {/* 点击项目行展开或收起，悬停显示完整路径。 */}
       <NavigationRow
         layout="compound"
+        onPointerEnter={(event) => {
+          if (event.pointerType !== "touch") beginHover();
+        }}
         onClick={() => {
+          closeCard();
           toggleExpanded(path, isExpanded);
         }}
         aria-expanded={isExpanded}
         aria-current={isSelected ? "true" : undefined}
-        className="min-h-8 items-center gap-2 pl-1.5 pr-1"
-        data-hint={path}
+        data-hint={formatWorkspacePathLabel(path)}
+        data-hint-focus-only=""
+        className="min-h-9 items-center gap-2.5 pl-2.5 pr-1"
       >
-        {/* 前导槽（ZCode ProjectNodeContent.tsx:231-255 同构）：置顶提示
-            复用固定槽位，仅悬停时替换图标，避免行尾常驻钉子占位 */}
-        <span
-          className="flex ui-icon-16 shrink-0 items-center justify-center"
-          aria-hidden="true"
-        >
-          <span
-            className={
-              isPinned ? "group-hover/project-row:hidden" : "inline-flex"
-            }
-          >
-            <FolderGlyph isExpanded={isExpanded} className="ui-icon-16 shrink-0 text-ink-subtle" />
+        <span aria-hidden="true" className="group/glyph relative flex ui-icon-16 shrink-0 items-center justify-center">
+          <span className="group-hover/glyph:invisible">
+            <ProjectGlyph
+              remote={isRemoteProjectPath(path)}
+              multiple={(config?.relatedPaths.length ?? 0) > 0}
+              expanded={isExpanded}
+            />
           </span>
-          {isPinned ? (
-            <PinIcon className="hidden ui-icon-16 text-ink-subtle group-hover/project-row:block" />
-          ) : null}
+          <ChevronRightIcon className={`invisible absolute ui-icon-14 text-ink-subtle group-hover/glyph:visible ${treeChevronClass} ${isExpanded ? "rotate-90" : ""}`} />
         </span>
-        <span className="min-w-0 flex-1 truncate text-ui-base text-ink-subtle transition-colors group-hover:text-ink">
+        <span className="min-w-0 flex-1 truncate text-ui-base font-medium text-ink">
           {name}
         </span>
       </NavigationRow>
+      {!isExpanded && (
+        <CollapsedProjectActivity path={path} sessions={sessions} />
+      )}
       {/* 收起后保留按钮的聚焦能力，菜单关闭时可以归还焦点并露出操作。 */}
-      <div className="flex max-w-0 shrink-0 items-center gap-1 overflow-hidden group-hover/project-row:max-w-none group-hover/project-row:overflow-visible group-focus-within/project-row:max-w-none group-focus-within/project-row:overflow-visible [@media(hover:none)]:max-w-none [@media(hover:none)]:overflow-visible">
-        <IconButton iconSize="compact"
-          type="button"
-          aria-label="更多操作"
-          {...hintMoreActions}
-          onClick={(event) => {
-            event.stopPropagation();
-            menu.openAtRect(
-              event.currentTarget.getBoundingClientRect(),
-              "项目菜单",
-              buildEntries(),
-            );
-          }}
-          className={projectRowActionClass}
-        >
-          <EllipsisIcon className="ui-icon-14" />
-        </IconButton>
+      <div className="flex max-w-0 shrink-0 items-center overflow-hidden group-hover/project-row:max-w-none group-hover/project-row:overflow-visible group-has-[:focus-visible]/project-row:max-w-none group-has-[:focus-visible]/project-row:overflow-visible [@media(hover:none)]:max-w-none [@media(hover:none)]:overflow-visible">
         <IconButton iconSize="compact"
           type="button"
           aria-label="浏览项目文件"
@@ -399,25 +531,87 @@ function ProjectNodeRow({
           }}
           className={projectRowActionClass}
         >
-          <MessageCirclePlusIcon className="ui-icon-14" />
+          <PlusIcon className="ui-icon-14" />
         </IconButton>
-        {treeAction && (
-          <IconButton iconSize="compact"
-            type="button"
-            aria-label={treeAction.label}
-            {...hintExtension}
-            onClick={(event) => {
-              event.stopPropagation();
-              // 先落到项目总览（扩展的区块在那里），再交给扩展。
-              navigation?.selectOverview(path);
-              treeAction.run(path);
-            }}
-            className={projectRowActionClass}
-          >
-            <treeAction.Icon className="ui-icon-14" />
-          </IconButton>
-        )}
+        <IconButton iconSize="compact"
+          type="button"
+          aria-label="更多操作"
+          {...hintMoreActions}
+          onClick={(event) => {
+            event.stopPropagation();
+            closeCard();
+            menu.openAtRect(
+              event.currentTarget.getBoundingClientRect(),
+              "项目菜单",
+              buildEntries(),
+            );
+          }}
+          className={projectRowActionClass}
+        >
+          <EllipsisIcon className="ui-icon-14" />
+        </IconButton>
       </div>
+      {typeof document !== "undefined" &&
+        createPortal(
+          <HintSurface
+            open={Boolean(card) && !dialog}
+            role="group"
+            aria-label="项目详情"
+            unfoldFrom="left"
+            className="fixed z-40 max-h-[calc(100dvh-32px)] w-[min(340px,calc(100vw-32px))] overflow-auto border border-line p-2"
+            style={card}
+            onPointerEnter={() => window.clearTimeout(hoverTimer.current)}
+            onPointerLeave={endHover}
+            onFocus={() => window.clearTimeout(hoverTimer.current)}
+            onBlur={(event) => {
+              if (!event.currentTarget.contains(event.relatedTarget))
+                endHover();
+            }}
+            onKeyDown={(event) => {
+              if (event.key === "Escape") {
+                closeCard();
+                row.current?.querySelector("button")?.focus();
+              }
+            }}
+          >
+            <div className="space-y-1.5 px-2 py-1.5">
+              <div className="flex items-center gap-2 text-ui-base font-semibold text-ink">
+                <FolderGlyph className="ui-icon-16 shrink-0 text-ink-mute" />
+                <span className="min-w-0 break-all">{name}</span>
+              </div>
+              <div className="flex items-center gap-2 text-ui-sm text-ink-mute">
+                <MessageCircleIcon className="ui-icon-14" />
+                {sessionCount} 次会话
+              </div>
+            </div>
+            <ul className="max-h-36 space-y-1.5 overflow-auto border-y border-line px-2 py-2 text-ui-sm text-ink-subtle">
+              {[path, ...(config?.relatedPaths ?? [])].map((folder) => (
+                <li className="flex items-start gap-2" key={pathKey(folder)}>
+                  <FolderGlyph className="mt-0.5 ui-icon-14 shrink-0 text-ink-mute" />
+                  <span className="min-w-0 break-all">
+                    {formatWorkspacePathLabel(folder)}
+                  </span>
+                </li>
+              ))}
+            </ul>
+            {navigation?.renderEditProjectForm && (
+              <NavigationRow className="mt-1 gap-2" disabled={editDisabled} onClick={editProject}>
+                <SettingsIcon className="ui-icon-14 text-ink-mute" />
+                编辑项目
+              </NavigationRow>
+            )}
+          </HintSurface>,
+          document.body,
+        )}
+      {editForm}
+      {dialog === "rename" && projectService && (
+        <ProjectRenameDialog
+          name={name}
+          defaultName={basenameOf(path)}
+          onSave={(value) => projectService.projects.renameProject(path, value)}
+          onClose={() => setDialog(undefined)}
+        />
+      )}
       {confirmRemoval && (
         <RemoveProjectDialog
           path={path}
@@ -427,72 +621,97 @@ function ProjectNodeRow({
       )}
     </div>
   );
-}
+});
 
-/**
- * 会话行的「当前」判定（项目树叶子与会话视角行共用）：
- * 高亮 = 内容区正在显示**这个项目的会话视图**，且该行是当前聚焦或
- * 正在打开的目标。离开会话视图
- * （如切到项目总览）后 activeSessionId 仍在，但会话行必须退光，全树
- * 只亮「内容区正在显示谁」：总览亮项目行，会话亮会话行，互斥。
- */
-function useIsSessionActive(path: string, sessionId: string): boolean {
-  return useActiveSessionIds(path).includes(sessionId);
-}
-
-/** 这个项目里此刻高亮的会话（聚焦的与正在打开的）；不在它的会话视图时为空。 */
-function useActiveSessionIds(path: string): readonly string[] {
+/** 只订阅本行或本组命中的 ID。打开期间以点击目标为准，失败时自然退回原会话。 */
+function useSelectedSession(path: string, matches: (id: string) => boolean) {
   const owner = useCatalogOwner();
-  const focusedOwner = useSessionValue((state) => state.agentKey);
-  const activeSessionId = useSessionValue((state) => state.activeSessionId);
-  const openingSessionId = useSessionValue((state) => state.openingSessionId);
-  const conversationPage = useProjectPageValue((state) => state.conversationPage);
-  const contextPath = useProjectPageValue((state) => state.contextPath);
-  const here = owner === focusedOwner && conversationPage && pathKey(contextPath ?? "") === pathKey(path);
-  return useMemo(
-    () => (here ? [activeSessionId, openingSessionId].filter((id): id is string => !!id) : []),
-    [here, activeSessionId, openingSessionId],
+  const here = useProjectPageValue(
+    (state) => state.conversationPage && pathKey(state.contextPath ?? "") === pathKey(path),
   );
+  return useSessionValue((state) => {
+    const id = state.openingSessionId ?? state.activeSessionId;
+    return here && owner === state.agentKey && id && matches(id) ? id : "";
+  });
 }
 
 function SessionActivityBadge({
   activity,
-  placement,
 }: {
   readonly activity: SessionActivityState["entries"][string] | undefined;
-  readonly placement: "marker" | "text";
 }) {
   switch (activity?.status) {
+    case "running":
+      return <SessionRunningIndicator />;
     case "failed":
-      return placement === "marker" ? <StatusDot tone="danger" label="失败" hint="失败" /> : null;
+      return <StatusDot tone="danger" label="失败" hint="失败" className="ui-icon-7" />;
     case "completed":
-      return placement === "marker" && activity.unread ? (
-        <StatusDot
-          tone="info"
-          label="已完成，未查看"
-          hint="已完成，未查看"
-          className="ui-icon-7"
-        />
-      ) : null;
+      return activity.unread ? <StatusDot tone="info" label="已完成，未查看" hint="已完成，未查看" className="ui-icon-7" /> : null;
     case "waiting":
-      return placement === "text" ? (
-        <Badge tone="ok" compact>
-          待处理
-        </Badge>
-      ) : null;
-    case "cancelled":
-      return placement === "text" ? <span className="shrink-0 text-ui-sm text-ink-mute">已停止</span> : null;
+    case "cancelled": {
+      const isWaiting = activity.status === "waiting";
+      const label = isWaiting ? "待处理" : "已停止";
+      return (
+        <span role="img" aria-label={label} {...hintTooltipProps(label)}>
+          {isWaiting
+            ? <TriangleAlertIcon className="ui-icon-14 text-warn" />
+            : <SquareIcon className="ui-icon-12 text-ink-mute" />}
+        </span>
+      );
+    }
     default:
       return null;
   }
 }
 
-/** 会话的置顶判定（订阅单一键的 includes 布尔，避免整组数组订阅）。 */
-function useSessionPinned(path: string, sessionId: string): boolean {
+function CollapsedProjectActivity({
+  path,
+  sessions,
+}: {
+  readonly path: string;
+  readonly sessions: readonly SessionSummary[] | undefined;
+}) {
   const agentKey = useCatalogOwner();
-  return useWorkspaceValue((state) =>
+  const exclude = useProjectSessionFilter(path);
+  const groups = useSessionGroups(path);
+  const sessionIds = arrangeSessionChildren(sessions ?? [], groups, exclude).flatMap((item) =>
+    item.kind === "session"
+      ? [item.session.id]
+      : item.members.map(({ session }) => session.id),
+  );
+  const activity = useProjectActivity(({ entries }) => {
+    let result: SessionActivityState["entries"][string] | undefined;
+    for (const id of sessionIds) {
+      const entry = entries[sessionActivityKey(path, id, agentKey)];
+      if (entry?.status === "waiting") return entry;
+      if (entry?.status === "failed") result = entry;
+      if (entry?.status === "completed" && entry.unread && result?.status !== "failed") result = entry;
+      if (entry?.status === "running") result ??= entry;
+    }
+    return result;
+  });
+  if (!activity) return null;
+  return (
+    <span className="-mr-1 flex w-6 shrink-0 items-center justify-center group-hover/project-row:hidden group-has-[:focus-visible]/project-row:hidden">
+      <SessionActivityBadge activity={activity} />
+    </span>
+  );
+}
+
+function useSessionPin(path: string, sessionId: string) {
+  const agentKey = useCatalogOwner();
+  const toggleSessionPinned = useWorkspaceCommands()?.toggleSessionPinned;
+  const revealProject = useProjectSidebarValue((state) => state.revealProject);
+  const pinned = useWorkspaceValue((state) =>
     state.pinnedSessions.includes(sessionPinKey(path, sessionId, agentKey)),
   );
+  return {
+    pinned,
+    toggle: () => {
+      toggleSessionPinned?.(path, sessionId, agentKey);
+      if (pinned) revealProject(path);
+    },
+  };
 }
 
 function useSessionStar(path: string, sessionId: string) {
@@ -520,17 +739,12 @@ function SessionStarAction({ star }: { readonly star: ReturnType<typeof useSessi
         star.toggle();
       }}
     >
-      <Star className={star.starred ? "ui-icon-16 stroke-session-star-outline" : "ui-icon-16"} />
+      <Star className="ui-icon-16" />
     </IconButton>
   );
 }
 
-/**
- * 会话行右键菜单（ZCode 会话行菜单 TaskActionMenuContent 的 desktop
- * 等位）：打开会话 + 重命名 + 归档；置顶动作位于会话行尾
- * （本机覆盖层，设置页「归档管理」可恢复；后台保活运行中的会话禁用——
- * 藏起来会让用户失去它的唯一入口）。
- */
+/** 置顶和星标与行尾复用操作。运行中会话不能归档。 */
 function buildSessionMenuEntries(
   projectService: ProjectService | undefined,
   busySessionIds: ProjectService["sessions"]["busySessionIds"],
@@ -539,6 +753,8 @@ function buildSessionMenuEntries(
   onRename: (() => void) | undefined,
   onArchive: () => void,
   star: ReturnType<typeof useSessionStar>,
+  pin: ReturnType<typeof useSessionPin>,
+  onFork?: () => void,
   onOpen?: () => void,
 ): ContextMenuEntry[] {
   const liveRuntime = busySessionIds(
@@ -555,6 +771,19 @@ function buildSessionMenuEntries(
         else void projectService?.sessions.openSessionFromEntry(path, session.id);
       },
     },
+    ...(onFork
+      ? [
+          {
+            id: "fork",
+            label: liveRuntime
+              ? "分支到新聊天（会话运行中）"
+              : sessionForkLabel,
+            icon: <ForkArrowIcon className="ui-icon-16" />,
+            disabled: liveRuntime,
+            onSelect: onFork,
+          },
+        ]
+      : []),
     ...(onRename === undefined
       ? []
       : [
@@ -568,9 +797,28 @@ function buildSessionMenuEntries(
     {
       id: "star",
       label: star.starred ? "取消星标" : "星标",
-      icon: star.starred ? <StarFilledIcon className="ui-icon-16 text-session-star stroke-session-star-outline" /> : <StarOutlineIcon className="ui-icon-16" />,
+      icon: star.starred ? <StarFilledIcon className="ui-icon-16 text-session-star" /> : <StarOutlineIcon className="ui-icon-16" />,
       onSelect: star.toggle,
     },
+    {
+      id: "pin",
+      label: pin.pinned ? "取消置顶" : "置顶",
+      icon: pin.pinned ? <PinOffIcon className="ui-icon-16" /> : <PinIcon className="ui-icon-16" />,
+      onSelect: pin.toggle,
+    },
+    ...(projectService?.sessions.sessionActions() ?? []).map(
+      ({ id, label, Icon, run }) => ({
+        id,
+        label,
+        icon: <Icon className="ui-icon-16" />,
+        onSelect: () =>
+          run({
+            workspacePath: path,
+            sessionId: session.id,
+            title: session.title,
+          }),
+      }),
+    ),
     { type: "separator" },
     {
       id: "archive",
@@ -586,7 +834,7 @@ function useSessionInlineRename(path: string, session: SessionSummary) {
   const projectService = useProject();
   const catalogOwner = useProjectCatalog((state) => state.agentKey);
   return useSessionRename(sessionPinKey(path, session.id, catalogOwner ?? undefined), session.title, (draft) =>
-    catalogOwner === null ? undefined : projectService?.sessions.renameSession(catalogOwner, session.id, draft),
+    catalogOwner === null ? undefined : projectService?.sessions.renameSession(catalogOwner, session.id, draft, path),
   );
 }
 
@@ -618,7 +866,12 @@ function SessionRowTitle({ starred, rename, children }: {
     <span className="flex min-w-0 flex-1 items-center gap-1">
       {starred && (
         <span role="img" aria-label="已星标" className="shrink-0 text-session-star">
-          <StarFilledIcon className="ui-icon-16 stroke-session-star-outline" />
+          <StarOutlineIcon
+            className="ui-icon-16 stroke-session-star-outline"
+            strokeWidth={2.1}
+            fill="currentColor"
+            fillOpacity={0.07}
+          />
         </span>
       )}
       {rename.renaming ? <SessionRenameInput rename={rename} /> : children}
@@ -683,17 +936,8 @@ function resolvePinnedSession(
   };
 }
 
-/** Session pinning is available directly on hover and keyboard focus. */
-function SessionPinAction({
-  path,
-  sessionId,
-}: {
-  readonly path: string;
-  readonly sessionId: string;
-}) {
-  const toggleSessionPinned = useWorkspaceCommands()?.toggleSessionPinned;
-  const agentKey = useCatalogOwner();
-  const pinned = useSessionPinned(path, sessionId);
+function SessionPinAction({ pin }: { readonly pin: ReturnType<typeof useSessionPin> }) {
+  const { pinned, toggle } = pin;
   const label = pinned ? "取消置顶会话" : "置顶会话";
   const hint = hintTooltipProps(label);
   return (
@@ -705,7 +949,7 @@ function SessionPinAction({
       className={`${sessionRowActionClass} text-ink-soft hover:text-ink`}
       onClick={(event) => {
         event.stopPropagation();
-        toggleSessionPinned?.(path, sessionId, agentKey);
+        toggle();
       }}
     >
       {pinned ? (
@@ -759,20 +1003,25 @@ function SessionArchiveAction({
       onConfirm={() => {
         const owner = projectService?.sessions.catalog.getState().agentKey ?? undefined;
         if (!busySessionIds(owner, path).has(sessionId))
-          projectService?.sessions.archiveWithNotice(path, sessionId);
+          void projectService?.sessions.archiveWithNotice(path, sessionId);
       }}
     />
   );
 }
 
+function containsSession(session: SessionSummary, id: string): boolean {
+  return session.id === id || !!session.children?.some((child) => containsSession(child, id));
+}
+
 /** 三种会话行共用菜单与行尾操作。置顶行显示钉子，最近行在副行显示所属项目和分组。 */
-function SessionRow({
+const SessionRow = memo(function SessionRow({
   path,
   session,
   menu,
   variant = "project",
   display,
   groupTitle,
+  archiveDirection,
 }: {
   readonly path: string;
   readonly session: SessionSummary;
@@ -780,27 +1029,57 @@ function SessionRow({
   readonly variant?: "project" | "pinned" | "recent";
   readonly display?: Omit<SessionGroupMember, "sessionId">;
   readonly groupTitle?: string;
+  readonly archiveDirection?: "archive" | "restore";
 }) {
   const projectService = useProject();
   const busySessionIds = useContext(BusySessionsContext);
-  const isActive = useIsSessionActive(path, session.id);
+  const selectedId = useSelectedSession(path, (id) => containsSession(session, id));
+  const isActive = selectedId === session.id;
   const rename = useSessionInlineRename(path, session);
   const star = useSessionStar(path, session.id);
+  const pin = useSessionPin(path, session.id);
   const [archiveConfirm, setArchiveConfirm] = useState(false);
+  const [forkConfirm, setForkConfirm] = useState<SessionForkSelection | null>(
+    null,
+  );
   const statusId = useId();
   const agentKey = useCatalogOwner();
+  const archiveRowRef = useSessionArchiveMotion(archiveDirection);
+  const exiting = archiveDirection === "archive";
+  const supportsFork = useProjectCatalog((state) => state.supportsFork === true);
   const activity = useProjectActivity(
     (state) => state.entries[sessionActivityKey(path, session.id, agentKey)],
   );
-  const marker = !display?.attention && <SessionActivityBadge activity={activity} placement="marker" />;
 
   const recent = variant === "recent";
-  const menuEntries = () => buildSessionMenuEntries(
-    projectService, busySessionIds, path, session, rename.start,
-    () => setArchiveConfirm(true), star, display?.open,
-  );
-  return (
+  const context = [path, groupTitle, display?.title].filter(Boolean).join(" · ");
+  const menuEntries = () =>
+    buildSessionMenuEntries(
+      projectService,
+      busySessionIds,
+      path,
+      session,
+      rename.start,
+      () => setArchiveConfirm(true),
+      star,
+      pin,
+      agentKey && supportsFork && !session.pendingFork && projectService?.sessions.forkSession
+        ? () =>
+            setForkConfirm({
+              target: { workspacePath: path, sessionId: session.id, agentKey },
+              title: session.title,
+            })
+        : undefined,
+      display?.open,
+    );
+  const row = (
     <li
+      ref={archiveRowRef}
+      inert={exiting}
+      aria-hidden={exiting || undefined}
+      data-session-archive-motion={archiveDirection}
+      data-selection-key={JSON.stringify([pathKey(path), session.id])}
+      style={archiveDirection ? { overflow: "clip" } : undefined}
       onContextMenu={(event) => {
         event.preventDefault();
         menu.openAtPointer(
@@ -821,48 +1100,38 @@ function SessionRow({
         }
       }}
       className={`group ${sessionRowFrameClass} ${
-        isActive ? rowSelectedClass : "hover:bg-surface-hover"
+        isActive ? rowSelectedClass : "hover:bg-hover"
       }`}
     >
       <SessionRowBody
         active={isActive}
         renaming={rename.renaming}
         statusId={archiveConfirm ? undefined : statusId}
-        hint={variant === "project" ? undefined : path}
+        hint={variant === "project" ? undefined : context}
         onOpen={() => {
           if (display?.open) display.open();
           else void projectService?.sessions.openSessionFromEntry(path, session.id);
         }}
-        className={recent
-          ? "flex min-w-0 flex-1 flex-col items-stretch gap-0.5 py-1.5 pl-2.5 text-left"
-          : "flex min-w-0 flex-1 items-center gap-2 py-1 pl-2.5 text-left"}
+        className="flex min-h-[30px] min-w-0 flex-1 items-center gap-2.5 py-0.5 pl-2.5 text-left"
       >
-        {!recent && (
-          <span
-            className="flex ui-icon-16 shrink-0 items-center justify-center"
-          >
-            {variant === "pinned" ? (
-              <PinIcon className="ui-icon-16 shrink-0 text-ink-subtle" aria-hidden="true" />
-            ) : marker}
-          </span>
+        {recent && <FolderGlyph isExpanded={false} className="ui-icon-16 shrink-0 text-ink-subtle" />}
+        {variant === "pinned" && (
+          <PinIcon className="ui-icon-16 shrink-0 text-ink-subtle" aria-hidden="true" />
         )}
-        {variant === "pinned" && marker}
         <SessionRowTitle starred={star.starred} rename={rename}>
-          <SidebarItemTitle hint={!recent && display && display.title !== session.title ? session.title : undefined}>
+          <SidebarItemTitle
+            overflow="fade"
+            hint={!recent && display && display.title !== session.title ? session.title : undefined}
+          >
             {recent ? session.title : (display?.title ?? session.title)}
             {!recent && display?.note ? <span className="text-ink-mute"> · {display.note}</span> : null}
           </SidebarItemTitle>
         </SessionRowTitle>
-        {recent ? (
-          <div className="flex h-6 items-center gap-1.5 text-ui-base text-ink-subtle">
-            <CornerDownRightIcon className="ui-icon-14 shrink-0" />
-            <span className="min-w-0 truncate">
-              {basenameOf(path)}
-              {display ? ` · ${groupTitle} · ${display.title}` : null}
-            </span>
-            {marker}
-          </div>
-        ) : null}
+        {recent && (
+          <span className="sr-only">
+            {basenameOf(path)}{display ? ` · ${groupTitle} · ${display.title}` : null}
+          </span>
+        )}
       </SessionRowBody>
       <div
         className={`${sessionRowActionsClass} ${archiveConfirm ? "" : sessionRowActionsReveal}`}
@@ -870,7 +1139,7 @@ function SessionRow({
         {!archiveConfirm && (
           <>
             <SessionStarAction star={star} />
-            <SessionPinAction path={path} sessionId={session.id} />
+            <SessionPinAction pin={pin} />
           </>
         )}
         <SessionArchiveAction
@@ -887,31 +1156,48 @@ function SessionRow({
           className={`${sessionRowStatusClass} ${sessionRowStatusReveal}`}
         >
           {display?.attention ? (
-            <Badge tone="ok" compact>
-              {display.attention}
-            </Badge>
+            <StatusDot
+              tone={display.attentionTone ?? "warn"}
+              label={display.attention}
+              hint={display.attention}
+              className="ui-icon-8"
+            />
           ) : (
-            <SessionActivityBadge activity={activity} placement="text" />
+            <SessionActivityBadge activity={activity} />
           )}
         </div>
       )}
-      {!archiveConfirm && !display?.attention && activity?.status === "running" && (
-        <span className={`mr-1 flex shrink-0 items-center ${sessionRowStatusReveal}`}>
-          <SessionRunningIndicator />
-        </span>
+      {forkConfirm && (
+        <SessionForkDialog
+          {...forkConfirm}
+          onClose={() => setForkConfirm(null)}
+        />
       )}
     </li>
   );
-}
+  if (!agentKey || exiting || (!session.pendingFork && !session.children?.length))
+    return row;
+  return (
+    <>
+      {row}
+      <SessionChildren
+        path={path}
+        agentKey={agentKey}
+        parent={session}
+        activeId={selectedId}
+      />
+    </>
+  );
+});
 
-/** 分组行的状态：运行中转圈、失败红点、已停止灰字；其余不占位。 */
+/** 分组行的状态：运行中转圈、失败红点、已停止灰点；其余不占位。 */
 function SessionGroupStatusBadge({ status }: { readonly status: SessionGroup["status"] }) {
   if (status === "running") return <SessionRunningIndicator />;
   if (status === "failed") {
-    return <StatusDot tone="danger" label="失败" />;
+    return <StatusDot tone="danger" label="失败" hint="失败" className="ui-icon-8" />;
   }
   if (status === "stopped") {
-    return <span className="shrink-0 text-ui-sm text-ink-mute">已停止</span>;
+    return <StatusDot tone="neutral" label="已停止" hint="已停止" className="ui-icon-6" />;
   }
   return null;
 }
@@ -928,6 +1214,7 @@ function SessionGroupNode({
   readonly menu: SidebarMenuApi;
 }) {
   const { group, members } = item;
+  const archiveMotionForRow = useArchiveMotionForRow(useCatalogOwner());
   const statusId = useId();
   const [expanded, setExpanded] = useState(group.defaultExpanded ?? false);
   const [showDone, setShowDone] = useState(false);
@@ -938,8 +1225,9 @@ function SessionGroupNode({
   const shown = done.length > 0 ? current : members;
   // 打开的会话在组里（含「已完成」区）时自动展开到它；只在它刚成为当前会话时展开一次，
   // 之后用户仍可以收起。
-  const active = useActiveSessionIds(path);
-  const inside = active.find((id) => members.some(({ member }) => member.sessionId === id)) ?? "";
+  const inside = useSelectedSession(path, (id) =>
+    members.some(({ member }) => member.sessionId === id),
+  );
   const [revealed, setRevealed] = useState("");
   if (inside !== revealed) {
     setRevealed(inside);
@@ -958,11 +1246,12 @@ function SessionGroupNode({
       session={session}
       menu={menu}
       display={member}
+      archiveDirection={archiveMotionForRow(path, session.id)}
     />
   );
   return (
     <li className="flex min-w-0 flex-col">
-      <div className={`${sessionRowFrameClass} hover:bg-surface-hover`}>
+      <div className={`${sessionRowFrameClass} transition-colors hover:bg-surface-hover`}>
         {group.open && (
           <IconButton
             iconSize="compact"
@@ -970,7 +1259,7 @@ function SessionGroupNode({
             aria-expanded={expanded}
             aria-label={`${expanded ? "收起" : "展开"} ${group.title}`}
             onClick={() => setExpanded(!expanded)}
-            className={`ml-1 flex shrink-0 cursor-pointer items-center justify-center rounded-control text-ink-mute hover:bg-surface-hover hover:text-ink ${focusVisibleRing}`}
+            className={`ml-1 flex shrink-0 cursor-pointer items-center justify-center rounded-control text-ink-mute hover:bg-surface-hover hover:text-ink ${keyboardFocusClass}`}
           >
             {chevron}
           </IconButton>
@@ -991,9 +1280,12 @@ function SessionGroupNode({
           className={`cursor-pointer items-center gap-2 py-1 ${group.open ? "pl-0.5" : "pl-2"}`}
         >
           {!group.open && <span aria-hidden="true" className="flex shrink-0">{chevron}</span>}
-          <span className="flex min-w-0 items-center gap-2">
+          <span className="flex min-w-0 items-center gap-1.5">
+            <WorkflowIcon aria-hidden="true" className="ui-icon-14 shrink-0 text-ink-mute" />
             <SidebarItemTitle>{group.title}</SidebarItemTitle>
-            {group.status !== "stopped" && <SessionGroupStatusBadge status={group.status} />}
+            {group.status === "running" && !(expanded && shown.length > 0) && (
+              <SessionGroupStatusBadge status={group.status} />
+            )}
           </span>
         </NavigationRow>
         {group.archive ? (
@@ -1007,27 +1299,33 @@ function SessionGroupNode({
             revealClassName={sessionRowActionReveal}
           />
         ) : null}
-        {!confirmArchive && (
-          <div
-            id={statusId}
-            data-session-row-status
-            className={`${sessionRowStatusClass} ${group.archive ? sessionRowStatusReveal : ""}`}
-          >
-            {group.status === "stopped" && <SessionGroupStatusBadge status={group.status} />}
-            {group.attention ? (
-              <Badge tone="ok" compact>
-                {group.attention}
-              </Badge>
-            ) : expanded ? null : (
-              <span aria-hidden="true" className="shrink-0 text-ui-sm text-ink-mute">
-                {members.length} 个会话
-              </span>
-            )}
-          </div>
-        )}
+        {!confirmArchive && (() => {
+          const childShowsAttention = expanded && shown.some(({ member }) => member.attention !== undefined);
+          const showGroupAttention = Boolean(group.attention) && !childShowsAttention;
+          const rightStatus = showGroupAttention ? (
+            <StatusDot
+              tone={group.attentionTone ?? "warn"}
+              label={group.attention}
+              hint={group.attention}
+              className="ui-icon-8"
+            />
+          ) : group.status === "failed" || group.status === "stopped" ? (
+            <SessionGroupStatusBadge status={group.status} />
+          ) : null;
+          if (!rightStatus) return null;
+          return (
+            <div
+              id={statusId}
+              data-session-row-status
+              className={`${sessionRowStatusClass} ${group.archive ? sessionRowStatusReveal : ""}`}
+            >
+              {rightStatus}
+            </div>
+          );
+        })()}
       </div>
       <TreeBranch open={expanded}>
-        <ul className="flex flex-col gap-0.5 pl-4" aria-label={`${group.title} 的会话`}>
+        <ul className="ml-3 flex flex-col gap-0.5 border-l border-line pl-2.5" aria-label={`${group.title} 的会话`}>
           {members.length === 0 ? (
             <li className="py-0.5 pl-2.5 text-ui-sm text-ink-ghost">尚无会话</li>
           ) : (
@@ -1060,10 +1358,8 @@ function SessionGroupNode({
   );
 }
 
-/** 单个项目子节点区（会话列表 + 「＋ 新会话」灰行）：缩进对照 ZCode
- *  ProjectNodeContent.tsx:394-395 的 CollapsibleContent——仅 pl-2 pt-1，
- *  行背景起于 8px，与项目名称保持对齐（旧任务 34px 缩进外只需 8px 留白）。 */
-function ProjectChildren({
+/** 一个项目下的会话和工作流共用同一组树线。 */
+const ProjectChildren = memo(function ProjectChildren({
   path,
   sessions,
   menu,
@@ -1073,8 +1369,9 @@ function ProjectChildren({
   readonly menu: SidebarMenuApi;
 }) {
   const projectService = useProject();
-  const isArchived = useArchiveFilter();
+  const exclude = useProjectSessionFilter(path, true);
   const owner = useCatalogOwner();
+  const archiveMotionForRow = useArchiveMotionForRow(owner);
   const starredSessions = useWorkspaceValue((state) => state.starredSessions);
   const status = useProjectCatalog(
     (state) => state.statusByPath[pathKey(path)],
@@ -1082,14 +1379,15 @@ function ProjectChildren({
   const limit = useProjectSidebarValue(
     (state) => state.sessionListLimits[path] ?? SESSION_LIST_PAGE_SIZE,
   );
+  const collapseSessionList = useProjectSidebarValue((state) => state.collapseSessionList);
   const expandSessionList = useProjectSidebarValue(
     (state) => state.expandSessionList,
   );
   const groups = useSessionGroups(path);
   useEffect(() => {
-    if (sessions === undefined && status === undefined)
+    if (status === undefined)
       void projectService?.sessions.preloadSessionList(path);
-  }, [path, projectService, sessions, status]);
+  }, [path, projectService, status]);
   const feedback =
     status?.state === "error" ? (
       <div className="ml-2 pl-2 pt-1 text-ui-sm text-ink-ghost">
@@ -1103,6 +1401,10 @@ function ProjectChildren({
           重试
         </ActionButton>
       </div>
+    ) : status?.state === "ready" && status.incomplete ? (
+      <p className="ml-2 pl-2 pt-1 text-ui-sm text-ink-ghost">
+        会话列表或子会话未完整读取，已保留本地历史。
+      </p>
     ) : status?.state === "unsupported" ? (
       <p className="ml-2 pl-2 pt-1 text-ui-sm text-ink-ghost">
         当前 Agent 不支持查询历史会话
@@ -1113,7 +1415,7 @@ function ProjectChildren({
       <>
         {feedback ?? (
           <p className="ml-2 pl-2 pt-1 text-ui-sm text-ink-ghost">
-            {status?.state === "loading" || sessions === undefined
+            {status?.state !== "ready"
               ? "正在获取会话…"
               : "暂无历史会话"}
           </p>
@@ -1121,33 +1423,21 @@ function ProjectChildren({
       </>
     );
   }
-  // 归档过滤只发生在渲染层（本机覆盖层，设置页「归档管理」可恢复）；
-  // sessions 数据层缓存保持完整，session/list 回填不会让会话忽隐忽现
-  // 分组：属于某个分组的会话收进分组行（分组占它最近一条会话的位置）
-  const items = arrangeSessionChildren(
-    sessions ?? [],
-    groups,
-    (sessionId) => isArchived(path, sessionId),
-  );
+  // 先排除归档和置顶，再分组、提升星标并分页，保留完整历史缓存。
+  const items = arrangeSessionChildren(sessions ?? [], groups, exclude);
   if (items.length === 0) {
-    return (
-      <>
-        <div className="ml-2 pl-2 pt-1">
-          <p className="py-0.5 text-ui-sm text-ink-ghost">暂无历史会话</p>
-        </div>
-      </>
-    );
+    return feedback ?? <p className="ml-2 pl-2 pt-1 text-ui-sm text-ink-ghost">暂无其他会话</p>;
   }
   // 分页呈现：默认最近 SESSION_LIST_PAGE_SIZE 条，「加载更多」逐页纳新；
   // 只裁显示不裁数据——store 仍持有全量列表，连接回填不受影响
-  const { visible, hiddenCount } = prioritizeStarredSessions(
+  const { visible, hiddenCount, ordinaryCount } = prioritizeStarredSessions(
     items,
-    (id) => starredSessions.includes(sessionPinKey(path, id, owner)),
+    (id) => starredSessions.length > 0 && starredSessions.includes(sessionPinKey(path, id, owner)),
     limit,
   );
 
   return (
-    <ul className="flex flex-col gap-0.5 pl-2 pt-1">
+    <ul className="project-session-list flex flex-col gap-0.5">
       {feedback ? <li>{feedback}</li> : null}
       {visible.map((item) =>
         item.kind === "group" ? (
@@ -1163,27 +1453,35 @@ function ProjectChildren({
             path={path}
             session={item.session}
             display={item.display}
+            archiveDirection={archiveMotionForRow(path, item.session.id)}
             menu={menu}
           />
         ),
       )}
-      {hiddenCount > 0 ? (
+      {ordinaryCount > SESSION_LIST_PAGE_SIZE ? (
         <li>
-          <TextLink
-            aria-label={`加载更多会话（还有 ${hiddenCount} 条）`}
+          <NavigationRow
+            layout="compound"
             onClick={() => {
-              expandSessionList(path);
+              if (hiddenCount > 0) expandSessionList(path);
+              else collapseSessionList(path);
             }}
-            className="ml-8.5 text-ui-base"
+            className="min-h-[30px] w-full items-center justify-between gap-1 px-2.5 py-0.5 text-ui-sm text-ink-subtle hover:bg-hover hover:text-ink"
           >
-            加载更多 · 还有 {hiddenCount} 条
-          </TextLink>
+            <span className="truncate">
+              {hiddenCount > 0
+                ? `再显示 ${Math.min(hiddenCount, SESSION_LIST_PAGE_SIZE)} 条`
+                : `收起至最近 ${SESSION_LIST_PAGE_SIZE} 条`}
+            </span>{" "}
+            <span className="shrink-0 text-ui-xs tabular-nums">
+              {hiddenCount > 0 ? `剩余 ${hiddenCount}` : `共 ${ordinaryCount} 条`}
+            </span>
+          </NavigationRow>
         </li>
       ) : null}
-      <li></li>
     </ul>
   );
-}
+});
 
 /** 分组标题行尾的视角切换钮（项目 / 最近会话单选）：原独立列表头在项目
  *  视角与分组头「项目」标题重复，并入分组头（+ 左侧）。 */
@@ -1241,95 +1539,94 @@ function SectionAddButton({
   );
 }
 
-/** 树的一个分组（项目）：分组头对照 ZCode
- *  WorkspacePurposeSection.tsx:97-114——标题钮带 hover 显现的折叠
- *  chevron（点击收起/展开本组），行尾动作位 hover 显现、面板展开时
- *  常显（has-[[aria-expanded=true]]）。分组头恒在（空组只空行，
- *  ZCode 分区结构同样不随内容消失）。 */
+/** 分组的折叠箭头常显，次要操作在悬停或键盘聚焦时显示。 */
 function TreeSection({
   title,
+  revealOnAdd,
   action,
   children,
 }: {
   readonly title: string;
+  readonly revealOnAdd?: readonly string[];
   readonly action?: React.ReactNode;
   children: React.ReactNode;
 }) {
-  const [isCollapsed, setIsCollapsed] = useState(false);
+  // 只在新增置顶项时打开，刷新标题和状态不影响用户的折叠选择。
+  const [collapsedAt, setCollapsedAt] = useState<ReadonlySet<string> | null>(null);
+  const isCollapsed = collapsedAt !== null;
+  if (collapsedAt && revealOnAdd?.some((key) => !collapsedAt.has(key))) {
+    setCollapsedAt(null);
+  }
   return (
-    <section aria-label={title} className="group/section min-w-0">
-      <div className="ml-2 mr-1 flex h-7 min-w-0 items-center">
+    <section aria-label={title === "置顶" ? "置顶分组" : title} className="group/section min-w-0">
+      <div className="mb-1 flex min-h-7 min-w-0 items-center">
         <NavigationRow
           layout="compound"
           aria-expanded={!isCollapsed}
           onClick={() => {
-            setIsCollapsed((value) => !value);
+            setCollapsedAt(isCollapsed ? null : new Set(revealOnAdd));
           }}
-          className="min-h-7 items-center gap-1 pl-1.5 pr-2.5 text-ui-base font-medium text-ink-mute hover:text-ink focus-visible:text-ink"
+          className="min-h-7 items-center gap-1.5 px-2 text-ui-base font-medium text-ink-mute hover:text-ink focus-visible:text-ink"
         >
           <span className="min-w-0 truncate">{title}</span>
-          <ChevronRightIcon className={`ui-icon-14 shrink-0 opacity-0 group-hover/section:opacity-100 group-focus-within/section:opacity-100 [@media(hover:none)]:opacity-100 ${treeChevronClass} ${isCollapsed ? "" : "rotate-90"}`} />
+          <ChevronRightIcon className={`ui-icon-14 shrink-0 text-ink-soft ${treeChevronClass} ${isCollapsed ? "" : "rotate-90"}`} />
         </NavigationRow>
         <div className="flex shrink-0 items-center opacity-0 transition-opacity group-hover/section:opacity-100 group-focus-within/section:opacity-100 has-[[aria-expanded=true]]:opacity-100 [@media(hover:none)]:opacity-100">
           {action}
         </div>
       </div>
       <TreeBranch open={!isCollapsed}>
-        <ul className="flex flex-col gap-0.5">{children}</ul>
+        {children}
       </TreeBranch>
     </section>
   );
 }
 
-
-/**
- * 置顶任务带（ZCode project-sidebar/index.tsx:252-257 TID_PROJECT_PINNED_TASKS
- * 同位）：置顶首先是**会话级**，本带是侧栏最顶的行带，项目级置顶带在其下
- * （index.tsx:258-262）。无分组头（ZCode SortableProjects 同款形态），仅
- * 有置顶会话时渲染；序 = 置顶先后（最新置顶在前，store 的 toggleSessionPinned
- * 前插）。置顶的会话行在项目树原位保留——本带是快捷入口，不搬移树结构。
- */
-function PinnedSessionsBand({ menu }: { readonly menu: SidebarMenuApi }) {
+/** 项目和会话共用一个置顶分组。 */
+function PinnedSection({ menu, paths, children }: {
+  readonly paths: readonly string[];
+  readonly menu: SidebarMenuApi;
+  readonly children: ReactNode;
+}) {
   const agentKey = useCatalogOwner();
+  const archiveMotionForRow = useArchiveMotionForRow(agentKey);
   const pinnedSessions = useWorkspaceValue((state) => state.pinnedSessions);
+  const project = useProject();
+  const groupsByPath = useRegisteredSnapshot(project?.sessions.groups, (state) => state?.byPath);
   const sessionsByPath = useSessionLists();
-  const isArchived = useArchiveFilter();
-  if (pinnedSessions.length === 0) {
-    return null;
-  }
+  const isArchived = useArchiveFilter(true);
   // 已归档的会话从置顶带一并隐藏（归档 = 侧栏三列表全部收起，唯一出口
   // 是设置页「归档管理」）；键形状与归档覆盖层一致，可直接比对
   const rows = pinnedSessions.flatMap((key) => {
     const row = resolvePinnedSession(key, sessionsByPath, agentKey);
-    return row !== null &&
-      !isArchived(row.path, row.session.id)
-      ? [row]
-      : [];
+    if (!row || isArchived(row.path, row.session.id)) return [];
+    const membership = findSessionGroupMembership(groupsByPath?.[pathKey(row.path)] ?? emptyGroups, row.session.id);
+    return [{ ...row, key, membership }];
   });
-  if (rows.length === 0) {
-    return null;
-  }
+  if (!rows.length && !children) return null;
   return (
-    <ul aria-label="置顶任务" className="flex flex-col gap-0.5">
-      {rows.map((row) => (
-        <SessionRow
-          variant="pinned"
-          key={`${row.path}-${row.session.id}`}
-          path={row.path}
-          session={row.session}
-          menu={menu}
-        />
-      ))}
-    </ul>
+    <TreeSection title="置顶" revealOnAdd={[...paths, ...rows.map((row) => row.key)]}>
+      {rows.length > 0 && (
+        <ul aria-label="置顶任务" className="flex flex-col gap-0.5">
+          {rows.map((row) => (
+            <SessionRow
+              variant="pinned"
+              key={row.key}
+              display={row.membership?.member}
+              groupTitle={row.membership?.group.title}
+              path={row.path}
+              session={row.session}
+              archiveDirection={archiveMotionForRow(row.path, row.session.id)}
+              menu={menu}
+            />
+          ))}
+        </ul>
+      )}
+      {children}
+    </TreeSection>
   );
 }
 
-/** 项目视角：置顶带（无分组头）+「项目」分组。置顶带对齐 ZCode
- *  SortableProjects（:24-56）的无头行带形态——仅 pinned.length>0 时渲染，
- *  按 lastOpenedAt 倒序（desktop 无 dnd 基建，拖拽排序缺口如实标注）；
- *  「项目」分组头（含【+】动作位）恒在，新建面板挂树体顶部
- *  （ZCode 列表区形态：新建入口在分组标题行尾 + 顶部新建行）。
- *  会话级置顶任务带在本带之上（PinnedSessionsBand，ZCode 侧栏同序）。 */
 function ProjectsView({
   conversationPage,
   menu,
@@ -1350,47 +1647,11 @@ function ProjectsView({
   );
   const isAddPanelOpen = useProjectSidebarValue((state) => state.isAddPanelOpen);
   const closeAddPanel = useProjectSidebarValue((state) => state.closeAddPanel);
-  const toggleExpanded = useProjectSidebarValue((state) => state.toggleExpanded);
+  const revealedPath = useProjectSidebarValue((state) => state.revealedPath);
   const addTriggerRef = useRef<HTMLButtonElement | null>(null);
-  // 打开的会话所在的项目被用户收起过时自动展开，侧栏里才看得到当前会话；
-  // 只在打开的会话变化时展开一次，之后用户仍可以收起。
-  const activeSessionId = useSessionValue((state) => state.activeSessionId);
-  const openingSessionId = useSessionValue((state) => state.openingSessionId);
-  const shownSession = conversationPage && contextPath ? `${contextPath}#${openingSessionId ?? activeSessionId ?? ""}` : "";
-  useEffect(() => {
-    if (!shownSession || !contextPath) return;
-    const key = Object.keys(expandedOverrides).find((path) => pathKey(path) === pathKey(contextPath));
-    if (key !== undefined && expandedOverrides[key] === false) toggleExpanded(key, false);
-    // 只跟着打开的会话变化，不跟着用户的展开 / 收起变化。
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [shownSession]);
 
-  const lastOpenedByPath = new Map(
-    recentWorkspaces.map((entry) => [entry.path, entry.lastOpenedAt] as const),
-  );
-  // 置顶带按 lastOpenedAt 倒序（null 沉底）；store 的 pinnedPaths 是
-  // 置顶集合（无序语义），展示序在此派生
-  const pinned = pinnedPaths
-    .map((path) => ({
-      path,
-      lastOpenedAt: lastOpenedByPath.get(path) ?? null,
-    }))
-    .sort((a, b) => {
-      if (a.lastOpenedAt === null && b.lastOpenedAt === null) {
-        return 0;
-      }
-      if (a.lastOpenedAt === null) {
-        return 1;
-      }
-      if (b.lastOpenedAt === null) {
-        return -1;
-      }
-      return a.lastOpenedAt < b.lastOpenedAt ? 1 : -1;
-    });
-  const recentOnly = recentWorkspaces.filter(
-    (entry) => !pinnedPaths.includes(entry.path),
-  );
-  const knownProjects = [...pinned, ...recentOnly];
+  const pinnedKeys = new Set(pinnedPaths.map(pathKey));
+  const recentOnly = recentWorkspaces.filter(({ path }) => !pinnedKeys.has(pathKey(path)));
 
   function renderProject(path: string, isPinned: boolean): React.ReactNode {
     const sessions =
@@ -1398,10 +1659,8 @@ function ProjectsView({
       Object.entries(sessionsByPath).find(
         ([key]) => pathKey(key) === pathKey(path),
       )?.[1];
-    // 默认展开规则：有列表且有会话的项目默认展开；未加载（undefined）的
-    // 项目折叠，展开动作触发预加载（幂等去重；启动批量与添加触发的兜底，
-    // 失败重试也走这里）。
-    const isExpanded = expandedOverrides[path] ?? (sessions?.length ?? 0) > 0;
+    const key = pathKey(path);
+    const isExpanded = revealedPath === key || expandedOverrides[key] === true;
     // 选中是「内容区正在显示谁」，全树只有一个：
     // - 会话视图 → 高亮的是那个会话行（项目行只算展开的父节点）；
     // - 总览 → 高亮的是项目行。
@@ -1409,12 +1668,13 @@ function ProjectsView({
     const isSelected =
       pathKey(contextPath ?? "") === pathKey(path) && !conversationPage;
     return (
-      <li key={`${isPinned ? "pinned" : "recent"}-${path}`}>
+      <li key={pathKey(path)} className="min-w-0">
         <ProjectNodeRow
           path={path}
           isPinned={isPinned}
           isExpanded={isExpanded}
           isSelected={isSelected}
+          sessions={sessions}
           menu={menu}
         />
         <TreeBranch open={isExpanded}>
@@ -1425,7 +1685,7 @@ function ProjectsView({
   }
 
   return (
-    <div className="relative flex flex-col gap-3">
+    <div className="relative flex flex-col gap-4 px-3">
       {/* 新建面板：零高绝对定位壳挂树体顶部，面板从列表顶端下探
           （触发器在分组标题行尾，壳与分组头同宽） */}
       {isAddPanelOpen && (
@@ -1436,15 +1696,13 @@ function ProjectsView({
           />
         </div>
       )}
-      {/* 置顶任务带（ZCode TID_PROJECT_PINNED_TASKS：置顶首先是会话级，
-          本带在项目级置顶带之上） */}
-      <PinnedSessionsBand menu={menu} />
-      {/* 置顶行带（ZCode SortableProjects 同款：无分组头，行带置于最顶） */}
-      {pinned.length > 0 ? (
-        <ul aria-label="置顶" className="flex flex-col gap-0.5">
-          {pinned.map((entry) => renderProject(entry.path, true))}
-        </ul>
-      ) : null}
+      <PinnedSection menu={menu} paths={pinnedPaths}>
+        {pinnedPaths.length > 0 ? (
+          <ul aria-label="置顶" className="flex flex-col gap-0.5">
+            {pinnedPaths.map((path) => renderProject(path, true))}
+          </ul>
+        ) : null}
+      </PinnedSection>
 
       <TreeSection
         title="项目"
@@ -1458,13 +1716,13 @@ function ProjectsView({
           </div>
         }
       >
-        {recentOnly.length === 0
-          ? null
-          : recentOnly.map((entry) => renderProject(entry.path, false))}
+        <ul className="flex flex-col gap-0.5">
+          {recentOnly.map((entry) => renderProject(entry.path, false))}
+        </ul>
       </TreeSection>
 
-      {/* 冷启动空态：分组头自带的【+】是唯一添加入口，树体补一行指引 */}
-      {knownProjects.length === 0 ? (
+      {/* 冷启动时提示分组头的添加入口 */}
+      {pinnedPaths.length === 0 && recentOnly.length === 0 ? (
         <p className="px-2.5 py-2 text-ui-base leading-relaxed text-ink-subtlest">
           还没有项目，点分组标题行的 ＋ 添加
         </p>
@@ -1476,10 +1734,11 @@ function ProjectsView({
 /** 会话视角：跨项目的「最近活跃会话」扁平列表（updatedAt 降序）。 */
 function SessionsView({ menu }: { readonly menu: SidebarMenuApi }) {
   const setTreeViewMode = useProjectSidebarValue((state) => state.setTreeViewMode);
+  const archiveMotionForRow = useArchiveMotionForRow(useCatalogOwner());
   const project = useProject();
   const groupsByPath = useRegisteredSnapshot(project?.sessions.groups, (state) => state?.byPath);
   const sessionsByPath = useSessionLists();
-  const isArchived = useArchiveFilter();
+  const isArchived = useArchiveFilter(true);
   // 最近列表的职责就是「最近在用的几个」，已归档的会话排除在外
   const entries = flattenRecentSessions(sessionsByPath).filter(
     (entry) => !isArchived(entry.path, entry.session.id),
@@ -1521,6 +1780,7 @@ function SessionsView({ menu }: { readonly menu: SidebarMenuApi }) {
               menu={menu}
               display={membership?.member}
               groupTitle={membership?.group.title}
+              archiveDirection={archiveMotionForRow(path, session.id)}
             />
           );
         })}
@@ -1532,37 +1792,9 @@ function SessionsView({ menu }: { readonly menu: SidebarMenuApi }) {
 /**
  * 树头部/分组头的小方钮（视角菜单、【+】动作位共用）。
  */
-const TREE_HEADER_BUTTON_CLASS = `flex shrink-0 items-center justify-center rounded-control text-ink-subtle transition-colors hover:bg-hover hover:text-ink ${focusVisibleRing}`;
+const TREE_HEADER_BUTTON_CLASS = `flex shrink-0 items-center justify-center rounded-control text-ink-subtle transition-colors hover:bg-hover hover:text-ink ${keyboardFocusClass}`;
 
-/**
- * 最近会话视角的列表头：标题 + 视角切换钮。项目视角不渲染本行（切换钮
- * 已并入「项目」分组头，避免双「项目」行重复）。
- */
-function ListHeader({
-  viewMenuOpen,
-  onToggleViewMenu,
-}: {
-  readonly viewMenuOpen: boolean;
-  readonly onToggleViewMenu: (trigger: HTMLButtonElement) => void;
-}) {
-  return (
-    <div
-      data-testid="sidebar-list-header"
-      className="flex min-w-0 shrink-0 items-center gap-1 px-2 pb-2"
-    >
-      <span className="min-w-0 flex-1 truncate px-2.5 text-ui-base font-medium text-ink-subtle">
-        最近会话
-      </span>
-      <TreeViewSwitchButton
-        viewMenuOpen={viewMenuOpen}
-        onToggleViewMenu={onToggleViewMenu}
-      />
-    </div>
-  );
-}
-
-/** 左栏（树列）：最近会话视角列表头 + 树体（双视角；项目视角的视角切换
- *  钮已并入「项目」分组头）+ 单例右键/下拉菜单。 */
+/** 两种视角复用分组头、会话行和单例菜单。 */
 const noBusySessions: ReadonlySet<string> = new Set();
 const BusySessionsContext = createContext<ProjectService["sessions"]["busySessionIds"]>(() => noBusySessions);
 
@@ -1576,8 +1808,27 @@ export function ProjectTree({
   );
 }
 
+/** 会话切换只移动底色，避免每次都从树根重建项目、菜单和会话列表。 */
+function SessionSelection({ scope }: { readonly scope: string }) {
+  const agentKey = useCatalogOwner();
+  const contextPath = useProjectPageValue((state) => state.conversationPage ? state.contextPath : null);
+  const selected = useSessionValue((state) =>
+    state.agentKey === agentKey ? state.openingSessionId ?? state.activeSessionId : null,
+  );
+  const selection = useSlidingSelection(
+    contextPath && selected ? JSON.stringify([pathKey(contextPath), selected]) : null,
+    scope,
+  );
+  return <span ref={selection} hidden aria-hidden="true" className="selection-slide bg-selected" />;
+}
+
 function ProjectTreeContent() {
   const treeViewMode = useProjectSidebarValue((state) => state.treeViewMode);
+  const agentKey = useCatalogOwner();
+  const project = useProject();
+  const archive = useRegisteredSnapshot(project?.sessions.archive, (state) => state);
+  const scope = JSON.stringify([agentKey, treeViewMode]);
+  const archiveMotion = useArchiveMotion(archive, scope);
   const setTreeViewMode = useProjectSidebarValue((state) => state.setTreeViewMode);
   // 内容区当前视图：决定树的选中落点是项目行还是会话行（见文件头说明）
   const conversationPage = useProjectPageValue((state) => state.conversationPage);
@@ -1633,38 +1884,42 @@ function ProjectTreeContent() {
 
   return (
     <div className="flex min-h-0 flex-1 flex-col overflow-hidden">
-      {/* 顶部导航行（ZCode ProjectSidebarNavigation:28-34 的 NewTaskButtonGroup
-          同位；desktop 无自动化 / 插件能力只迁新建）——侧栏收起后的全局
-          新建入口由顶栏左端承接（ContextBar 的收起态新建钮，ZCode
-          DesktopTopOverlay 的强制显示位） */}
-      <div className="shrink-0 px-2 py-2">
+      {/* 收起时由工作区顶栏提供新建入口。 */}
+      <div className="shrink-0 px-3 pt-1.5 pb-3">
         <NewTaskButtonGroup />
       </div>
       <div className="flex min-h-0 flex-1 flex-col pt-1">
-        {/* 项目视角不渲染列表头：标题「项目」与分组头重复，切换钮已并入
-            分组头行尾；最近会话视角无分组头，保留独立单行 */}
-        {treeViewMode === "sessions" ? (
-          <ListHeader
-            viewMenuOpen={viewMenuOpen}
-            onToggleViewMenu={toggleViewMenu}
-          />
-        ) : null}
         {/* 树体：视角决定内容（项目树 / 跨项目最近会话）；
             仅纵向滚动 + overflow-clip 防焦点滚动（ZCode project-sidebar
             :224-225,:242-246 同因），横向溢出靠文本截断处理 */}
         <div className="relative min-h-0 flex-1 overflow-clip">
           <div className="h-full overflow-x-hidden overflow-y-auto">
-            <div className="flex flex-col gap-3 pb-3">
-              {treeViewMode === "projects" ? (
-                <ProjectsView
-                  conversationPage={conversationPage}
-                  menu={api}
-                  viewMenuOpen={viewMenuOpen}
-                  onToggleViewMenu={toggleViewMenu}
-                />
-              ) : (
-                <SessionsView menu={api} />
-              )}
+            <div className="relative isolate flex flex-col gap-3 pb-3">
+              <SessionSelection scope={scope} />
+              <ArchiveMotionContext.Provider value={archiveMotion}>
+                {treeViewMode === "projects" ? (
+                  <ProjectsView
+                    conversationPage={conversationPage}
+                    menu={api}
+                    viewMenuOpen={viewMenuOpen}
+                    onToggleViewMenu={toggleViewMenu}
+                  />
+                ) : (
+                  <div className="px-3">
+                    <TreeSection
+                      title="最近会话"
+                      action={
+                        <TreeViewSwitchButton
+                          viewMenuOpen={viewMenuOpen}
+                          onToggleViewMenu={toggleViewMenu}
+                        />
+                      }
+                    >
+                      <SessionsView menu={api} />
+                    </TreeSection>
+                  </div>
+                )}
+              </ArchiveMotionContext.Provider>
             </div>
           </div>
         </div>

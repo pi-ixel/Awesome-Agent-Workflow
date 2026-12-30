@@ -10,6 +10,7 @@ pub mod intervention;
 pub mod journal;
 pub mod package;
 pub mod process_identity;
+pub mod project_path;
 pub(crate) mod process_group;
 pub mod prompt;
 pub mod python_process;

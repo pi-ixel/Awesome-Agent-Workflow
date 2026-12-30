@@ -1,4 +1,4 @@
-pub mod action;
+pub(crate) mod agent_browser;
 pub mod confirmation;
 pub mod data;
 pub mod diagnostics;
@@ -7,22 +7,28 @@ pub mod download;
 pub mod enhancements;
 pub mod evidence;
 pub mod host;
+mod popup;
 pub mod identity;
 pub mod mcp;
 pub mod model;
-pub mod native_dialog;
+pub mod native_glass;
 pub mod outcome;
+pub mod preview;
 pub mod runtime;
 pub mod restore;
 pub mod security;
 pub mod tool;
 #[cfg(windows)]
-mod profile;
+pub(crate) mod profile;
+#[cfg(windows)]
+pub(crate) mod w3_session;
 #[cfg(windows)]
 mod webview2;
 #[cfg(all(windows, feature = "webview2-profile-ci"))]
 pub mod bench;
 
+#[cfg(test)]
+mod native_glass_tests;
 #[cfg(test)]
 mod tests;
 #[cfg(test)]

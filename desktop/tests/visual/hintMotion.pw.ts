@@ -229,3 +229,38 @@ test("prefers-reduced-motion shows the final number without fading or shifting d
   await page.getByRole("button", { name: "关闭统计" }).click();
   await expect(card).toHaveCount(0);
 });
+
+test("窄栏中每轮用量的点击和悬停共享同一张可见的统计卡", async ({ page }) => {
+  await page.setViewportSize({ width: 320, height: 540 });
+  await page.goto(fixture);
+  const badge = page.getByRole("button", { name: /用量/ });
+  await badge.hover();
+  const card = page.locator(
+    '[id="' + (await badge.getAttribute("aria-describedby")) + '"]',
+  );
+  await expect(card).toHaveAttribute("data-hint-unfold-from", "bottom");
+  await expect(card).toContainText("17,996 tok");
+  await expect(card).toContainText("98.9%");
+  const before = await card.innerText();
+  await badge.click();
+  await expect(card).toBeVisible();
+  expect(await card.innerText()).toBe(before);
+  const rect = await card.boundingBox();
+  expect(rect!.x).toBeGreaterThanOrEqual(0);
+  expect(rect!.x + rect!.width).toBeLessThanOrEqual(320);
+  expect(rect!.y).toBeGreaterThanOrEqual(0);
+  await badge.press("Escape");
+  await expect(badge).not.toHaveAttribute("aria-describedby");
+  await page.mouse.move(0, 0);
+  await badge.evaluate((el) => {
+    const parent = el.parentElement!.parentElement!;
+    parent.style.top = "8px";
+    parent.style.bottom = "auto";
+  });
+  await badge.hover();
+  await expect(card).toHaveAttribute("data-hint-open", "true");
+  await expect(card).toHaveAttribute("data-hint-unfold-from", "top");
+  await expect
+    .poll(async () => (await card.boundingBox())?.y ?? -1)
+    .toBeGreaterThan(0);
+});

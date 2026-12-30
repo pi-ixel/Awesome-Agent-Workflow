@@ -1,4 +1,4 @@
-import type { AgentQuestion, EditPayload, PermissionOption } from "../../acpRuntime/types.ts";
+import type { AgentQuestion, EditPayload, PermissionOption } from "../../agentRuntime/types.ts";
 
 // ---------------------------------------------------------------------------
 // 领域形状（挂起项；wire 数据在 offer* 入口即定型）
@@ -8,7 +8,9 @@ import type { AgentQuestion, EditPayload, PermissionOption } from "../../acpRunt
 export interface PendingPermission {
   readonly kind: "permission";
   readonly stale?: boolean;
-  /** 内部管理 id（`permission:` + toolCallId）。 */
+  /** 请求标识可与工具调用标识不同。 */
+  readonly requestId?: string;
+  readonly dismissOptionId?: string;
   readonly id: string;
   readonly sessionId: string;
   readonly toolCallId: string;

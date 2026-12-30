@@ -53,7 +53,7 @@ it("shows a non-modal storage reminder and opens management only on request", as
     </>,
   );
 
-  await screen.findByText("存储超阈值");
+  await screen.findByText("诊断日志超限");
   expect(reader.storage).toHaveBeenCalledExactlyOnceWith({ action: "usage" });
   expect(screen.getByText("101.0/100 MiB")).toBeTruthy();
   expect(screen.queryByRole("dialog")).toBeNull();
@@ -62,7 +62,7 @@ it("shows a non-modal storage reminder and opens management only on request", as
   expect(work).toHaveBeenCalledOnce();
   fireEvent.click(screen.getByRole("button", { name: "管理" }));
   expect(openSettings).toHaveBeenCalledOnce();
-  expect(screen.queryByText("存储超阈值")).toBeNull();
+  expect(screen.queryByText("诊断日志超限")).toBeNull();
   firstRun.unmount();
 
   const reminderKey = "aaw-desktop/storage-reminders.v1";
@@ -70,7 +70,7 @@ it("shows a non-modal storage reminder and opens management only on request", as
   try {
     const restarted = createStorageSettings(reader, openSettings);
     render(<restarted.Monitor />);
-    await screen.findByText("存储超阈值");
+    await screen.findByText("诊断日志超限");
   } finally {
     localStorage.removeItem(reminderKey);
   }
@@ -95,9 +95,11 @@ it("polls for new over-limit storage with the settings page unopened", async () 
   const view = render(<Monitor />);
   try {
     await act(async () => vi.advanceTimersByTimeAsync(0));
-    expect(screen.queryByText("存储超阈值")).not.toBeInTheDocument();
-    await act(async () => vi.advanceTimersByTimeAsync(60_000));
-    expect(screen.getByText("存储超阈值")).toBeInTheDocument();
+    expect(screen.queryByText("诊断日志超限")).not.toBeInTheDocument();
+    await act(async () => vi.advanceTimersByTimeAsync(15 * 60_000 - 1));
+    expect(storage).toHaveBeenCalledTimes(1);
+    await act(async () => vi.advanceTimersByTimeAsync(1));
+    expect(screen.getByText("诊断日志超限")).toBeInTheDocument();
     expect(storage.mock.calls).toEqual([
       [{ action: "usage" }],
       [{ action: "usage" }],
@@ -142,11 +144,11 @@ it("clears the storage reminder when cleanup completes without waiting for polli
   } as unknown as DiagnosticsReader;
   const { Monitor } = createStorageSettings(reader, vi.fn());
   render(<Monitor />);
-  await screen.findByText("存储超阈值");
+  await screen.findByText("诊断日志超限");
 
   bytes = 0;
   notifyCleaned?.();
-  await waitFor(() => expect(screen.queryByText("存储超阈值")).toBeNull());
+  await waitFor(() => expect(screen.queryByText("诊断日志超限")).toBeNull());
 });
 
 it("groups settings, edits one conversation threshold, and keeps separate cleanup controls", async () => {
@@ -361,9 +363,11 @@ it("shows the current storage path and schedules a folder picked by the user", a
       pick,
     );
     render(<Settings />);
-    const path = screen.getByLabelText<HTMLInputElement>("数据存储路径");
+    // 查询限定在「存储位置」卡内，避免与下方存储明细里的同名控件混淆。
+    const card = within(screen.getByLabelText("存储位置"));
+    const path = card.getByLabelText<HTMLInputElement>("数据存储路径");
     await waitFor(() => expect(path.value).toBe(currentPath));
-    const choose = screen.getByRole("button", { name: "选择文件夹" });
+    const choose = card.getByRole("button", { name: "选择文件夹" });
     fireEvent.click(choose);
     fireEvent.click(choose);
     expect(pick).toHaveBeenCalledOnce();
@@ -373,7 +377,7 @@ it("shows the current storage path and schedules a folder picked by the user", a
     expect(path.value).toBe(currentPath);
     fireEvent.click(choose);
     await waitFor(() => expect(path.value).toBe("D:\\Storage"));
-    fireEvent.click(screen.getByRole("button", { name: "保存" }));
+    fireEvent.click(card.getByRole("button", { name: "保存" }));
     await screen.findByText("重启后迁移到 " + pendingPath);
     expect(path.value).toBe(currentPath);
     expect(request).toHaveBeenCalledWith("storage_location_schedule", {

@@ -1,12 +1,12 @@
 //! Windows 主窗口的未读徽标。计数由工作台提供，随任务栏按钮重建恢复。
 
 #[tauri::command]
-pub fn set_taskbar_unread(window: tauri::WebviewWindow, count: u32) -> Result<(), String> {
+pub fn set_taskbar_unread(window: crate::caller_window::CallerWindow, count: u32) -> Result<(), String> {
     if window.label() != "main" {
         return Ok(());
     }
     #[cfg(windows)]
-    native::set_count(window, count)?;
+    native::set_count(&window, count)?;
     #[cfg(not(windows))]
     let _ = count;
     Ok(())
@@ -18,7 +18,7 @@ pub use native::install;
 #[cfg(windows)]
 mod native {
     use std::cell::Cell;
-    use tauri::WebviewWindow;
+    use tauri::{WebviewWindow, Window};
     use windows::Win32::Foundation::{COLORREF, E_FAIL, HWND, LPARAM, LRESULT, RECT, WPARAM};
     use windows::Win32::Graphics::Gdi::{
         ANTIALIASED_QUALITY, BI_RGB, BITMAPINFO, BITMAPINFOHEADER, CLIP_DEFAULT_PRECIS,
@@ -58,7 +58,7 @@ mod native {
         Ok(())
     }
 
-    pub fn set_count(window: WebviewWindow, count: u32) -> Result<(), String> {
+    pub fn set_count(window: &Window, count: u32) -> Result<(), String> {
         let owner = window.clone();
         window
             .run_on_main_thread(move || {

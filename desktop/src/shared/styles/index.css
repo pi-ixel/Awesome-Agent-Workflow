@@ -1,4 +1,5 @@
-@import "tailwindcss";
+/* 只从界面代码里收集类名；默认会扫描整个目录，把文档、原型和 Rust 源码也算进去。范围见下方 @source。 */
+@import "tailwindcss" source(none);
 /* highlight.js 提供基础排版，语法颜色由共享主题变量控制。 */
 @import "highlight.js/styles/github-dark.css";
 /* streamdown 渲染基座与 KaTeX 公式样式(ZCode 同款接线;KaTeX 缺 CSS 会
@@ -8,10 +9,136 @@
 @import "./radii.css";
 /* Tailwind 扫描 streamdown 产物里的类名(data-streamdown 结构使用工具类) */
 @source "../../../node_modules/streamdown/dist";
+@source "../../../index.html";
+@source "../../../src";
+@source "../../../tests/visual";
+
+@import "./glass.css";
 
 /* 浮层的共享阴影。 */
 @theme inline {
   --shadow-floating: var(--shadow-md);
+}
+
+@utility keyboard-focus-marker {
+  outline: none;
+
+  &:not([data-pointer-return]) {
+    /* 用半透明内阴影铺满控件，保留原有选中底色、圆角和外阴影。 */
+    --keyboard-focus-fill: color-mix(in srgb, var(--keyboard-focus-color, currentColor) var(--keyboard-focus-strength, 16%), transparent);
+    @apply inset-shadow-[0_0_0_100vmax_var(--keyboard-focus-fill)];
+  }
+
+  @media (forced-colors: active) {
+    outline: 1px solid Highlight;
+    outline-offset: -1px;
+  }
+}
+
+/* Compact ToggleSwitch motion inspired by UI Moments (guanmo-ai, MIT). */
+.ink-switch-track {
+  position: relative;
+  display: block;
+  flex-shrink: 0;
+  inline-size: calc(32 * var(--ui-icon-unit));
+  --ink-switch-height: calc(18 * var(--ui-icon-unit));
+  --ink-switch-gap: calc(2 * var(--ui-icon-unit));
+  --ink-switch-knob-size: calc(var(--ink-switch-height) - 2 * var(--ink-switch-gap));
+  --ink-switch-knob-shadow: 0 0 2px color-mix(in oklab, var(--color-overlay-shade) 12%, transparent);
+  block-size: var(--ink-switch-height);
+  @supports (block-size: round(nearest, 1px, 1px)) {
+    /* 先取整上下留白，再从轨道高度推导圆钮尺寸。 */
+    --ink-switch-height: round(nearest, calc(18 * var(--ui-icon-unit)), var(--ink-switch-pixel, 1px));
+    --ink-switch-gap: round(nearest, calc(2 * var(--ui-icon-unit)), var(--ink-switch-pixel, 1px));
+    /* 带 var() 的 round() 在旧内核里算出来才失效，不会退回上面的宽度，必须留在这个判断里。 */
+    inline-size: round(nearest, calc(32 * var(--ui-icon-unit)), var(--ink-switch-pixel, 1px));
+  }
+  --ink-switch-off: color-mix(in oklab, var(--color-ink) 30%, transparent);
+  --ink-switch-on: var(--color-ink);
+  background: var(--ink-switch-off);
+  isolation: isolate;
+  overflow: hidden;
+}
+.ink-switch-fill {
+  position: absolute;
+  inset: 0;
+  z-index: -1;
+  background: var(--color-ink);
+  clip-path: circle(0 at 27.38% 50%);
+}
+.ink-switch-knob {
+  position: absolute;
+  inset-block-start: var(--ink-switch-gap);
+  inset-inline-start: var(--ui-icon-unit);
+  inline-size: var(--ink-switch-knob-size);
+  block-size: var(--ink-switch-knob-size);
+  background: var(--color-base);
+  box-shadow: var(--ink-switch-knob-shadow);
+  transition: inset-inline-start 520ms cubic-bezier(.3, 1.45, .5, 1);
+}
+.ink-switch-track[data-checked="true"] {
+  background: var(--ink-switch-on);
+}
+.ink-switch-track[data-checked="true"] .ink-switch-knob {
+  inset-inline-start: calc(100% - var(--ink-switch-knob-size) - var(--ui-icon-unit));
+}
+.ink-switch-dot {
+  position: absolute;
+  inset: 33.333%;
+  background: var(--color-ink);
+  transition: scale 420ms cubic-bezier(.3, 1.45, .5, 1) 260ms;
+}
+.ink-switch-track[data-checked="true"] .ink-switch-dot {
+  scale: 0;
+  transition-delay: 0ms;
+  transition-duration: 220ms;
+}
+.ink-switch-drop {
+  position: absolute;
+  inset-block-start: 50%;
+  inset-inline-start: 27.38%;
+  inline-size: calc(2 * var(--ui-icon-unit));
+  block-size: calc(2 * var(--ui-icon-unit));
+  transform: translate(-50%, -50%);
+  background: var(--color-ink);
+  opacity: 0;
+}
+@media (hover: hover) and (pointer: fine) {
+  label:has(input:not(:disabled, [aria-busy="true"])):hover > .ink-switch-track .ink-switch-knob {
+    box-shadow: var(--ink-switch-knob-shadow), 0 0 0 calc(1.5 * var(--ui-icon-unit)) color-mix(in oklab, var(--color-ink) 14%, transparent);
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .ink-switch-dot,
+  .ink-switch-knob {
+    transition: none;
+  }
+}
+@media (forced-colors: active) {
+  .ink-switch-track {
+    --ink-switch-on: Highlight;
+    forced-color-adjust: none;
+    outline: 1px solid ButtonText;
+    outline-offset: -1px;
+  }
+  .ink-switch-fill,
+  .ink-switch-dot,
+  .ink-switch-drop,
+  .ink-switch-knob {
+    forced-color-adjust: none;
+  }
+  .ink-switch-fill {
+    background: Highlight;
+  }
+  .ink-switch-knob {
+    background: ButtonText;
+  }
+  .ink-switch-dot {
+    background: ButtonFace;
+  }
+  .ink-switch-track[data-checked="true"] .ink-switch-knob {
+    background: HighlightText;
+  }
 }
 
 [data-icon-hover-button][data-icon-button-size] {
@@ -53,10 +180,120 @@
 }
 
 @layer components {
+  /* 未声明预设的实体按钮也有安全间距。业务已指定的工具类优先。 */
+  .action-default-size {
+    @apply px-3 py-1.5 text-ui-sm;
+  }
+
+  [data-action-button] {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    gap: 0.25rem;
+    text-align: center;
+  }
+
+  [data-action-button][data-action-align="start"] {
+    justify-content: flex-start;
+    text-align: start;
+  }
+
+  [data-action-button="compact"] {
+    border-width: 1px;
+    border-color: transparent;
+  }
+
+  [data-action-button] > svg {
+    flex-shrink: 0;
+  }
+
+  .ui-control-label {
+    /* 中文回退字体的笔画像素略高于行盒中心。 */
+    position: relative;
+    inset-block-start: 0.5px;
+  }
+
+  .action-button-label {
+    min-width: 0;
+    /* 命令文字不继承说明小字；较大的按钮规格仍保留自身字号。 */
+    font-size: max(var(--text-ui-sm), 1em);
+  }
+
+  .action-button-label[data-overflow="truncate"] {
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+
+  .action-button-label[data-overflow="wrap"] {
+    overflow-wrap: anywhere;
+    text-align: start;
+    white-space: normal;
+  }
+
   [data-icon-hover-button] {
     display: inline-grid;
     place-items: center;
     flex-shrink: 0;
+  }
+
+  /* 导航和项目树共用一张底色，唯一的分隔线贴着工作区。 */
+  html:not(.theme-glass) .workspace-sidebar {
+    background-image: linear-gradient(108deg, var(--color-sidebar-start), var(--color-sidebar-middle) 58%, var(--color-sidebar-end));
+  }
+  .workspace-sidebar {
+    border-inline-end: 1px solid var(--color-border);
+  }
+  .workspace-rail[data-expanded="false"] [data-rail-account] .action-button-label {
+    display: none;
+  }
+
+  /* 外层判断溢出，只让内部文字渐隐。旧版内核仍按单行省略号显示。 */
+  @supports (container-type: scroll-state) {
+    [data-overflow="fade"] {
+      container-type: scroll-state;
+    }
+    [data-overflow="fade"] > span {
+      display: block;
+    }
+    @container scroll-state(scrollable: right) {
+      [data-overflow="fade"] > span {
+        mask-image: linear-gradient(to right, currentColor max(0px, 100% - 2em), transparent);
+      }
+    }
+  }
+
+  .workspace-sidebar-toggle {
+    background-color: color-mix(in srgb, var(--color-sidebar), var(--color-base) 25%);
+    border: 1px solid var(--color-border);
+    border-bottom-color: var(--color-line-strong);
+    box-shadow: 0 1px 2px var(--color-hover), 0 3px 5px var(--color-hover);
+    color: var(--color-ink-subtle);
+  }
+  /* 每一行画自己的弧线，最后一个子节点自然收口。 */
+  .project-session-list {
+    padding-inline-start: calc(1.375rem + var(--ui-icon-unit) * 8);
+  }
+  .project-session-list > li {
+    position: relative;
+  }
+  .project-session-list > li::before,
+  .project-session-list > li:not(:last-child)::after {
+    content: "";
+    position: absolute;
+    pointer-events: none;
+    inset-inline-start: -0.75rem;
+    top: -0.125rem;
+    border-inline-start: 1px solid var(--color-line-strong);
+  }
+  .project-session-list > li::before {
+    width: 0.75rem;
+    height: calc(0.125rem + 0.9375rem);
+    border-bottom: 1px solid var(--color-line-strong);
+    border-end-start-radius: var(--radius-control);
+  }
+  .project-session-list > li:not(:last-child)::after {
+    bottom: 0;
   }
 
   .sidebar-account-avatar {
@@ -91,7 +328,7 @@
   }
 
   @media (prefers-reduced-motion: no-preference) {
-    [data-icon-hover-button]:focus-visible:not(:disabled):not([aria-disabled="true"]) > .icon-hover-glyph {
+    [data-icon-hover-button]:focus-visible:not([data-pointer-return], :disabled, [aria-disabled="true"]) > .icon-hover-glyph {
       translate: var(--icon-hover-x) var(--icon-hover-y);
       scale: var(--icon-hover-scale);
     }
@@ -205,6 +442,12 @@ html.theme-warm {
 .conversation-scroll {
   scrollbar-width: auto;
 }
+/* 滚动范围按 CSS 像素取整，文字合成还会按设备像素取整。Windows 每 25% 一档，
+   4px 在各档都对应整数个设备像素。仅把整列不足 4px 的余量留在顶部，保持末行基线。 */
+.conversation-turns {
+  block-size: calc-size(auto, round(up, size, 4px));
+  align-content: end;
+}
 @media (prefers-reduced-motion: no-preference) {
   .conversation-scroll {
     transition: --conversation-thumb-opacity 100ms ease-out;
@@ -229,7 +472,8 @@ html.theme-warm {
   background: color-mix(in srgb, var(--color-line-strong) var(--conversation-thumb-opacity), transparent);
   background-clip: padding-box;
 }
-.conversation-scroll::-webkit-scrollbar-button {
+.conversation-scroll::-webkit-scrollbar-button,
+.composer-editor textarea::-webkit-scrollbar-button {
   display: none;
   width: 0;
   height: 0;
@@ -284,12 +528,9 @@ html.theme-warm {
  * 无需任何 JS 参与或双份样式。
  *
  * 默认值 = 暗夜（对齐 ZCode Zai dark：chrome 同底 #161616，卡片 #2b2b2b
- * 浮起，白 10% 描边分隔）；浅色 = Zai light 同源（#f8f8f8 底 + #f0f0f0
- * 侧栏 + 白卡片）。
+ * 浮起，白 10% 描边分隔）；浅色用白色内容区、浅灰侧栏和白色卡片。
  * 语义分层：
- * - base：内容区底 / sidebar：左列（窄栏 + 项目树，取 Zai 的
- *   background-win-alt：暗色比内容亮一档 #2b2b2b、浅色比内容深一档
- *   #ececee——两主题方向相反，以 ZCode 实测截图为准）/
+ * - base：内容区底 / sidebar：左列（窄栏 + 项目树，暗色 #2b2b2b、浅色 #f6f6f7）/
  *   surface：面板与卡片 / raised：浮起元素（输入框、chip）与行悬停
  * - line / line-strong：描边两级（对应原 neutral 系 800 与 700 / 600）
  * - ink·soft·mute·faint·ghost：文字五级（对应原 neutral 系 100 → 600）
@@ -372,13 +613,20 @@ html.theme-warm {
      与运行时渲染不一致，实测截图：暗色侧栏 #2b2b2b 与输入框/卡片同调，
      内容区 #161616；侧栏比内容亮一档，靠 1px 白 10% 描边分隔） */
   --color-base: #161616; /* 内容区底：Zai dark background */
+  --color-sidebar-start: #2b2a29;
+  --color-sidebar-middle: #28292c;
+  --color-sidebar-end: #26282d;
   --color-sidebar: #2b2b2b; /* 左列：Zai dark background-win-alt（实测 ZCode 暗色侧栏 = 输入框色） */
   --color-surface: #2b2b2b; /* 卡片 / 面板 / 输入卡：Zai dark card */
+  --color-surface-subtle: var(--color-surface); /* 无边框的行内确认和只读状态 */
+  --color-content-inset: var(--color-base); /* 面板内的输出区和日志 */
   --color-raised: #363636; /* 浮起元素 / 行悬停：Zai dark menu-hover / secondary */
+  --color-inline-code: var(--color-raised);
 
   /* 暗夜常态边框统一使用输入框的柔和线色；焦点使用独立颜色。 */
   --color-line: #484848;
   --color-line-strong: #484848;
+  --color-line-muted: #6c6c6c;
   --color-control-line: #484848;
   --color-dialog-line: #484848;
   --color-focus-ring: #ababab;
@@ -390,6 +638,9 @@ html.theme-warm {
   --color-file-database: #c96442;
   --color-file-docker: #de5241;
   --color-file-document: #8a8f98;
+  --color-file-executable: #7988e5;
+  --color-file-archive: #bc8a39;
+  --color-file-text: #6996ad;
   --color-file-eslint: #8372d6;
   --color-file-gemfile: #d55953;
   --color-file-git: #f05133;
@@ -399,21 +650,23 @@ html.theme-warm {
   --color-file-java: #b1731b;
   --color-file-javascript: #d4a017;
   --color-file-jest: #b16f79;
-  --color-file-json: #bf9c00;
+  --color-file-json: #9975cf;
   --color-file-makefile: #6a9e58;
   --color-file-markdown: #4099ff;
   --color-file-nodejs-alt: #528f4d;
   --color-file-npm: #d45a59;
-  --color-file-pdf: #e44a4a;
+  --color-file-pdf: #ef6172;
+  --color-file-excel: #43a76b;
   --color-file-php: #7a7eb1;
   --color-file-powerpoint: #d6593c;
+  --color-file-filled-mark: #ffffff;
   --color-file-prettier: #b96bc6;
   --color-file-python: #5186b2;
   --color-file-react: #2f9ee0;
   --color-file-rust: #c76540;
   --color-file-snapcraft: #5a9e6f;
   --color-file-storybook: #db4d7b;
-  --color-file-svg: #a071c9;
+  --color-file-svg: #2aab91;
   --color-file-table: #4d8f6c;
   --color-file-typescript: #4484cb;
   --color-file-video: #e06c75;
@@ -446,10 +699,13 @@ html.theme-warm {
 
   /* 选中行 / 激活页签底：Zai 的 selected = 白 10%（中性，无色相） */
   --color-selected: rgb(255 255 255 / 0.1);
+  --color-tab-selected: var(--color-selected);
 
   /* 文本层级使用清晰可读的暗色前景。 */
   --color-ink: #d4d4d4; /* 主文字（neutral-300） */
-  --color-ink-soft: #c2c2c2; /* 次级 */
+  --color-markdown-body: var(--color-ink-soft);
+  --color-conversation-process: #767676;
+  --color-ink-soft: #c2c2c2;
   --color-ink-mute: #b0b0b0; /* 弱化 */
   --color-ink-faint: #ababab; /* 辅助 */
   --color-ink-ghost: #ababab; /* 占位 */
@@ -502,10 +758,12 @@ html.theme-warm {
      同 success/diff-added-foreground 族 :780/:794） */
   --color-brand: #ffffff;
   --color-foreground-inverse: #000000;
-  --color-conversation-send: #8aadd2;
-  --color-conversation-send-ink: #142236;
-  --color-conversation-send-peak: #b6cee8;
-  --color-conversation-send-glow: #84aedb;
+  --color-conversation-send: #875cdb;
+  --color-conversation-send-ink: #ffffff;
+  --color-conversation-send-peak: #b69beb;
+  --color-conversation-send-glow: #996ce4;
+  --color-conversation-send-muted: rgb(151 115 218 / 32%);
+  --color-conversation-arrow-muted: #c8affc;
   --color-conversation-user: #405e7b;
 
   /* diff 行配色（ZCode lightweight-diff-preview.tsx:73-111 公式原值；
@@ -566,7 +824,7 @@ html.theme-warm {
 
   /* ZCode SubAgent type-name colors (dark: 300, light: 700). */
   --color-subagent-yellow: #fcd34d;
-  --color-session-star: #FFCD24;
+  --color-session-star: #edb963;
   --color-session-star-outline: currentColor;
   --color-subagent-red: #fda4af;
   --color-subagent-orange: #fdba74;
@@ -641,18 +899,56 @@ html.theme-warm {
 }
 
 /**
- * 浅色主题（对齐 ZCode 的 Zai 浅色主题：#f8f8f8 底 + #f0f0f0 侧栏 +
- * 纯白卡片 + 黑 10% 描边；根元素挂 `theme-warm` 类即生效，类名沿用
- * 历史叫法）。
+ * 浅色主题由根元素的 `theme-warm` 类启用。
  */
-html.theme-warm {
-  --color-base: #f8f8f8; /* 内容区底：Zai light background */
-  --color-sidebar: #ececee; /* 左列：Zai light background-win-alt（实测 ZCode 浅色侧栏） */
-  --color-surface: #ffffff; /* 卡片 / 面板：Zai light card */
-  --color-raised: #dcdcdc; /* 浮起元素 / 行悬停（随窄栏档位下移，保持悬停可辨） */
+:root {
+  --color-voice-cyan: #37cbed;
+  --color-voice-blue: #5994ff;
+  --color-voice-violet: #9861ff;
+  --color-voice-lilac: #b46af2;
+  --color-voice-indigo: #688bff;
+  --color-voice-sky: #32d4ef;
+  --color-voice-record: #36495f;
+  --color-voice-bars: #add3ff;
+  --voice-strength: 0.35;
+  --voice-brightness: 0.82;
+  --color-flowchart-ink: #e3e9f3;
+  --color-flowchart-muted: #a8b6ca;
+  --color-flowchart-line: #8698b0;
+  --color-flowchart-node: #252f3e;
+  --color-flowchart-stage: #202a37;
+  --color-flowchart-border: #5b7390;
+  --color-flowchart-amber: #f7be62;
+  --color-flowchart-pass: #6edba4;
+  --color-flowchart-fail: #ff929b; /* 次级 */
+  --color-pet-kb-body: #3e3852;
+  --color-pet-kb-edge: #211d2d;
+  --color-pet-kb-stroke: #5e557a;
+  --color-pet-kb-key: #82789e;
+  --color-pet-kb-key-shadow: #282336;
+  --color-pet-kb-accent: #a67ef5;
+  --color-pet-kb-accent-alt: #a67ef5;
+  --color-pet-kb-hit: #e4d2ff;
+  --color-pet-fx-tick: #d2b8ff;
+  --color-pet-fx-star: #e6d2ff;
+  --color-pet-fx-glow: #a278f8;
+}
 
-  --color-line: #e3e3e3; /* 常规描边（黑 10% 叠加等效） */
+html.theme-warm {
+  --color-base: #ffffff; /* 内容区底 */
+  --color-sidebar-start: #fbfaf8;
+  --color-sidebar-middle: #f8f8fa;
+  --color-sidebar-end: #f6f7fb;
+  --color-sidebar: #f6f6f7; /* 左列：图标栏和项目树 */
+  --color-surface: #ffffff; /* 卡片 / 面板：Zai light card */
+  --color-surface-subtle: var(--color-sidebar);
+  --color-content-inset: var(--color-surface-subtle);
+  --color-raised: #dcdcdc; /* 浮起元素 / 行悬停（随窄栏档位下移，保持悬停可辨） */
+  --color-inline-code: #f1f1f3;
+
+  --color-line: #e4e4e7; /* 常规描边 */
   --color-line-strong: #d3d3d3; /* 强描边 / hover（黑 15%） */
+  --color-line-muted: #c7c7c7;
   --color-control-line: #e3e3e3;
   --color-dialog-line: #d3d3d3;
   --color-focus-ring: #737373;
@@ -664,6 +960,9 @@ html.theme-warm {
   --color-file-database: #bf5f3f;
   --color-file-docker: #d94a38;
   --color-file-document: #777b83;
+  --color-file-executable: #515fca;
+  --color-file-archive: #a27122;
+  --color-file-text: #507991;
   --color-file-eslint: #4b32c3;
   --color-file-gemfile: #cc342d;
   --color-file-git: #d8492e;
@@ -673,12 +972,13 @@ html.theme-warm {
   --color-file-java: #a96d18;
   --color-file-javascript: #9b7511;
   --color-file-jest: #99424f;
-  --color-file-json: #937800;
+  --color-file-json: #8060bd;
   --color-file-makefile: #5a864b;
   --color-file-markdown: #347ccf;
   --color-file-nodejs-alt: #43853d;
   --color-file-npm: #cb3837;
-  --color-file-pdf: #e03131;
+  --color-file-pdf: #be2c3d;
+  --color-file-excel: #147643;
   --color-file-php: #7377ad;
   --color-file-powerpoint: #d24726;
   --color-file-prettier: #a660b2;
@@ -687,12 +987,12 @@ html.theme-warm {
   --color-file-rust: #c1542b;
   --color-file-snapcraft: #4c865e;
   --color-file-storybook: #d74373;
-  --color-file-svg: #9368b9;
+  --color-file-svg: #138875;
   --color-file-table: #1e7145;
   --color-file-typescript: #3178c6;
   --color-file-video: #be5c63;
   --color-file-vitest: #628517;
-  --color-file-word: #2b569a;
+  --color-file-word: #225bb2;
   --color-file-yarn: #2883ac;
   --color-code-text: #24292e;
   --color-code-keyword: #b0303c;
@@ -723,12 +1023,22 @@ html.theme-warm {
   --usage-heatmap-3: color-mix(in oklab, #0b7fff 58%, var(--color-surface));
   --usage-heatmap-4: color-mix(in oklab, #0066dd 82%, var(--color-surface));
 
-  --color-selected: rgb(
-    13 13 13 / 0.05
-  ); /* 选中行 / 激活页签（Zai selected） */
+  --color-selected: #ebebee; /* 选中行 */
+  --color-tab-selected: #f1f1f4;
 
   --color-ink: #262626; /* 主文字（neutral-800，Zai light foreground） */
+  --color-markdown-body: #334155;
+  --color-conversation-process: #929292;
   --color-ink-soft: #525252;
+  --color-flowchart-ink: #25344b;
+  --color-flowchart-muted: #485d77;
+  --color-flowchart-line: #62768e;
+  --color-flowchart-node: #ffffff;
+  --color-flowchart-stage: #edf3fa;
+  --color-flowchart-border: #91a7bf;
+  --color-flowchart-amber: #a66212;
+  --color-flowchart-pass: #16744a;
+  --color-flowchart-fail: #ba3650;
   --color-ink-mute: #565656;
   --color-ink-faint: #606060;
   --color-ink-ghost: #616161;
@@ -750,17 +1060,14 @@ html.theme-warm {
   --color-tooltip-tag: #e6e6e6;
   --color-tooltip-tag-ink: #5c5c5c;
 
-  /* 行悬停 5% 洗色（zai-light --color-hover styles.css:533） */
-  --color-hover: rgb(13 13 13 / 0.05);
+  --color-hover: rgb(13 13 13 / 0.025);
 
   /* 右栏遮罩（与暗夜同值，出处见暗色块注释） */
   --color-scrim: rgb(0 0 0 / 0.25);
   --color-overlay-shade: #000;
   --color-media-ink: #fff;
 
-  /* 行悬停（ZCode bg-surface-hover，zai-light styles.css:539——此前缺失，
-     浅色主题会错用暗色 10% 白，必修） */
-  --color-surface-hover: rgba(13, 13, 13, 0.05);
+  --color-surface-hover: var(--color-hover);
 
   /* 右键/下拉菜单容器（zai-light :595） */
   --color-menu: #ffffff;
@@ -780,10 +1087,12 @@ html.theme-warm {
      text-foreground-inverse（zai-light #ffffff，styles.css:614） */
   --color-brand: #000000;
   --color-foreground-inverse: #ffffff;
-  --color-conversation-send: #3b526e;
-  --color-conversation-send-ink: #faf8f3;
-  --color-conversation-send-peak: #b6cee8;
-  --color-conversation-send-glow: #84aedb;
+  --color-voice-record: #e2edfa;
+  --color-voice-bars: #395e89;
+  --voice-strength: 0.24;
+  --voice-brightness: 1;
+  --color-conversation-send-muted: #e9dff9;
+  --color-conversation-arrow-muted: #946cce;
   --color-conversation-user: #eaeff4;
 
   /* diff 行配色（同暗夜公式：lightweight-diff-preview.tsx:73-111；
@@ -836,8 +1145,8 @@ html.theme-warm {
   --color-accent-ink-strong: #0b7fff;
 
   --color-subagent-yellow: #b45309;
-  --color-session-star: #FFCD24;
-  --color-session-star-outline: #9C6500;
+  --color-session-star: #c27b16;
+  --color-session-star-outline: #be7712;
   --color-subagent-red: #be123c;
   --color-subagent-orange: #c2410c;
   --color-subagent-green: #047857;
@@ -857,6 +1166,18 @@ html.theme-warm {
   --color-usage-meter-track: #f1f2f3;
   --color-usage-meter-fill: #a8caff;
   --color-usage-meter-ink: #4d535c;
+
+  --color-pet-kb-body: #484058;
+  --color-pet-kb-edge: #2f293c;
+  --color-pet-kb-stroke: #352e44;
+  --color-pet-kb-key: #f5f3fa;
+  --color-pet-kb-key-shadow: #c7bddb;
+  --color-pet-kb-accent: #956ce8;
+  --color-pet-kb-accent-alt: #956ce8;
+  --color-pet-kb-hit: #b794f6;
+  --color-pet-fx-tick: #7c4dd6;
+  --color-pet-fx-star: #875cdb;
+  --color-pet-fx-glow: #956ce8;
 
   /* 与暗色块同名 token 的浅色值（出处见暗色块注释） */
   --color-border: rgb(13 13 13 / 0.1); /* ZCode zai-light styles.css:531 */
@@ -1038,7 +1359,7 @@ body::before {
  * - .press：主操作钮的按压反馈（缩小 3% 即回弹）；
  * - .lift：chips / 卡片的悬停浮起（上移 1px + 海拔阴影）；
  * - .chip-in / .toast-in / .modal-in：入场节奏（空态 chips 逐个错峰、
- *   toast 右滑入、模态缩放落定）。
+ *   toast 顶部滑入、模态缩放落定）。
  */
 .press {
   transition: transform 80ms ease;
@@ -1070,14 +1391,31 @@ body::before {
   animation: chip-in 220ms ease-out backwards;
 }
 
+/* 归档有独立的撤销窗口；全局提示出现时保留操作空间。 */
+body:has([data-toast-host]) .archive-notice {
+  top: auto;
+  bottom: 1rem;
+}
+[data-feedback-tone] > div {
+  border-color: color-mix(in srgb, var(--feedback-tint, var(--color-ink)) 23%, var(--color-base));
+  padding: 12px 14px;
+  background-color: color-mix(in srgb, var(--feedback-tint, transparent) 6%, var(--color-base));
+}
+[data-feedback-tone="danger"] { --feedback-tint: var(--color-danger-ink); }
+[data-feedback-tone="warn"] { --feedback-tint: var(--color-warn-ink); }
+[data-feedback-tone="ok"] { --feedback-tint: var(--color-ok-ink); }
+html.theme-glass [data-feedback-tone] > div {
+  background-color: color-mix(in srgb, color-mix(in srgb, var(--feedback-tint, transparent) 8%, var(--color-base)) 88%, transparent);
+  backdrop-filter: blur(22px);
+}
 @keyframes toast-in {
   from {
     opacity: 0;
-    transform: translateX(10px);
+    transform: translateY(-10px);
   }
   to {
     opacity: 1;
-    transform: translateX(0);
+    transform: translateY(0);
   }
 }
 .toast-in {
@@ -1202,8 +1540,32 @@ body::before {
   }
 }
 
-/* 轮次相位「思考中 / 生成中」——ZCode animated-gradient-text 原样移植：
-   4s 一轮，前半程亮带扫过、后半程静止（非连续往返），节奏对齐 ZCode。 */
+/* 只给过程行着色，原始输入、输出、Diff 和助手回复保留阅读配色。 */
+.turn-process-row {
+  color: var(--color-conversation-process);
+}
+.turn-process-row:is(:hover, :focus-within) .action-plus {
+  color: var(--color-diff-added);
+}
+.turn-process-row:is(:hover, :focus-within) .action-minus {
+  color: var(--color-diff-removed);
+}
+.turn-process-row:is(:hover, :focus-visible) {
+  color: var(--color-markdown-body);
+}
+
+/* 从组标题开始，单行明细中心相距 36px。展开的内容按实际高度占位。 */
+.turn-work-details {
+  --work-row-gap: max(0px, 36px - 1lh);
+  margin-top: var(--work-row-gap);
+  row-gap: var(--work-row-gap);
+}
+/* 消除相邻明细间的行内基线留白，保留末行与下方正文的原有间隔。 */
+.turn-work-details > [data-item-kind]:not(:last-child) > .turn-process-row {
+  vertical-align: top;
+}
+
+/* 4 秒一轮，前两秒扫过，后两秒静止。 */
 @keyframes turn-status-shimmer {
   0% {
     background-position: 100% 0;
@@ -1237,10 +1599,87 @@ body::before {
   transform: translateZ(0);
   backface-visibility: hidden;
 }
-@media (prefers-reduced-motion: reduce) {
+/* 光带只占渐变中间 20%，起止点完全在文字之外。用行前景作底色，
+   悬停和键盘聚焦时图标与文字同步变色，无需复制文字或更新组件。 */
+.turn-process-row .turn-status-shimmer {
+  color: inherit;
+  background-image: linear-gradient(
+    90deg,
+    currentColor 40%,
+    color-mix(in srgb, var(--turn-status-shimmer-strong) 32%, currentColor) 44%,
+    var(--turn-status-shimmer-strong) 48.5%,
+    var(--turn-status-shimmer-strong) 51.5%,
+    color-mix(in srgb, var(--turn-status-shimmer-strong) 32%, currentColor) 56%,
+    currentColor 60%
+  );
+  background-size: 250% 100%;
+}
+@media (prefers-reduced-motion: reduce), (forced-colors: active) {
+  .turn-process-row .turn-status-shimmer,
   .turn-status-shimmer {
     animation: none;
+    background: none;
+    color: inherit;
+    -webkit-text-fill-color: currentColor;
+    will-change: auto;
   }
+}
+
+/* 内描边不占布局空间，玻璃模式由 glass.css 接管。 */
+.composer-card {
+  /* 以会话实际高度为准，留出消息区域和卡片下方的间距。 */
+  max-height: clamp(7rem, 100cqh - 160px - 1rem, 340px);
+  box-shadow:
+    inset 0 0 0 1px var(--color-line),
+    0 1px 5px color-mix(in srgb, var(--color-overlay-shade) 6%, transparent);
+}
+
+/* 附件和操作区按内容占位，正文先收缩至两行，再由附件区独立滚动。 */
+.composer-card,
+.composer-compact {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  grid-template-rows: auto 1fr auto;
+}
+.composer-compact {
+  /* 给消息留出 160px，极小时至少保留两行和底栏。 */
+  max-height: clamp(7rem, var(--float-pane, 496px) - 160px, 336px);
+}
+.composer-editor {
+  min-height: calc(2 * var(--composer-line-height) + 12px);
+}
+.composer-editor textarea {
+  field-sizing: content;
+  /* 文字保留卡片内距，滚动条紧靠右边框。 */
+  padding-inline-end: calc(var(--composer-inline-inset) - 2px);
+  scrollbar-width: auto;
+  scrollbar-color: auto;
+}
+[data-chat-input] textarea[data-scrolled] {
+  mask-image: linear-gradient(to bottom, color-mix(in srgb, currentColor 30%, transparent), currentColor 0.75em);
+}
+
+.composer-reference-slot {
+  display: grid;
+  grid-template-rows: 0fr;
+}
+.composer-reference-slot[data-open="true"] {
+  grid-template-rows: 1fr;
+}
+@media (prefers-reduced-motion: no-preference) {
+  .composer-reference-slot[data-open="true"] {
+    transition: grid-template-rows 200ms ease-in-out;
+  }
+}
+
+[data-file-drag-preview][data-joined] {
+  border-color: transparent;
+  box-shadow: none;
+}
+
+[data-file-drag-over="native"] {
+  outline: 2px solid var(--color-accent-ink);
+  outline-offset: -2px;
 }
 
 /* 完整视图 floating surface（模型 a）：对话收成右下角浮窗输入条时，
@@ -1249,26 +1688,6 @@ body::before {
   display: none !important;
 }
 
-/* 空会话草稿态 hero（ZCode ConversationDraftEmptyState 式）：大 logo 水印
-   垫底、底部渐隐；暗色直接呈现白线稿，暖白 invert 沉黑线（透明底素材）。 */
-.draft-greeting-hero {
-  position: relative;
-}
-.draft-greeting-hero {
-  /* 水印=hero 自身背景层（背景不存在绘制剔除问题）：透明度预烘进素材
-     alpha，完整呈现不裁切。min-height 给完整 logo 留画布（背景置顶），
-     品牌行+问候沉到画布底部、不遮挡 logo（用户定稿：字在下、图完整）。 */
-  min-height: min(calc(416 * var(--ui-icon-unit)), 72vh);
-  justify-content: flex-end;
-  padding-bottom: 4px;
-  background-image: url("../assets/aaw-logo-mark.png");
-  background-repeat: no-repeat;
-  background-position: center top;
-  background-size: min(100%, calc(400 * var(--ui-icon-unit)), 65vh) auto;
-}
-html.theme-warm .draft-greeting-hero {
-  background-image: url("../assets/aaw-logo-mark-light.png");
-}
 .draft-greeting-brand {
   position: relative;
   z-index: 10;
@@ -1290,9 +1709,11 @@ html.theme-warm .draft-greeting-hero {
   color: var(--color-ink);
   font-size: var(--draft-greeting-font-size, var(--text-ui-settings-title-lg));
   line-height: 1.2;
+  overflow-wrap: anywhere;
 }
 .draft-greeting-measure {
   position: absolute;
+  inline-size: max-content;
   visibility: hidden;
   pointer-events: none;
   white-space: nowrap;
@@ -1375,6 +1796,8 @@ html:not(.theme-warm) :is(button, input, textarea, select, [role="combobox"])[cl
   --color-avatar-violet: #c8bff0;
   --color-avatar-blue: #9acde2;
   --color-annotation-sky: #77c9ed;
+  --color-capability-edge: #66bcff;
+  --color-capability-sheen: rgb(255 255 255 / 9%);
   --color-annotation-violet: #ab8aee;
   --color-annotation-pink: #eb99c2;
   --color-annotation-gold: #eac57f;
@@ -1383,6 +1806,37 @@ html:not(.theme-warm) :is(button, input, textarea, select, [role="combobox"])[cl
   --color-brand-halo-violet: rgb(168 85 247 / 13%);
   --color-brand-logo-shadow: rgb(124 58 237 / 12%);
   --color-brand-immersive-shadow: rgb(124 58 237 / 22%);
+}
+
+/* 工具面板（plugins/tools）的图标色调。
+   这些值原本是 tools.css 里的固定色：工具行首字图标、管理页的大图标、
+   预览框底色三处各一套紫/橙/蓝。固定值在暖白主题下不会跟着变，所以先
+   把它们收成有名字的变量——要分主题时只改这一处，不必翻遍 tools.css。 */
+:root {
+  --color-tools-symbol-bg: #6573d51a;
+  --color-tools-symbol-ink: #8b9cf2;
+  --color-tools-tone-1-bg: #9670ce1f;
+  --color-tools-tone-1-ink: #bd9de9;
+  --color-tools-tone-2-bg: #cf89501f;
+  --color-tools-tone-2-ink: #dcaa7c;
+  --color-tools-tone-3-bg: #4f97b41f;
+  --color-tools-tone-3-ink: #8fc7dc;
+  --color-tools-icon-ink: #97a8f7;
+  --color-tools-icon-bg: #7284cf1f;
+  --color-tools-icon-border: #7284cf33;
+  --color-tools-icon-1-bg: #9670ce24;
+  --color-tools-icon-1-ink: #c7abea;
+  --color-tools-icon-1-border: #9670ce3d;
+  --color-tools-icon-2-bg: #cf895024;
+  --color-tools-icon-2-ink: #e0b48c;
+  --color-tools-icon-2-border: #cf89503d;
+  --color-tools-icon-3-bg: #4f97b424;
+  --color-tools-icon-3-ink: #9acfe2;
+  --color-tools-icon-3-border: #4f97b43d;
+  --color-tools-preview-bg: #171c24;
+  /* 预览页「安装」按钮坐在 --color-info 的实底上，两套主题都要白字，
+     所以不并入 --color-foreground-inverse（那份在暗色主题是黑字）。 */
+  --color-tools-install-ink: #ffffff;
 }
 
 /* 工作流画布表面、描边与阴影，由根元素主题统一提供。 */
@@ -1455,4 +1909,43 @@ html.theme-warm {
 
 :root.theme-transitioning::view-transition-new(root) {
   z-index: 9999;
+}
+
+/* 选中底色独立合成，行和标签本身不参与位移。 */
+.selection-slide {
+  position: absolute;
+  z-index: -1;
+  border-radius: var(--radius-control);
+  pointer-events: none;
+  transform-origin: top left;
+}
+[data-selection-sliding] {
+  background-color: transparent !important;
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  [data-work-playing] {
+    contain: strict;
+    isolation: isolate;
+  }
+  [data-work-playing] > svg {
+    opacity: 0;
+  }
+  [data-work-playing]::after {
+    content: "";
+    position: absolute;
+    inset: 0 auto 0 0;
+    width: 1000%;
+    height: 1000%;
+    background: currentColor;
+    mask: var(--work-sheet) 0 0 / 100% 100% no-repeat;
+    transform: translate3d(0, 0, 0);
+    animation: var(--work-animation) 1.666667s steps(1, end) infinite;
+  }
+}
+
+.composer-card .bg-conversation-send:disabled:not([aria-busy="true"]) {
+  background-color: var(--color-conversation-send-muted);
+  color: var(--color-conversation-arrow-muted);
+  opacity: 1;
 }

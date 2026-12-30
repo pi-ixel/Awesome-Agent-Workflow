@@ -12,7 +12,7 @@ import { registerTestWorkflow } from "../../helpers/workflowWorkbench.ts";
 import { bindTestLayout, useRightPanelStore, useWorkbenchUiStore } from "../../helpers/layout.ts";
 /**
  * 右栏标签系统 UI 测试：溢出算法边界、搜索评分序、tab 触发器交互
- * （中键关闭不换激活、× 显隐、右键菜单三项与 disabled）、总览浮层、
+ * （中键关闭不换激活、× 显隐、右键菜单与禁用状态）、总览浮层、
  * 新标签页行可用性、完整视图三态 data 标记与 collapse 自动退出。
  */
 import { act, fireEvent, render, screen, waitFor } from "@testing-library/react";
@@ -176,6 +176,85 @@ describe("标签条与总览", () => {
   afterEach(() => {
     documents.dispose();
     fixture.dispose();
+  });
+  function openFileMenu(path = "D:/a/src/one.ts") {
+    presetPanel({ tabs: [fileTab(path), fileTab("D:/a/two.ts")], active: "file:d:/a/two.ts" });
+    render(<PanelTabStrip project="D:/a" visible />, { wrapper: fixture.Wrapper });
+    fireEvent.contextMenu(screen.getByRole("tab", { name: /one.ts/ }));
+    return within(screen.getByRole("menu", { name: "标签菜单" }));
+  }
+
+  it("文件标签菜单定位被右键的非活动文件", () => {
+    const reveal = vi.spyOn(documents, "openInFileManager").mockResolvedValue(undefined);
+    const menu = openFileMenu();
+    fireEvent.click(menu.getByRole("menuitem", { name: /^在.+中显示$/ }));
+    expect(reveal).toHaveBeenCalledWith("D:/a/src/one.ts", "reveal");
+    expect(screen.getByRole("tab", { name: /two.ts/ })).toHaveAttribute("aria-selected", "true");
+  });
+
+  it.each([
+    ["复制绝对路径", "D:/a/src/one.ts"],
+    ["复制相对路径", "src/one.ts"],
+  ])("文件标签菜单%s保留被右键文件的目录", (label, expected) => {
+    const writeText = vi.fn().mockResolvedValue(undefined);
+    const previous = Object.getOwnPropertyDescriptor(navigator, "clipboard");
+    Object.defineProperty(navigator, "clipboard", { configurable: true, value: { writeText } });
+    try {
+      fireEvent.click(openFileMenu().getByRole("menuitem", { name: label }));
+      expect(writeText).toHaveBeenCalledWith(expected);
+    } finally {
+      if (previous) Object.defineProperty(navigator, "clipboard", previous);
+      else Reflect.deleteProperty(navigator, "clipboard");
+    }
+  });
+  it("文件标签菜单按文件树顺序分组，没有输入框时禁用添加", () => {
+    const menu = openFileMenu();
+    expect(menu.getAllByRole("menuitem").map(item => item.textContent)).toEqual([
+      "关闭标签", "关闭其他标签", "关闭所有标签", expect.stringMatching(/^在.+中显示$/),
+      "复制绝对路径", "复制相对路径", "添加到对话框",
+    ]);
+    expect(menu.getAllByRole("separator")).toHaveLength(2);
+    expect(menu.getByRole("menuitem", { name: "添加到对话框" })).toBeDisabled();
+  });
+  it("文件标签菜单把右键文件引用交给可见对话框", () => {
+    const { container } = render(<div data-workspace-file-drop="" />);
+    const composer = container.firstElementChild!;
+    vi.spyOn(composer, "getClientRects").mockReturnValue([new DOMRect()] as unknown as DOMRectList);
+    const received = vi.fn();
+    composer.addEventListener("drop", event => {
+      received(JSON.parse((event as DragEvent).dataTransfer!.getData("application/x-aaw-workspace-file")));
+    });
+    vi.stubGlobal("DataTransfer", class extends Map<string, string> {
+      setData(type: string, value: string) { this.set(type, value); }
+      getData(type: string) { return this.get(type) ?? ""; }
+    });
+    vi.stubGlobal("DragEvent", class extends Event {
+      constructor(type: string, init: DragEventInit) {
+        super(type, init);
+        Object.assign(this, { dataTransfer: init.dataTransfer });
+      }
+    });
+    try {
+      fireEvent.click(openFileMenu().getByRole("menuitem", { name: "添加到对话框" }));
+      expect(received).toHaveBeenCalledWith({ type: "file", path: "D:/a/src/one.ts", name: "one.ts" });
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  });
+  it("文件标签菜单不向目录标签追加文件操作", () => {
+    const directory = { ...fileTab("D:/a/src"), id: "directory:d:/a/src", kind: "directory" };
+    presetPanel({ tabs: [directory], active: directory.id });
+    render(<PanelTabStrip project="D:/a" visible />, { wrapper: fixture.Wrapper });
+    fireEvent.contextMenu(screen.getByRole("tab", { name: /src/ }));
+    const menu = within(screen.getByRole("menu", { name: "标签菜单" }));
+    expect(menu.getAllByRole("menuitem").map(item => item.textContent))
+      .toEqual(["关闭标签", "关闭其他标签", "关闭所有标签"]);
+  });
+
+  it("文件标签菜单对远程文件隐藏系统定位，对项目外路径禁用相对复制", () => {
+    const menu = openFileMenu("//aaw-remote/host/src/one.ts");
+    expect(menu.queryByRole("menuitem", { name: /^在.+中显示$/ })).toBeNull();
+    expect(menu.getByRole("menuitem", { name: "复制相对路径" })).toBeDisabled();
   });
   it("中键：click 阶段守卫不激活、auxclick 阶段关闭且激活 tab 不变", () => {
     presetPanel({
@@ -390,17 +469,22 @@ describe("标签条与总览", () => {
   it("完整视图开关：进入写 side-pane 固定态、退出清空", () => {
     presetPanel({ tabs: [], active: "" });
     render(<PanelTabStrip project="D:/a" visible />, { wrapper: fixture.Wrapper });
-    const toggle = screen.getByTestId("full-view-toggle");
-    expect(toggle).toHaveAttribute("aria-pressed", "false");
-    fireEvent.click(toggle);
+    const toggle = () => screen.getByTestId("full-view-toggle");
+    expect(toggle()).toHaveAttribute("aria-pressed", "false");
+    act(() => toggle().focus());
+    fireEvent.click(toggle());
     expect(
       useRightPanelStore.getState().projects["d:/a"]?.fullView,
     ).toMatchObject({ surface: "side-pane", floating: "collapsed" });
-    expect(toggle).toHaveAttribute("aria-pressed", "true");
-    fireEvent.click(toggle);
+    expect(toggle()).toHaveAttribute("aria-pressed", "true");
+    expect(toggle()).toHaveTextContent("退出全屏视图");
+    expect(toggle()).toHaveFocus();
+    fireEvent.click(toggle());
     expect(
       useRightPanelStore.getState().projects["d:/a"]?.fullView,
     ).toBeUndefined();
+    expect(toggle()).toHaveAttribute("aria-pressed", "false");
+    expect(toggle()).toHaveFocus();
   });
 });
 
@@ -669,7 +753,7 @@ describe("完整视图宿主", () => {
     act(() => useRightPanelStore.getState().fullViewOpen("D:/a", "side-pane"));
     expect(host()).toHaveAttribute("data-side-pane-full-view-host", "floating");
     expect(host()).toHaveAttribute("data-floating", "collapsed");
-    expect(host()).toHaveAttribute("data-header-visible", "false");
+    expect(screen.getByTestId("full-view-header")).not.toBeVisible();
     // expanded → 抽屉操作栏可见（最小化钮在场）
     act(() =>
       useRightPanelStore.getState().fullViewPatch("D:/a", {
@@ -693,7 +777,7 @@ describe("完整视图宿主", () => {
     );
     expect(host()).toHaveAttribute("data-floating", "minimized");
     const bubble = screen.getByTestId("full-view-bubble");
-    fireEvent.keyDown(bubble, { key: "Enter" });
+    fireEvent.click(bubble);
     expect(
       useRightPanelStore.getState().projects["d:/a"]?.fullView,
     ).toMatchObject({ floating: "collapsed" });

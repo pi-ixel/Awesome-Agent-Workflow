@@ -223,6 +223,28 @@ it("unregisters a notification subscription that arrives during Host unload", as
   }
 });
 
+it("publishes the native tool Agent responder through the installed Host plugin", async () => {
+  vi.stubGlobal("__TAURI_INTERNALS__", {});
+  const native = vi.mocked(tauriCore.invoke).mockResolvedValueOnce(true);
+  const root = new Context();
+  try {
+    await root.plugin(hostPlugin);
+    const responder = root.host.toolAgent;
+    expect(responder).toBeDefined();
+    await expect(responder?.reply("request", { cursor: 0 }, null)).resolves.toBe(
+      true,
+    );
+    expect(native).toHaveBeenCalledWith("tools_agent_reply", {
+      requestId: "request",
+      value: { cursor: 0 },
+      error: null,
+    });
+  } finally {
+    await root.fiber.dispose();
+    vi.unstubAllGlobals();
+  }
+});
+
 it("routes web links and file manager actions through the current Host", async () => {
   vi.stubGlobal("__TAURI_INTERNALS__", {});
   const browserOpen = vi.spyOn(window, "open").mockReturnValue(null);

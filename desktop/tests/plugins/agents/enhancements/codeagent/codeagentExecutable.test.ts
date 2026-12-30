@@ -5,7 +5,10 @@ import type {
   AgentSettingsData,
 } from "../../../../../src/plugins/agents/configuration/types.ts";
 import { codeAgentAdapter } from "../../../../../src/plugins/agents/enhancements/codeagent/adapter.ts";
-import { probe, probeExecutable } from "../../../../../src/plugins/agents/enhancements/codeagent/settings.ts";
+import {
+  probe,
+  probeExecutable,
+} from "../../../../../src/plugins/agents/enhancements/codeagent/settings.ts";
 import {
   prepareCodeAgentLaunch,
   resolveCodeAgentExecutable,
@@ -48,9 +51,12 @@ it("复现 issue 273 的 Windows 反斜杠路径，启动时选择同目录 cmd 
   ]);
   await probe(access, host);
   expect(access.getAgentSettings("codeagent").executablePath).toBe(original);
-  expect(codeAgentAdapter.executableConfiguration!(access, { commands: host, signal: new AbortController().signal }).detectedPath).toBe(
-    original + ".cmd",
-  );
+  expect(
+    codeAgentAdapter.executableConfiguration!(access, {
+      commands: host,
+      signal: new AbortController().signal,
+    }).detectedPath,
+  ).toBe(original + ".cmd");
 });
 
 it.each([".exe", ".cmd", ".bat"])(
@@ -78,6 +84,31 @@ it.each([".exe", ".cmd", ".bat"])(
     });
   },
 );
+
+it("SDK 启动和编辑不做 ACP 路径预检，ACP 仍单独扫描并保留自己的结果", async () => {
+  const host = createDemoHost();
+  host.addDir("G:/tools");
+  await host.writeTextFile("G:/tools/codeagent.cmd", "cmd");
+  const run = vi.spyOn(host, "runCommand");
+  const exists = vi.spyOn(host, "pathExists");
+  const access = {
+    ...settings("G:/tools/codeagent.cmd"),
+    codeagentRuntime: "sdk",
+  };
+  const context = { commands: host, signal: new AbortController().signal };
+  const row = (mode: "acp" | "sdk") =>
+    codeAgentAdapter.executableConfiguration!(access, context, mode);
+  await codeAgentAdapter.initializeConfiguration!(access, context);
+  row("sdk").setValue("G:/SDK/codeagent.bat");
+  await row("sdk").probe();
+  expect(run).not.toHaveBeenCalled();
+  expect(exists).not.toHaveBeenCalled();
+  expect(row("sdk").error).toBeUndefined();
+  await row("acp").probe();
+  expect(row("acp").detectedPath).toBe("G:/tools/codeagent.cmd");
+  expect(row("sdk").detectedPath).toBeUndefined();
+  expect(row("sdk").value).toBe("G:/SDK/codeagent.bat");
+});
 
 it("Windows 只有无扩展名脚本时不将其作为检测结果或交给启动层", async () => {
   const host = createDemoHost();
@@ -147,7 +178,12 @@ it("自动扫描仅展示检测结果，不持久化路径或改变默认启动�
   const access = settings();
   await probe(access, host);
   expect(access.save).not.toHaveBeenCalled();
-  expect(codeAgentAdapter.executableConfiguration!(access, { commands: host, signal: new AbortController().signal })).toMatchObject({
+  expect(
+    codeAgentAdapter.executableConfiguration!(access, {
+      commands: host,
+      signal: new AbortController().signal,
+    }),
+  ).toMatchObject({
     value: "",
     detectedPath: "G:/tools/codeagent.cmd",
     probing: false,
@@ -158,9 +194,10 @@ it("自动扫描仅展示检测结果，不持久化路径或改变默认启动�
       executablePath: codeAgentAdapter.configuredExecutable!(access, {}),
     }).command,
   ).toEqual(["codeagent", "acp"]);
-  codeAgentAdapter.executableConfiguration!(access, { commands: host, signal: new AbortController().signal }).setValue(
-    "G:/tools/codeagent.cmd",
-  );
+  codeAgentAdapter.executableConfiguration!(access, {
+    commands: host,
+    signal: new AbortController().signal,
+  }).setValue("G:/tools/codeagent.cmd");
   expect(access.getAgentSettings("codeagent").executablePath).toBe(
     "G:/tools/codeagent.cmd",
   );
@@ -177,9 +214,12 @@ it("显式路径失效时保留配置并报错，不静默改用另一套 PATH �
   });
   const access = settings("G:/old/codeagent.exe");
   await probe(access, host);
-  expect(codeAgentAdapter.executableConfiguration!(access, { commands: host, signal: new AbortController().signal }).error).toContain(
-    "路径不存在",
-  );
+  expect(
+    codeAgentAdapter.executableConfiguration!(access, {
+      commands: host,
+      signal: new AbortController().signal,
+    }).error,
+  ).toContain("路径不存在");
   expect(access.getAgentSettings("codeagent").executablePath).toBe(
     "G:/old/codeagent.exe",
   );
@@ -218,16 +258,20 @@ it("扫描期间手动编辑路径不会被迟到结果覆盖", async () => {
   vi.spyOn(host, "runCommand").mockImplementationOnce(() => pending);
   const access = settings();
   const work = probe(access, host);
-  codeAgentAdapter.executableConfiguration!(access, { commands: host, signal: new AbortController().signal }).setValue(
-    "G:/manual/other.exe",
-  );
+  codeAgentAdapter.executableConfiguration!(access, {
+    commands: host,
+    signal: new AbortController().signal,
+  }).setValue("G:/manual/other.exe");
   finish({ code: 0, stdout: "G:/tools/codeagent.exe", stderr: "" });
   await work;
   expect(access.getAgentSettings("codeagent").executablePath).toBe(
     "G:/manual/other.exe",
   );
   expect(
-    codeAgentAdapter.executableConfiguration!(access, { commands: host, signal: new AbortController().signal }).detectedPath,
+    codeAgentAdapter.executableConfiguration!(access, {
+      commands: host,
+      signal: new AbortController().signal,
+    }).detectedPath,
   ).toBeUndefined();
 });
 

@@ -4,8 +4,9 @@ mod preflight;
 use aaw_workflow_core::{
     ProcessOutput, Stage, Workflow,
     intervention::{InterventionRequest, apply_cleanup},
-    journal::{Journal, RunInfo, RunSnapshot},
+    journal::{DesktopRunOwner, Journal, RunInfo, RunSnapshot},
     package::Library,
+    project_path::same_project,
     python_process,
     source,
     remote_host::{HostFrame, HostFrameSink, RemoteHost},
@@ -189,6 +190,7 @@ fn run_links(db: &Journal, id: &str, project: &str, workflow: &Workflow, state: 
     let summary = run_value(id, workflow, state, &info);
     Ok(json!({
         "runId": id,
+        "desktopOwner": db.desktop_owner(id, project)?,
         "version": db.run_version(id)?,
         "workflowId": summary["workflowId"],
         "workflowName": workflow.graph.definition.name,
@@ -557,7 +559,11 @@ impl Service {
         }
         let id = Uuid::new_v4().to_string();
         let owner = Uuid::new_v4().to_string();
-        let snapshot = RunSnapshot { execution_hash: Some(config.execution_hash(&id)) };
+        let desktop_owner = if input["desktopOwner"].is_null() { None } else {
+            Some(serde_json::from_value::<DesktopRunOwner>(input["desktopOwner"].clone())
+                .map_err(|_| "INVALID_DESKTOP_RUN_OWNER")?)
+        };
+        let snapshot = RunSnapshot { execution_hash: Some(config.execution_hash(&id)), desktop_owner };
         let mut journal = self.open()?;
         journal.create_with_snapshot(&id, &project, &workflow, &snapshot)?;
         journal.set_run_info(&id, &title)?;
@@ -571,14 +577,27 @@ impl Service {
     fn resume(&self, input: &Value) -> Result<Value, String> {
         let id = string(input, "runId")?.to_owned();
         let project = string(input, "cwd")?.to_owned();
-        let journal = self.open()?;
+        let mut journal = self.open()?;
         let snapshot = journal.load_snapshot(&id, &project)?;
         let config = Self::config(input)?;
-        if snapshot.execution_hash.as_deref() != Some(config.execution_hash(&id).as_str()) {
-            return Err("RUNTIME_CONFIGURATION_CHANGED".into());
+        // 续跑只要求还是同一个 Agent，不比对启动命令（换安装位置、重新探测都会变）。
+        // 早先的运行没记下所属 Agent：已有节点会话、启动命令又对不上时，先由人确认。
+        if input["agentUnconfirmed"] == true
+            && snapshot.desktop_owner.is_none()
+            && snapshot.execution_hash.as_deref() != Some(config.execution_hash(&id).as_str())
+            && !journal.session_links(&id, &project)?.is_empty()
+        {
+            return Err("RUN_AGENT_UNCONFIRMED".into());
         }
         if journal.has_lease(&id, &project)? {
             return Err("RUN_ALREADY_CLAIMED".into());
+        }
+        if let Some(value) = input.get("desktopOwner") {
+            let owner: DesktopRunOwner = serde_json::from_value(value.clone())
+                .map_err(|_| "INVALID_DESKTOP_RUN_OWNER")?;
+            journal.assign_desktop_owner(&id, &project, owner)?;
+        } else if snapshot.desktop_owner.is_some() {
+            return Err("RUN_PROJECT_MISMATCH".into());
         }
         let owner = Uuid::new_v4().to_string();
         self.launch(id.clone(), project, owner, config, true)?;
@@ -606,6 +625,7 @@ impl Service {
         // runId 随信封携带——Desktop 应答帧按它路由回来。
         let run_id_for_frames = id.clone();
         let event_sink = self.sink.clone();
+        let session_scope = self.open()?.desktop_owner(&id, &project)?.map(|_| id.clone());
         let remote: Arc<RemoteHost> = Arc::new(RemoteHost::new(
             Box::new(move |line: &str| {
                 (event_sink)(
@@ -614,7 +634,7 @@ impl Service {
             }),
             self.host_response_timeout,
             self.board.clone(),
-        ));
+        ).with_run_scope(session_scope));
         // 应答帧路由：main 按 runId 解码后调 deliver（按关联 id 从
         // 登记表精确投递到等待中的请求；运行收尾移除）。
         let deliver: HostFrameSink = {
@@ -726,15 +746,30 @@ impl Service {
         });
         Ok(())
     }
-    fn session_tools(&self, project: &str, session_id: &str) -> Result<Value, String> {
+    fn session_tools(&self, project: &str, session_id: &str, args: &Value) -> Result<Value, String> {
         let journal = self.open()?;
-        let Some((run, actor)) = journal.session_actor(project, session_id)? else {
-            return Ok(Value::Null);
-        };
-        let (_, workflow) = journal.load(&run, project)?;
-        if workflow.stage == Stage::Completed {
-            return Ok(Value::Null);
+        let logical_project = args["desktopProject"].as_str();
+        let mut match_run = None;
+        let mut candidates = Vec::new();
+        for stored in journal.project_spellings(project)? {
+            for (run, actor) in journal.session_actors(&stored, session_id)? {
+                candidates.push((run, actor, stored.clone()));
+            }
         }
+        for (run, actor, project) in candidates {
+            if let Some(logical_project) = logical_project {
+                let matches = match journal.desktop_owner(&run, &project)? {
+                    Some(owner) => same_project(&owner.project, logical_project) && args["agentId"].as_str() == Some(owner.agent_id.as_str()),
+                    None => args["allowLegacy"].as_bool().unwrap_or(false),
+                };
+                if !matches { continue; }
+            }
+            let (_, workflow) = journal.load(&run, &project)?;
+            if workflow.stage == Stage::Completed { continue; }
+            if match_run.is_some() { return Ok(Value::Null); }
+            match_run = Some((run, actor, project, workflow));
+        }
+        let Some((run, actor, project, workflow)) = match_run else { return Ok(Value::Null); };
         let exe = std::env::current_exe()
             .map_err(|_| "SERVICE_EXECUTABLE_UNAVAILABLE")?
             .to_string_lossy()
@@ -761,7 +796,7 @@ impl Service {
             .get_or_create(&run, &actor, || aaw_workflow_core::result_channel::ResultChannel::new(schema))?;
         let host = Arc::new(ServiceHost::new(
             run.clone(),
-            project.to_owned(),
+            project,
             String::new(),
             self.db.clone(),
             self.sink.clone(),
@@ -846,14 +881,14 @@ impl Service {
             })
             .collect();
         Ok(
-            json!({"version":db.run_version(id)?,"run":run_value(id,&workflow,state,&db.run_info(id)?),"catalog":Some(workflow.graph.definition.catalog()),"execution":{"phase":workflow.graph.phase,"stack":workflow.graph.stack,"calls":workflow.graph.all_calls()},"active":active,"hasLease":db.has_lease(id,project)?,"retries":retries,"nodes":nodes,"actors":actors.into_values().collect::<Vec<_>>(),"checkpoints":db.checkpoints(id,project)?,"gates":workflow.gates(),"autoConfirm":workflow.auto_confirm,"interventions":db.interventions(id,project)?,"artifacts":artifacts}),
+            json!({"version":db.run_version(id)?,"desktopOwner":db.desktop_owner(id,project)?,"run":run_value(id,&workflow,state,&db.run_info(id)?),"catalog":Some(workflow.graph.definition.catalog()),"execution":{"phase":workflow.graph.phase,"stack":workflow.graph.stack,"calls":workflow.graph.all_calls()},"active":active,"hasLease":db.has_lease(id,project)?,"retries":retries,"nodes":nodes,"actors":actors.into_values().collect::<Vec<_>>(),"checkpoints":db.checkpoints(id,project)?,"gates":workflow.gates(),"autoConfirm":workflow.auto_confirm,"interventions":db.interventions(id,project)?,"artifacts":artifacts}),
         )
     }
     fn links(&self, project: &str) -> Result<Value, String> {
         let db = self.open()?;
         let mut runs = Vec::new();
-        for (id, workflow) in db.list_runs(project)? {
-            runs.push(run_links(&db, &id, project, &workflow, activity(&self.active, &id)?)?);
+        for (id, project, workflow) in db.list_runs_in_folder(project)? {
+            runs.push(run_links(&db, &id, &project, &workflow, activity(&self.active, &id)?)?);
         }
         Ok(json!(runs))
     }
@@ -947,7 +982,28 @@ impl Service {
         released?;
         Ok(Value::Null)
     }
+    /// 针对某次运行的请求：目录只是写法不同（大小写、斜杠）时，换成记录里的写法，
+    /// 后面的查询与执行都用同一份。
+    fn with_stored_folder(&self, args: &Value) -> Result<Option<Value>, String> {
+        let (Some(id), Some(cwd)) = (args["runId"].as_str(), args["cwd"].as_str()) else { return Ok(None) };
+        let stored = match self.open()?.project_for_run(id) {
+            Ok(stored) => stored,
+            Err(error) if error == "RUN_NOT_FOUND" => return Ok(None),
+            Err(error) => return Err(error),
+        };
+        if stored == cwd || !same_project(&stored, cwd) { return Ok(None); }
+        let mut args = args.clone();
+        args["cwd"] = json!(stored);
+        Ok(Some(args))
+    }
     fn dispatch(&self, method: &str, args: &Value) -> Result<Value, String> {
+        let restored = self.with_stored_folder(args)?;
+        let args = restored.as_ref().unwrap_or(args);
+        if let (Some(id), Some(cwd), Some(project)) = (args["runId"].as_str(), args["cwd"].as_str(), args["desktopProject"].as_str()) {
+            if self.open()?.desktop_owner(id, cwd)?.is_some_and(|owner| !same_project(&owner.project, project)) {
+                return Err("RUN_PROJECT_MISMATCH".into());
+            }
+        }
         match method {
             "ping" => Ok(json!({"protocol":1,"engine":"rust"})),
             "workflows" => Ok(json!(self.library.list())),
@@ -1005,9 +1061,12 @@ impl Service {
                 let project = string(args, "cwd")?;
                 let db = self.open()?;
                 let mut runs = Vec::new();
-                for (id, w) in db.list_runs(project)? {
+                for (id, project, w) in db.list_runs_in_folder(project)? {
                     let mut run = run_value(&id, &w, activity(&self.active, &id)?, &db.run_info(&id)?);
                     run["version"] = json!(db.run_version(&id)?);
+                    run["desktopOwner"] = json!(db.desktop_owner(&id, &project)?);
+                    run["sessionIds"] = json!(db.session_links(&id, &project)?.into_iter().map(|link| link.session_id)
+                        .chain(db.unclaimed_entry_session(&id, &project)?).collect::<Vec<_>>());
                     runs.push(run);
                 }
                 Ok(json!(runs))
@@ -1019,6 +1078,9 @@ impl Service {
                 for (id, project, w) in db.list_all_runs()? {
                     let mut run = run_value(&id, &w, activity(&self.active, &id)?, &db.run_info(&id)?);
                     run["project"] = json!(project);
+                    run["desktopOwner"] = json!(db.desktop_owner(&id, &project)?);
+                    run["sessionIds"] = json!(db.session_links(&id, &project)?.into_iter().map(|link| link.session_id)
+                        .chain(db.unclaimed_entry_session(&id, &project)?).collect::<Vec<_>>());
                     runs.push(run);
                 }
                 Ok(json!(runs))
@@ -1026,7 +1088,7 @@ impl Service {
             "snapshot" => self.snapshot(string(args, "runId")?, string(args, "cwd")?),
             // ADR 037：节点会话被（重新）打开时要装的结果工具。运行还没结束就给；
             // 停着的运行按这一步当前的动作新开或沿用结果通道。
-            "session-tools" => self.session_tools(string(args, "cwd")?, string(args, "sessionId")?),
+            "session-tools" => self.session_tools(string(args, "cwd")?, string(args, "sessionId")?, args),
             // ADR 036 运行管理：改标题、归档 / 取消归档、永久删除（只删已停下且没有占用的）。
             "run-rename" => self.open()?.rename_run(string(args, "runId")?, string(args, "cwd")?, string(args, "title")?).map(|_| Value::Null),
             "run-archive" => self
@@ -1048,7 +1110,7 @@ impl Service {
                 let exclude = args["exclude"].as_str().unwrap_or("");
                 let mut result = Vec::new();
                 for project in self.open()?.projects()? {
-                    if project == exclude {
+                    if same_project(&project, exclude) {
                         continue;
                     }
                     let runs = self.links(&project)?;
@@ -1065,11 +1127,13 @@ impl Service {
             // 记进轮次记录与推给等着的运行线程分开：记录跟着会话的登记走，运行停着也记。
             "session-state" => {
                 let session = string(args, "sessionId")?;
+                let run_id = args["runId"].as_str();
+                let board_key = run_id.map(|id| aaw_workflow_core::session_board::session_scope(id, session));
                 let state: SessionState = serde_json::from_value(args["state"].clone()).map_err(|_| "INVALID_ARGUMENT")?;
-                if !self.board.report(session, state.clone()) {
+                if !self.board.report(board_key.as_deref().unwrap_or(session), state.clone()) {
                     return Ok(json!(false));
                 }
-                aaw_workflow_core::service_host::record_session_state(&self.db, &self.sink, session, &state)?;
+                aaw_workflow_core::service_host::record_session_state(&self.db, &self.sink, run_id, session, &state)?;
                 Ok(json!(true))
             }
             "host-reset" => {
@@ -1120,6 +1184,11 @@ impl Service {
 
 fn main() -> Result<(), Box<dyn std::error::Error>> {
     let args: Vec<_> = std::env::args().collect();
+    match args.get(1).map(String::as_str) {
+        Some("--probe-authoring-mcp") => return aaw_workflow_core::authoring_mcp::serve(None).map_err(Into::into),
+        Some("--probe-result-mcp") => return aaw_workflow_core::result_channel::serve_mcp_inspection().map_err(|e| std::io::Error::other(e).into()),
+        _ => {}
+    }
     if args.get(1).map(String::as_str) == Some("--result-mcp") {
         let addr = args.get(2).ok_or("result channel address required")?;
         // The token rides the MCP server's env (ResultChannelOffer.stdio),
@@ -1132,7 +1201,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     // 编写工作流的 MCP 工具（ADR 036）：编辑会话里的 AI 用 check_workflow 自己检查草稿。
     if args.get(1).map(String::as_str) == Some("--authoring-mcp") {
         let dir = PathBuf::from(args.get(2).ok_or("用法：workflow_service --authoring-mcp <工作流目录>")?);
-        return aaw_workflow_core::authoring_mcp::serve(dir).map_err(Into::into);
+        return aaw_workflow_core::authoring_mcp::serve(Some(dir)).map_err(Into::into);
     }
     // 编译检查：`workflow_service check <工作流目录> [--emit]`。供作者与 AI
     // 在保存前核对源码；有错误时退出码为 1，`--emit` 输出编译产物。

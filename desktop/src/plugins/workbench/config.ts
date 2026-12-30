@@ -23,12 +23,13 @@ export const MAX_UI_FONT_SIZE_PX = 20;
 
 export const defaultAppearance: WorkbenchAppearancePreferences = {
   theme: "dark",
+  glassEnabled: false,
   language: "zh-CN",
   uiFontSize: DEFAULT_UI_FONT_SIZE_PX,
   fileTreePosition: "right",
 };
 
-export const appearanceFields = ["theme", "language", "uiFontSize", "fileTreePosition"] as const;
+export const appearanceFields = ["theme", "glassEnabled", "language", "uiFontSize", "fileTreePosition"] as const;
 
 export const FILE_TREE_POSITION_SETTING_ID = "settings-file-tree-position";
 

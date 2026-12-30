@@ -1,17 +1,14 @@
-import { TextLink } from "../../../shared/ui/TextLink.tsx";
-import { Callout } from "../../../shared/ui/Callout.tsx";
 import { fieldSurfaceClass } from "../../../shared/ui/inputStyles.ts";
 import { IconButton } from "../../../shared/ui/IconButton.tsx";
 import { projectConversationPageId, projectOverviewPageId } from "../workspace/pageIds.ts";
-import { useState } from "react";
-import type { ProjectViewProps, WorkbenchContributions } from "../../workbench/types.ts";
+import { useEffect, useReducer } from "react";
+import type { HeaderBannerProps, ProjectViewProps, WorkbenchContributions } from "../../workbench/types.ts";
 import { useSessionValue, useConversation } from "./bindings/conversationView.ts";
-import { useWorkspaceCommands, useWorkspaceService, useWorkspaceValue } from "./bindings/workspaceView.ts";
+import { useProjectName, useWorkspaceCommands, useWorkspaceService, useWorkspaceValue } from "./bindings/workspaceView.ts";
 import { useProjectNavigation, useProjectView } from "./bindings/projectView.tsx";
 import { SessionReconnect } from "../conversation/ui/ReconnectButton.tsx";
 import { pathKey } from "../../../shared/panelPaths.ts";
 import {
-  basenameOf,
   formatCopyablePath,
   formatWorkspacePathLabel,
 } from "../../../shared/workspaceText.ts";
@@ -21,6 +18,7 @@ import { useSessionRename } from "./useSessionRename.ts";
 import { sessionPinKey } from "../sessions/sessionPin.ts";
 import { hintTooltipProps } from "../../../shared/ui/controls/HintTooltip.tsx";
 import { ActionButton } from "../../../shared/ui/controls.tsx";
+import type { SessionTarget } from "../service.ts";
 import { ArrowLeftIcon, CopyIcon, EllipsisIcon, FolderGlyph, MessageCirclePlusIcon, PencilIcon } from "../../../shared/ui/icons.tsx";
 
 const BAR_BUTTON_CLASS =
@@ -74,8 +72,8 @@ function BackButton({
       aria-label="返回"
       className="flex shrink-0 items-center gap-1 px-1.5 py-1 text-xs"
       {...hint}
+      leadingIcon={<ArrowLeftIcon className="ui-icon-14" strokeWidth={2} />}
     >
-      <ArrowLeftIcon className="ui-icon-14" strokeWidth={2} />
       返回
     </ActionButton>
   );
@@ -86,11 +84,12 @@ function BackButton({
  *  承接路径信息，完整路径通过公共悬浮提示展示。 */
 function FolderButton({ path }: { readonly path: string }) {
   const showOverview = useProjectNavigation()?.showOverview;
+  const name = useProjectName(path);
   return (
     <IconButton
       type="button"
       data-testid="workspace-path"
-      aria-label={basenameOf(path)}
+      aria-label={name}
       placement="top"
       data-hint={formatWorkspacePathLabel(path)}
       onClick={() => {
@@ -100,6 +99,27 @@ function FolderButton({ path }: { readonly path: string }) {
     >
       <FolderGlyph isExpanded={false} className="ui-icon-16 text-ink-subtle" />
     </IconButton>
+  );
+}
+
+/** 会话是为哪件事开的（如 Supervisor 的事项）：点一下回到那件事。 */
+function OwnerButton({ session }: { readonly session: SessionTarget }) {
+  const sessions = useProjectView()?.project.sessions;
+  const [, refresh] = useReducer((count: number) => count + 1, 0);
+  useEffect(() => sessions?.subscribeSessionOwners?.(refresh), [sessions]);
+  const owner = sessions?.sessionOwner?.(session);
+  if (!owner) return null;
+  return (
+    <ActionButton
+      tone="ghost"
+      size="compact"
+      onClick={owner.open}
+      className="min-w-0 max-w-64 shrink"
+      {...hintTooltipProps(owner.hint)}
+      leadingIcon={<owner.Icon className="ui-icon-14 shrink-0" />}
+    >
+      {owner.title}
+    </ActionButton>
   );
 }
 
@@ -118,7 +138,9 @@ function SessionBar({ project: path }: { readonly project: string }) {
     .filter(([projectPath]) => pathKey(projectPath) === pathKey(path))
     .flatMap(([, sessions]) => sessions)
     .find((session) => session.id === displayedSessionId);
-  const title = entry?.title ?? "会话";
+  const origin = entry || !displayedSessionId || !agentKey ? undefined
+    : view?.project.sessions.sessionOrigin?.({ workspacePath: path, sessionId: displayedSessionId, agentKey });
+  const title = entry?.title ?? origin?.title ?? "会话";
   const rename = useSessionRename(
     sessionPinKey(path, displayedSessionId ?? "", agentKey),
     title,
@@ -137,12 +159,13 @@ function SessionBar({ project: path }: { readonly project: string }) {
       "more",
       "更多",
       [
-        {
+        // 有来处的会话用来处的标题，不在这里改名。
+        ...(origin ? [] : [{
           id: "rename",
           label: "重命名",
           icon: <PencilIcon className="ui-icon-16" />,
           onSelect: rename.start,
-        },
+        }]),
         {
           id: "copy-path",
           label: "复制路径",
@@ -162,6 +185,7 @@ function SessionBar({ project: path }: { readonly project: string }) {
 
   return (
     <>
+      {origin && <BackButton onClick={origin.back} title={`返回${origin.source}`} />}
       <FolderButton path={path} />
       {rename.renaming ? (
         <div className="flex min-w-0 flex-col">
@@ -182,8 +206,8 @@ function SessionBar({ project: path }: { readonly project: string }) {
       ) : (
         <h1
           data-testid="workspace-title"
-          data-hint={titleTooltip}
-          onDoubleClick={rename.start}
+          data-hint={origin ? title : titleTooltip}
+          onDoubleClick={origin ? undefined : rename.start}
           // ZCode WorkspaceHeaderSections.tsx:541-557：h1 本体只挂 min-w-12
           // （截断下限），省略号由内层 <span class="min-w-0 truncate"> 承载
           // ——text-overflow 不作用于 flex 容器，truncate 挂 h1 上不出省略号
@@ -191,6 +215,15 @@ function SessionBar({ project: path }: { readonly project: string }) {
         >
           <span className="min-w-0 truncate">{title}</span>
         </h1>
+      )}
+      {displayedSessionId && agentKey && (
+        <OwnerButton
+          session={{
+            workspacePath: path,
+            sessionId: displayedSessionId,
+            agentKey,
+          }}
+        />
       )}
       {/* Ellipsis 更多菜单（ZCode WorkspaceHeaderSections :566-580 同位） */}
       <IconButton
@@ -228,6 +261,7 @@ function SessionBar({ project: path }: { readonly project: string }) {
 
 /** 项目总览的标题区：返回 + 项目名 + 路径 + 关闭项目（次级）。 */
 function OverviewBar({ project: path }: { readonly project: string }) {
+  const name = useProjectName(path);
   const navigation = useProjectNavigation();
   const activePath = useWorkspaceValue((state) => state.activePath);
   const foregroundSession = useConversation()?.session;
@@ -255,7 +289,7 @@ function OverviewBar({ project: path }: { readonly project: string }) {
         title="返回（该项目有会话则回会话，否则回空态）"
       />
       <h2 className="min-w-0 truncate text-ui-base font-semibold text-ink">
-        {basenameOf(path)}
+        {name}
       </h2>
       <span
         className="min-w-0 truncate font-mono text-xs text-ink-faint"
@@ -279,47 +313,33 @@ function OverviewBar({ project: path }: { readonly project: string }) {
   );
 }
 
-/**
- * 连接失败横幅（P0-1）：lastConnectError 匹配当前项目时展示，destructive
- * 语义 token，带「打开设置」快捷入口；可关闭（仅收起本次提示，失败态
- * 由 store 管理）。连接态与总览态共用，向导 / 全屏页不显示。
- */
-function ConnectErrorBanner({ project: path }: { readonly project: string }) {
+/** 仅在当前项目可见时投递，离开或恢复后撤下。 */
+function ConnectErrorBanner({ project: path, feedback }: HeaderBannerProps) {
   const error = useWorkspaceValue((state) => state.lastConnectError);
+  const localFailure = useSessionValue(state =>
+    (state.isDraftPreparing && !!state.lastError) || !!state.connectionFailure || !!state.agentCrashed);
+  const activePath = useWorkspaceValue(state => state.activePath);
   const dismissConnectError = useWorkspaceCommands()?.dismissConnectError;
   const openSettings = useProjectNavigation()?.openSettings;
-  // 本次已关闭的提示（按 path + message 记忆，新错误仍会弹出）
-  const [dismissed, setDismissed] = useState<{
-    readonly path: string;
-    readonly message: string;
-  } | null>(null);
-
-  if (
-    error === null ||
-    error.path !== path ||
-    (dismissed !== null &&
-      dismissed.path === error.path &&
-      dismissed.message === error.message)
-  ) {
-    return null;
-  }
-  return (
-    <Callout
-      tone="danger"
-      title={`连接失败：${error.message}`}
-      className="mx-2 my-1"
-      dismissLabel="关闭错误提示"
-      onDismiss={() => {
-        setDismissed({ path: error.path, message: error.message });
-        dismissConnectError?.(path);
-      }}
-      actions={
-        <TextLink type="button" onClick={() => openSettings?.()}>
-          打开设置
-        </TextLink>
-      }
-    />
-  );
+  useEffect(() => {
+    if (!feedback || error?.path !== path || (activePath === path && localFailure)) return;
+    const key = "agent-connect:" + path;
+    const timeout = /timeout|timed out|超时/i.test(error.message);
+    const clear = () => dismissConnectError?.(path);
+    feedback.showToast({
+      dedupeKey: key,
+      variant: "danger",
+      message: timeout ? "Agent 连接超时" : "Agent 连接失败",
+      summary: timeout ? "请检查网络和代理设置后重试。" : /ENOENT|不存在|找不到|可执行文件路径/.test(error.message) ? "请检查设置中的 Agent 可执行路径。" : "请检查 Agent 设置，或展开详情查看原因。",
+      details: error.message,
+      dismissLabel: "关闭错误提示",
+      onDismiss: clear,
+      action: {label: "打开设置", run: () => {clear(); openSettings?.();}},
+    });
+    const item = feedback.toasts.getState().items.find(i => i.dedupeKey === key);
+    return () => {if (item) feedback.dismissToast(item.id);};
+  }, [error, path, feedback, dismissConnectError, openSettings, localFailure, activePath]);
+  return null;
 }
 
 export const projectHeaders: readonly WorkbenchContributions["headers"][] = [

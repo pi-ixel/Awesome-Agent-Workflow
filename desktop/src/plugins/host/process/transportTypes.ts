@@ -49,7 +49,7 @@ export interface AcpTransport {
 
   /**
    * 强制终止：Windows 上 `taskkill /PID <pid> /T /F`（单杀父进程会留下
-   * 孤儿子进程，见 Python 参考实现 `_terminate_process_tree`），POSIX 上
+   * 孤儿子进程），POSIX 上
    * terminate → 等待 → kill。重复调用幂等。
    */
   kill(): Promise<TransportExit>;

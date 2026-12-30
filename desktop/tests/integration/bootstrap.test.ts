@@ -1,3 +1,4 @@
+import { minimalOperations } from "../helpers/limitedRuntime.ts";
 import { diagnosticsOwner } from "../helpers/diagnosticsOwner.ts";
 import type { Context } from "cordis";
 import { describe, expect, it, vi } from "vitest";
@@ -55,6 +56,49 @@ it("isolates product logs and diagnostic preferences between actual Desktop root
 });
 
 describe("Cordis desktop lifecycle", () => {
+  it("每个应用独立注册运行方式，探测不改变前台选择，退出只收回仍登记的资源", async () => {
+    const operations = { attachPreloading: () => () => {}, close: async () => {} };
+    const first = createDesktopRuntime(operations);
+    const second = createDesktopRuntime(operations);
+    try {
+      const [a, b] = await Promise.all([first.ready, second.ready]);
+      expect(a.agentRuntime).not.toBe(b.agentRuntime);
+      expect(a.agentRuntime.protocol).not.toBe(b.agentRuntime.protocol);
+      expect(a.codeagentSdk).not.toBe(b.codeagentSdk);
+      const stopFirst = vi.fn(async () => {});
+      const stopSecond = vi.fn(async () => {});
+      const provider = {
+        id: "test",
+        declarations: minimalOperations,
+        service: { protocol: a.acpRuntime.protocol, shutdown: stopFirst },
+        probe: () => Promise.resolve("first"),
+      };
+      const unregister = a.agentRuntime.register(provider);
+      expect(() => a.agentRuntime.register(provider)).toThrow();
+      b.agentRuntime.register({
+        id: "test",
+        declarations: minimalOperations,
+        service: { protocol: b.acpRuntime.protocol, shutdown: stopSecond },
+        probe: () => Promise.resolve("second"),
+      });
+      const adapter = a.agents.resolve("codeagent")!;
+      expect(adapter).toBeDefined();
+      await expect(a.agents.probeRuntime!(adapter, {}, "test")).resolves.toBe("first");
+      expect(a.agentRuntime.protocol.selection).toBeUndefined();
+      unregister();
+      await expect(a.agents.probeRuntime!(adapter, {}, "test")).rejects.toThrow();
+      await first.shutdown();
+      expect(stopFirst).not.toHaveBeenCalled();
+      expect(() => a.agentRuntime.register(provider)).toThrow();
+      await expect(b.agents.probeRuntime!(adapter, {}, "test")).resolves.toBe("second");
+      expect(stopSecond).not.toHaveBeenCalled();
+      await second.shutdown();
+      expect(stopSecond).toHaveBeenCalledOnce();
+    } finally {
+      await Promise.all([first.shutdown(), second.shutdown()]);
+    }
+  });
+
   it("routes native process I/O through the injected host and awaits release on shutdown", async () => {
     const listeners = new Map<AcpProcessEvent, (payload: unknown) => void>();
     let finishRelease!: () => void;
@@ -149,7 +193,7 @@ describe("Cordis desktop lifecycle", () => {
     // Aborting also transfers ownership out of the standalone connection set.
     await pool.abortSwitch(revision);
     await runtime.shutdown();
-    expect(closes).toHaveLength(4);
+    expect(closes).toHaveLength(2);
     for (const close of closes) expect(close).toHaveBeenCalledTimes(1);
     for (const close of targetCloses) expect(close).toHaveBeenCalledTimes(1);
     expect(() =>
@@ -167,10 +211,41 @@ describe("Cordis desktop lifecycle", () => {
     expect(Object.keys(services.acpConnection).sort()).toEqual([
       "createConnection", "createPool", "createTransport", "diagnostics", "probe", "releaseConnection", "shutdown",
     ]);
-    expect(Object.keys(services.acpRuntime).sort()).toEqual(["protocol", "shutdown"]);
+    expect(Object.keys(services.acpRuntime).sort()).toEqual(["openIsolated", "protocol", "shutdown"]);
+    expect(Object.keys(services.agentRuntime).sort()).toEqual([
+      "diagnostics",
+      "inlineEdit",
+      "openIsolated",
+      "probe",
+      "protocol",
+      "register",
+      "shutdown",
+    ]);
+    expect(Object.keys(services.agentRuntime.inlineEdit).sort()).toEqual([
+      "capabilities",
+      "prepare",
+    ]);
+    for (const adapter of services.agents.listBuiltins()) {
+      const status = services.agentRuntime.inlineEdit.capabilities({ adapter });
+      expect(status).toMatchObject({
+        agentId: adapter.id,
+        runtimeId: "acp",
+        available: false,
+        reason: adapter.inlineEditRequirements ? "unverified" : "unsupported",
+      });
+      expect(status.message).toBeTruthy();
+    }
+    expect(Object.keys(services.codeagentSdk)).toEqual(["shutdown"]);
+    expect(services.agentRuntime.protocol).not.toBe(services.acpRuntime.protocol);
+    expect(services.agentRuntime.protocol.selection).toBeUndefined();
+    const routing = services.agentRuntime.protocol;
+    expect(routing.acceptsSessionTools?.("codeagent", "acp")).toBe(true);
+    expect(routing.acceptsSessionTools?.("codeagent", "sdk")).toBe(true);
+    expect(() => routing.acceptsSessionTools?.("icode", "sdk")).toThrow();
+    expect(routing.selection).toBeUndefined();
     const { protocol } = services.acpRuntime;
     expect(Object.keys(protocol).sort()).toEqual([
-      "abortSwitch", "close", "commitSwitch", "has", "open", "openBackground", "openModelProbe", "prepare", "prepareSwitch",
+      "abortSwitch", "close", "commitSwitch", "has", "open", "openBackground", "openCandidate", "openModelProbe", "prepare", "prepareSwitch",
       "promote", "readProjectHistory", "recover", "release", "restore", "selection", "setSelection",
     ]);
     expect(protocol.selection).toBeUndefined();
@@ -184,6 +259,8 @@ describe("Cordis desktop lifecycle", () => {
     await runtime.shutdown();
     expect(protocol.selection).toBeUndefined();
     expect(() => protocol.setSelection("old", "agent")).toThrow("stopping");
+    expect(services.agentRuntime.protocol.selection).toBeUndefined();
+    expect(() => services.agentRuntime.protocol.setSelection("old", "agent")).toThrow("stopping");
     expect(detach).not.toHaveBeenCalled();
     expect(close).toHaveBeenCalledTimes(1);
   });
@@ -199,12 +276,17 @@ describe("Cordis desktop lifecycle", () => {
       attachPreloading: () => () => {},
       close,
     });
-    const { acpConnection } = await runtime.ready;
+    const { acpConnection, optimization } = await runtime.ready;
     acpConnection.createConnection(pair.client, 3);
+    let finishOptimization!: () => void;
+    const optimizationGate=new Promise<void>(resolve=>{finishOptimization=resolve;});
+    const stopOptimization=vi.spyOn(optimization,"shutdown").mockReturnValue(optimizationGate);
     const shutdown = runtime.shutdown({ force: true });
     expect(runtime.shutdown()).toBe(shutdown);
-    await Promise.resolve();
-    expect(close).toHaveBeenCalledWith({ force: true });
+    await vi.waitFor(()=>expect(stopOptimization).toHaveBeenCalledOnce());
+    expect(close).not.toHaveBeenCalled();
+    finishOptimization();
+    await vi.waitFor(()=>expect(close).toHaveBeenCalledWith({ force: true }));
     expect(pair.client.isClosed).toBe(false);
     finish();
     await shutdown;
@@ -259,9 +341,12 @@ it("routes project discovery, draft and focus operations through the Service and
     focusSession,
     openSession,
   });
-  const { project, acpRuntime } = await runtime.ready;
-  expect(acpRuntime).not.toHaveProperty("renameSession");
-  expect(acpRuntime).not.toHaveProperty("attachPreloading");
+  const { project, agentRuntime, acpRuntime, codeagentSdk } = await runtime.ready;
+  const runtimes = [agentRuntime, acpRuntime, codeagentSdk];
+  for (const service of runtimes) {
+    expect(service).not.toHaveProperty("renameSession");
+    expect(service).not.toHaveProperty("attachPreloading");
+  }
   for (const [group, command] of [
     ["conversation", "send"],
     ["conversation", "enqueue"],
@@ -269,7 +354,7 @@ it("routes project discovery, draft and focus operations through the Service and
     ["interactions", "submitAnswers"],
     ["interactions", "answerForm"],
   ] as const) {
-    expect(acpRuntime).not.toHaveProperty(command);
+    for (const service of runtimes) expect(service).not.toHaveProperty(command);
     expect(project[group]).toHaveProperty(command);
   }
   project.projects.registerProject("/project");

@@ -1,4 +1,6 @@
 //! 右栏 Git 只读查询。参数数组调用，输出有界，仓库根与项目范围分离。
+pub mod actions;
+pub mod history;
 use crate::panel_files::{absolute, display_path};
 use crate::panel_git_runtime::{checked, git};
 use serde::{Deserialize, Serialize};
@@ -11,6 +13,8 @@ use tokio::io::AsyncReadExt;
 #[derive(Clone, Debug, Default, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Change {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub cursor: Option<(usize, String)>,
     pub path: String,
     pub old_path: Option<String>,
     pub source: String,
@@ -25,6 +29,7 @@ pub struct Change {
 #[derive(Debug, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Snapshot {
+    pub operation: Option<String>,
     pub repo_root: Option<String>,
     pub branch: String,
     pub changes: Vec<Change>,
@@ -37,6 +42,17 @@ pub struct Snapshot {
     pub stats_warning: Option<String>,
 }
 
+fn operation_at(dir: &Path) -> Option<&'static str> {
+    [
+        ("rebase-merge", "rebase"),
+        ("rebase-apply/rebasing", "rebase"),
+        ("MERGE_HEAD", "merge"),
+        ("CHERRY_PICK_HEAD", "cherry-pick"),
+        ("REVERT_HEAD", "revert"),
+    ]
+    .into_iter()
+    .find_map(|(file, name)| dir.join(file).exists().then_some(name))
+}
 fn within(path: &str, prefix: &str) -> bool {
     prefix.is_empty() || path == prefix || path.starts_with(&format!("{prefix}/"))
 }
@@ -246,6 +262,7 @@ fn parse_numstat(text: &str, source: &str) -> Result<Vec<Change>, String> {
             added,
             removed,
             stats_unavailable: false,
+            cursor: None,
         });
     }
     Ok(changes)
@@ -276,34 +293,6 @@ async fn line_stats(
         return Err("Git 行数统计超过 2 MiB 上限".into());
     }
     parse_numstat(&output.text, source)
-}
-
-async fn untracked_lines(path: PathBuf) -> u64 {
-    async fn read(path: PathBuf) -> Result<u64, std::io::Error> {
-        let metadata = tokio::fs::symlink_metadata(&path).await?;
-        if !metadata.is_file() || metadata.len() > 1024 * 1024 {
-            return Ok(0);
-        }
-        let mut file = tokio::fs::File::open(path).await?;
-        let mut buffer = vec![0u8; 64 * 1024];
-        let (mut size, mut lines, mut last) = (0, 0, b'\n');
-        loop {
-            let count = file.read(&mut buffer).await?;
-            if count == 0 {
-                return Ok(lines + u64::from(last != b'\n'));
-            }
-            size += count;
-            if size > 1024 * 1024 || buffer[..count].contains(&0) {
-                return Ok(0);
-            }
-            lines += buffer[..count]
-                .iter()
-                .filter(|&&byte| byte == b'\n')
-                .count() as u64;
-            last = buffer[count - 1];
-        }
-    }
-    read(path).await.unwrap_or(0)
 }
 
 async fn upstream(root: &Path) -> Option<String> {
@@ -361,6 +350,83 @@ fn apply_line_stats(
     (!warnings.is_empty()).then(|| format!("统计暂不可用：{}", warnings.join("；")))
 }
 
+#[derive(Debug, Serialize)]
+pub struct Branch {
+    occupied: bool,
+    worktree: Option<String>,
+    tracking: Option<[u64; 2]>,
+    name: String,
+    remote: bool,
+    current: bool,
+    upstream: Option<String>,
+}
+
+// 一次读取所有本地引用，避免逐分支启动 rev-list。运行器固定 LC_ALL=C。
+fn branch_tracking(value: &str) -> Option<[u64; 2]> {
+    let mut counts = [0, 0];
+    for part in value.split(", ").filter(|part| !part.is_empty()) {
+        let (kind, count) = part.split_once(' ')?;
+        match kind {
+            "ahead" => counts[0] = count.parse().ok()?,
+            "behind" => counts[1] = count.parse().ok()?,
+            _ => return None,
+        }
+    }
+    Some(counts)
+}
+
+#[tauri::command]
+pub async fn panel_git_branches(project: String) -> Result<Vec<Branch>, String> {
+    static READS: tokio::sync::Semaphore = tokio::sync::Semaphore::const_new(4);
+    let _permit = READS.acquire().await.map_err(|err| err.to_string())?;
+    let Some((root, _)) = resolve(&project).await? else {
+        return Err("当前目录不是 Git 仓库".into());
+    };
+    let out = checked(
+        &root,
+        &[
+            "for-each-ref",
+            "--sort=-committerdate",
+            "--format=%(refname)%00%(HEAD)%00%(upstream:short)%00%(symref)%00%(worktreepath)%00%(upstream:track,nobracket)",
+            "refs/heads",
+            "refs/remotes",
+        ],
+    )
+    .await?;
+    let mut branches = Vec::new();
+    for line in out.text.lines() {
+        let mut fields = line.split('\0');
+        let invalid = || "无法解析 Git 分支信息".to_owned();
+        let reference = fields.next().ok_or_else(invalid)?;
+        let (name, remote) = reference
+            .strip_prefix("refs/heads/")
+            .map(|name| (name, false))
+            .or_else(|| {
+                reference
+                    .strip_prefix("refs/remotes/")
+                    .map(|name| (name, true))
+            })
+            .ok_or_else(invalid)?;
+        let current = fields.next().ok_or_else(invalid)? == "*";
+        let upstream = fields.next().ok_or_else(invalid)?;
+        if fields.next().ok_or_else(invalid)?.is_empty() {
+            let path = fields.next().ok_or_else(invalid)?;
+            let worktree = (!current && !path.is_empty()).then(|| path.to_owned());
+            let counts = fields.next().ok_or_else(invalid)?;
+            branches.push(Branch {
+                tracking: (!upstream.is_empty()).then(|| branch_tracking(counts)).flatten(),
+                occupied: worktree.is_some(),
+                worktree,
+                name: name.to_owned(),
+                remote,
+                current,
+                upstream: (!upstream.is_empty()).then(|| upstream.to_owned()),
+            });
+        }
+    }
+    Ok(branches)
+}
+
 #[tauri::command]
 pub async fn panel_git_status(project: String) -> Result<Snapshot, String> {
     let Some((root, prefix)) = resolve(&project).await.map_err(|e| {
@@ -368,6 +434,7 @@ pub async fn panel_git_status(project: String) -> Result<Snapshot, String> {
     })?
     else {
         return Ok(Snapshot {
+            operation: None,
             repo_root: None,
             branch: String::new(),
             changes: vec![],
@@ -379,13 +446,13 @@ pub async fn panel_git_status(project: String) -> Result<Snapshot, String> {
             stats_warning: None,
         });
     };
-    let (status, staged, unstaged) = tokio::join!(
+    let (status, branch, upstream) = tokio::join!(
         checked(
             &root,
             &["status", "--porcelain", "-z", "--untracked-files=all"]
         ),
-        line_stats(&root, "staged", None),
-        line_stats(&root, "unstaged", None)
+        checked(&root, &["rev-parse", "--abbrev-ref", "HEAD"]),
+        upstream(&root)
     );
     let status = status?;
     if status.truncated {
@@ -393,6 +460,26 @@ pub async fn panel_git_status(project: String) -> Result<Snapshot, String> {
     }
     let mut changes = parse_status(&status.text, &prefix)
         .map_err(|e| crate::panel_git_runtime::query_failure("status-parse", &root, e))?;
+    let branch = branch
+        .map(|r| r.text.trim().to_string())
+        .unwrap_or_else(|_| "尚无提交".into());
+    let stats_for = |source: &'static str| {
+        let changes = &changes;
+        let root = &root;
+        async move {
+            if changes.iter().any(|change| change.source == source) {
+                line_stats(root, source, None).await
+            } else {
+                Ok(Vec::new())
+            }
+        }
+    };
+    let (staged, unstaged, git_dir, common_dir) = tokio::join!(
+        stats_for("staged"),
+        stats_for("unstaged"),
+        checked(&root, &["rev-parse", "--git-dir"]),
+        checked(&root, &["rev-parse", "--git-common-dir"])
+    );
     let stats_warning = apply_line_stats(&mut changes, staged, unstaged);
     if let Some(warning) = &stats_warning {
         crate::diagnostics::log(
@@ -402,35 +489,6 @@ pub async fn panel_git_status(project: String) -> Result<Snapshot, String> {
             serde_json::json!({"stage":"statistics", "cwd":display_path(&root), "error":warning}),
         );
     }
-    let jobs: Vec<_> = changes
-        .iter()
-        .enumerate()
-        .filter(|(_, c)| c.source == "untracked")
-        .map(|(index, c)| (index, root.join(&c.path)))
-        .collect();
-    let mut pending = tokio::task::JoinSet::new();
-    for (index, path) in jobs {
-        pending.spawn(async move { (index, untracked_lines(path).await) });
-        if pending.len() >= 4 {
-            let (index, lines) = pending
-                .join_next()
-                .await
-                .unwrap()
-                .map_err(|e| e.to_string())?;
-            changes[index].added = lines;
-        }
-    }
-    while let Some(result) = pending.join_next().await {
-        let (index, lines) = result.map_err(|e| e.to_string())?;
-        changes[index].added = lines;
-    }
-    // 沿用 ZCode Review：无可审查文本的未跟踪文件不出现在审查列表，仍可从文件树访问。
-    changes.retain(|c| c.source != "untracked" || c.added > 0 || c.path.ends_with('/'));
-    let branch = checked(&root, &["rev-parse", "--abbrev-ref", "HEAD"])
-        .await
-        .map(|r| r.text.trim().to_string())
-        .unwrap_or_else(|_| "尚无提交".into());
-    let upstream = upstream(&root).await;
     let (branch_changes, branch_error) = if let Some(base) = &upstream {
         match line_stats(&root, "branch", Some(&format!("{base}...HEAD"))).await {
             Ok(changes) => (
@@ -448,10 +506,6 @@ pub async fn panel_git_status(project: String) -> Result<Snapshot, String> {
     } else {
         (vec![], None)
     };
-    let (git_dir, common_dir) = tokio::join!(
-        checked(&root, &["rev-parse", "--git-dir"]),
-        checked(&root, &["rev-parse", "--git-common-dir"]),
-    );
     let metadata_text = |result: Result<crate::panel_git_runtime::Output, String>| {
         result.and_then(|out| {
             if out.truncated {
@@ -461,6 +515,12 @@ pub async fn panel_git_status(project: String) -> Result<Snapshot, String> {
             }
         })
     };
+    let operation = git_dir
+        .as_ref()
+        .ok()
+        .and_then(|out| git_directory(&root, &out.text, "Git 目录").ok())
+        .and_then(|dir| operation_at(&dir))
+        .map(str::to_owned);
     let (watch_paths, watch_warning) = metadata_watch_paths(
         &root.join(&prefix),
         &root,
@@ -470,6 +530,7 @@ pub async fn panel_git_status(project: String) -> Result<Snapshot, String> {
         ],
     );
     Ok(Snapshot {
+        operation,
         repo_root: Some(display_path(&root)),
         branch,
         changes,
@@ -479,6 +540,84 @@ pub async fn panel_git_status(project: String) -> Result<Snapshot, String> {
         branch_changes,
         branch_error,
         stats_warning,
+    })
+}
+
+#[derive(Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Commit {
+    pub hash: String,
+    pub subject: String,
+    pub files: Vec<String>,
+}
+
+/// 记录之间用 \x1e、字段之间用 \x1f 隔开，文件名按 -z 以 \0 结尾，都不会出现在内容里。
+fn parse_commits(text: &str) -> Vec<Commit> {
+    text.split('\u{1e}')
+        .filter_map(|entry| {
+            let mut fields = entry.splitn(3, '\u{1f}');
+            let hash = fields.next()?.trim_matches(['\0', '\n']).to_owned();
+            let subject = fields.next()?.to_owned();
+            let files = fields
+                .next()
+                .unwrap_or("")
+                .split('\0')
+                .map(|file| file.trim_matches('\n'))
+                .filter(|file| !file.is_empty())
+                .map(str::to_owned)
+                .collect();
+            (!hash.is_empty()).then_some(Commit {
+                hash,
+                subject,
+                files,
+            })
+        })
+        .collect()
+}
+
+/// 某个时间之后当前分支上的提交，新的在前，最多 `limit` 条。不是仓库时为空。
+#[tauri::command]
+pub async fn panel_git_commits_since(
+    project: String,
+    since: String,
+    limit: usize,
+) -> Result<Vec<Commit>, String> {
+    let since =
+        chrono::DateTime::parse_from_rfc3339(&since).map_err(|e| format!("时间无效：{e}"))?;
+    let Some((root, prefix)) = resolve(&project).await? else {
+        return Ok(vec![]);
+    };
+    // Git 认不出带小数的秒。
+    let since = format!(
+        "--since={}",
+        since.to_rfc3339_opts(chrono::SecondsFormat::Secs, true)
+    );
+    let count = format!("--max-count={}", limit.clamp(1, 100));
+    let scope = if prefix.is_empty() {
+        "."
+    } else {
+        prefix.as_str()
+    };
+    let output = git(
+        &root,
+        &[
+            "log",
+            &since,
+            &count,
+            "--no-merges",
+            "--name-only",
+            "-z",
+            "--format=%x1e%h%x1f%s%x1f",
+            "--",
+            scope,
+        ],
+    )
+    .await?;
+    // 还没有提交的仓库会失败，等同没有提交。
+    Ok(if output.code == 0 {
+        parse_commits(&output.text)
+    } else {
+        vec![]
     })
 }
 
@@ -497,10 +636,16 @@ fn safe_relative(path: &str) -> Result<(), String> {
 #[derive(Debug, Default, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Diff {
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub next: Option<(usize, String)>,
     pub patch: String,
     pub notice: Option<String>,
+    pub before_image: Option<String>,
+    pub after_image: Option<String>,
     pub before_content: Option<String>,
     pub after_content: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub untracked_lines: Option<usize>,
 }
 
 #[tauri::command]
@@ -557,6 +702,12 @@ async fn panel_git_diff_inner(project: String, change: Change) -> Result<Diff, S
                 ..Default::default()
             });
         }
+        if let Some(url) = crate::panel_git_runtime::image_url(&bytes) {
+            return Ok(Diff {
+                after_image: Some(url),
+                ..Default::default()
+            });
+        }
         if bytes.contains(&0) {
             return Ok(Diff {
                 patch: String::new(),
@@ -578,8 +729,10 @@ async fn panel_git_diff_inner(project: String, change: Change) -> Result<Diff, S
             } else {
                 None
             },
+            untracked_lines: Some(lines.len()),
             before_content: Some(String::new()),
             after_content: Some(content),
+            ..Default::default()
         });
     }
     if !["staged", "unstaged", "branch"].contains(&change.source.as_str()) {
@@ -617,62 +770,154 @@ async fn panel_git_diff_inner(project: String, change: Change) -> Result<Diff, S
     if let Some(old) = &change.old_path {
         args.push(old);
     }
-    let result = checked(&root, &args).await?;
-    let notice = if result.truncated {
-        Some("差异超过 2 MiB，以下仅显示截断内容".into())
-    } else if result.text.lines().any(|line| {
+    let offset = change.cursor.as_ref().map_or(0, |c| c.0);
+    let result = crate::panel_git_runtime::checked_page(&root, &args, Some(offset)).await?;
+    if let Some((_, expected)) = &change.cursor {
+        if expected != &result.fingerprint || result.text.is_empty() {
+            return Err("差异已变化，请刷新后重新查看".into());
+        }
+    }
+    if result.truncated || offset > 0 {
+        return Ok(Diff {
+            next: result
+                .truncated
+                .then(|| (offset + result.text.len(), result.fingerprint)),
+            patch: result.text,
+            notice: Some("差异超过 2 MiB，分块显示原始补丁".into()),
+            ..Default::default()
+        });
+    }
+    let notice = if result.text.lines().any(|line| {
         (line.starts_with("Binary files ") && line.ends_with(" differ"))
             || line == "GIT binary patch"
     }) {
+        use crate::panel_git_runtime::{image_blob, image_url};
+        let old = change.old_path.as_deref().unwrap_or(&change.path);
+        let (left, right) = match change.source.as_str() {
+            "branch" => (base.as_deref().unwrap_or("HEAD"), Some("HEAD")),
+            "staged" => ("HEAD", Some("")),
+            _ => ("", None),
+        };
+        let before_image = image_blob(&root, &format!("{left}:{old}")).await;
+        let after_image = if let Some(rev) = right {
+            image_blob(&root, &format!("{rev}:{}", change.path)).await
+        } else {
+            let path = root.join(&change.path);
+            if path
+                .symlink_metadata()
+                .is_ok_and(|m| m.is_file() && m.len() <= 1024 * 1024)
+                && path.canonicalize().is_ok_and(|p| p.starts_with(&root))
+            {
+                let mut buf = Vec::new();
+                if let Ok(file) = tokio::fs::File::open(path).await {
+                    let mut reader = tokio::io::AsyncReadExt::take(file, 1024 * 1024 + 1);
+                    tokio::io::AsyncReadExt::read_to_end(&mut reader, &mut buf)
+                        .await
+                        .map_err(|e| e.to_string())?;
+                }
+                image_url(&buf)
+            } else {
+                None
+            }
+        };
+        if before_image.is_some() || after_image.is_some() {
+            return Ok(Diff {
+                before_image,
+                after_image,
+                ..Default::default()
+            });
+        }
         Some("二进制文件无法显示文本差异".into())
     } else if result.text.is_empty() {
         Some("Git 未返回可显示的文本差异".into())
     } else {
         None
     };
-    let (before_content, after_content) = if notice.is_none() {
+    let (before_content, after_content) = if notice.is_some() {
+        (None, None)
+    } else if let Some((before, after)) = complete_file_patch(&result.text) {
+        (Some(before), Some(after))
+    } else {
         full_contents(&root, &change, base.as_deref())
             .await
             .unwrap_or((None, None))
-    } else {
-        (None, None)
     };
     Ok(Diff {
         patch: result.text,
         notice,
         before_content,
         after_content,
+        ..Default::default()
     })
 }
 
-// 只有两侧读取都成功才提供全文，失败时保留原始 patch，不能把读取失败伪装成空文件。
+// For a regular file added or deleted in full, the patch already contains
+// the complete blob. Check the actual patch, never the earlier status snapshot.
+fn complete_file_patch(patch: &str) -> Option<(String, String)> {
+    let (meta, hunk) = patch.split_once("\n@@ ")?;
+    let deleted = meta.lines().any(|s| s.starts_with("deleted file mode 100"));
+    if !deleted && !meta.lines().any(|s| s.starts_with("new file mode 100")) {
+        return None;
+    }
+    let (range, body) = hunk.split_once(" @@\n")?;
+    let (suffix, prefix) = if deleted {
+        (range.strip_prefix("-1")?.strip_suffix(" +0,0")?, '-')
+    } else {
+        (range.strip_prefix("-0,0 +1")?, '+')
+    };
+    let count = if suffix.is_empty() {
+        1
+    } else {
+        suffix.strip_prefix(',')?.parse::<usize>().ok()?
+    };
+    if count == 0 || body.contains('\0') || !body.ends_with('\n') {
+        return None;
+    }
+    let mut lines = body.split_inclusive('\n');
+    let mut text = String::new();
+    for _ in 0..count {
+        text.push_str(lines.next()?.strip_prefix(prefix)?);
+        if text.len() > 1024 * 1024 {
+            return None;
+        }
+    }
+    if let Some(last) = lines.next() {
+        if last != "\\ No newline at end of file\n" || lines.next().is_some() {
+            return None;
+        }
+        text.pop();
+    }
+    Some(if deleted {
+        (text, String::new())
+    } else {
+        (String::new(), text)
+    })
+}
+
+// Read the usual (existing) blob in one command. Only probe for absence on
+// failure; an unreadable object must not be displayed as an empty file.
 async fn blob(root: &Path, revision: &str, path: &str) -> Result<String, String> {
-    let object = format!("{revision}:{path}");
-    let exists = git(root, &["ls-tree", "-z", revision, "--", path]).await?;
-    if exists.code == 0 && exists.text.is_empty() {
-        return Ok(String::new());
+    let result = git(root, &["show", &format!("{revision}:{path}")]).await?;
+    if result.code != 0 {
+        if revision == "HEAD" && git(root, &["rev-parse", "--verify", "HEAD"]).await?.code != 0 {
+            return Ok(String::new());
+        }
+        let entries = if revision.is_empty() {
+            checked(root, &["ls-files", "-s", "-z", "--", path]).await?
+        } else {
+            checked(root, &["ls-tree", "-z", revision, "--", path]).await?
+        };
+        if entries.text.is_empty() && !entries.truncated {
+            return Ok(String::new());
+        }
+        return Err(result.error);
     }
-    // 初始仓库没有 HEAD，暂存的新文件的旧内容确实为空。
-    if revision == "HEAD" && git(root, &["rev-parse", "--verify", "HEAD"]).await?.code != 0 {
-        return Ok(String::new());
-    }
-    let result = checked(root, &["show", &object]).await?;
     if result.truncated || result.text.len() > 1024 * 1024 || result.text.contains('\0') {
         return Err("全文超限或非文本".into());
     }
     Ok(result.text)
 }
-async fn index_blob(root: &Path, path: &str) -> Result<String, String> {
-    let entries = checked(root, &["ls-files", "-s", "-z", "--", path]).await?;
-    if entries.text.is_empty() {
-        return Ok(String::new());
-    }
-    let result = checked(root, &["show", &format!(":{path}")]).await?;
-    if result.truncated || result.text.len() > 1024 * 1024 || result.text.contains('\0') {
-        return Err("全文超限或非文本".into());
-    }
-    Ok(result.text)
-}
+
 async fn full_contents(
     root: &Path,
     change: &Change,
@@ -680,17 +925,12 @@ async fn full_contents(
 ) -> Result<(Option<String>, Option<String>), String> {
     let old = change.old_path.as_deref().unwrap_or(&change.path);
     let (before, after) = if change.source == "branch" {
-        (
-            blob(root, base.ok_or("缺少比较基线")?, old).await?,
-            blob(root, "HEAD", &change.path).await?,
-        )
+        let base = base.ok_or("缺少比较基线")?;
+        tokio::try_join!(blob(root, base, old), blob(root, "HEAD", &change.path))?
     } else if change.source == "staged" {
-        (
-            blob(root, "HEAD", old).await?,
-            index_blob(root, &change.path).await?,
-        )
+        tokio::try_join!(blob(root, "HEAD", old), blob(root, "", &change.path))?
     } else {
-        let before = index_blob(root, old).await?;
+        let before = blob(root, "", old).await?;
         let path = root.join(&change.path);
         let after = match tokio::fs::symlink_metadata(&path).await {
             Err(error) if error.kind() == std::io::ErrorKind::NotFound => String::new(),
@@ -721,6 +961,30 @@ async fn full_contents(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn complete_patch_preserves_content_and_rejects_partial_or_ambiguous_hunks() {
+        let deleted = "diff --git a/f b/f\ndeleted file mode 100644\n--- a/f\n+++ /dev/null\n@@ -1,2 +0,0 @@\n";
+        let body = format!("{deleted}--- header\r\n-中文\n\\ No newline at end of file\n");
+        assert_eq!(
+            complete_file_patch(&body),
+            Some(("-- header\r\n中文".into(), String::new()))
+        );
+        assert_eq!(
+            complete_file_patch("new file mode 100755\n@@ -0,0 +1 @@\n++line\n"),
+            Some((String::new(), "+line\n".into()))
+        );
+        for patch in [
+            format!("{deleted}-short\n"),
+            format!("{deleted}-a\n-b\n-c\n"),
+            format!("{deleted}-a\n-b\n@@ -1 +2 @@\n"),
+            format!("{deleted}-a\n-b\0\n"),
+            format!("{deleted}-a\n-b"),
+            "diff --git a/f b/f\n@@ -1 +0,0 @@\n-del\n".into(),
+        ] {
+            assert!(complete_file_patch(&patch).is_none());
+        }
+    }
 
     #[tokio::test]
     async fn statistics_failure_preserves_status_and_diff_fails_independently() {
@@ -759,11 +1023,9 @@ mod tests {
             .find(|c| c.path == "tracked.txt")
             .unwrap();
         assert!(change.stats_unavailable);
-        assert!(
-            panel_git_diff(project.clone(), change.clone())
-                .await
-                .is_err()
-        );
+        assert!(panel_git_diff(project.clone(), change.clone())
+            .await
+            .is_err());
         std::fs::write(&object, original).unwrap();
         let recovered = panel_git_status(project).await.unwrap();
         assert!(recovered.stats_warning.is_none());
@@ -774,6 +1036,77 @@ mod tests {
             .unwrap();
         assert!(!change.stats_unavailable);
         assert_eq!((change.added, change.removed), (1, 1));
+    }
+
+    #[tokio::test]
+    async fn lists_commits_since_with_files() {
+        let base = std::env::temp_dir().join(format!("aaw-git-since-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&base);
+        std::fs::create_dir_all(&base).unwrap();
+        checked(&base, &["init"]).await.unwrap();
+        checked(&base, &["config", "user.email", "test@example.com"])
+            .await
+            .unwrap();
+        checked(&base, &["config", "user.name", "Test"])
+            .await
+            .unwrap();
+        let project = display_path(&base);
+        assert!(panel_git_branches(project.clone())
+            .await
+            .unwrap()
+            .is_empty());
+        let long_ago = "2000-01-01T00:00:00Z".to_owned();
+        assert!(
+            panel_git_commits_since(project.clone(), long_ago.clone(), 5)
+                .await
+                .unwrap()
+                .is_empty()
+        );
+        std::fs::write(base.join("登录 页.ts"), "a").unwrap();
+        std::fs::write(base.join("b.ts"), "b").unwrap();
+        checked(&base, &["add", "."]).await.unwrap();
+        checked(&base, &["commit", "-m", "修登录页"]).await.unwrap();
+        tokio::time::sleep(std::time::Duration::from_millis(2100)).await;
+        checked(&base, &["branch", "topic/登录"]).await.unwrap();
+        checked(&base, &["update-ref", "refs/remotes/origin/demo", "HEAD"])
+            .await
+            .unwrap();
+        let branches = panel_git_branches(project.clone()).await.unwrap();
+        assert_eq!(branches.iter().filter(|b| b.current).count(), 1);
+        assert!(branches.iter().any(|b| b.remote && b.name == "origin/demo"));
+        assert!(branches.iter().any(|b| !b.remote && b.name == "topic/登录"));
+        checked(&base, &["branch", "--set-upstream-to=topic/登录"])
+            .await
+            .unwrap();
+        let between = (chrono::Utc::now() - chrono::Duration::milliseconds(500)).to_rfc3339();
+        std::fs::write(base.join("b.ts"), "c").unwrap();
+        checked(&base, &["commit", "-am", "再改 b"]).await.unwrap();
+        checked(&base, &["branch", "--track", "second", "topic/登录"]).await.unwrap();
+        checked(&base, &["branch", "-f", "second", "HEAD"]).await.unwrap();
+        let tracked = panel_git_branches(project.clone()).await.unwrap();
+        assert_eq!(tracked.iter().find(|b| b.name == "second").unwrap().tracking, Some([1, 0]));
+        assert_eq!(tracked.iter().find(|b| b.current).unwrap().tracking, Some([1, 0]));
+        let commits = panel_git_commits_since(project.clone(), long_ago, 5)
+            .await
+            .unwrap();
+        assert_eq!(
+            commits
+                .iter()
+                .map(|c| c.subject.as_str())
+                .collect::<Vec<_>>(),
+            ["再改 b", "修登录页"]
+        );
+        assert_eq!(commits[0].files, ["b.ts"]);
+        assert_eq!(commits[1].files, ["b.ts", "登录 页.ts"]);
+        let recent = panel_git_commits_since(project, between, 5).await.unwrap();
+        assert_eq!(
+            recent
+                .iter()
+                .map(|c| c.subject.as_str())
+                .collect::<Vec<_>>(),
+            ["再改 b"]
+        );
+        let _ = std::fs::remove_dir_all(&base);
     }
 
     #[test]
@@ -888,21 +1221,28 @@ mod tests {
             .unwrap();
         assert_eq!(diff.before_content.as_deref(), Some("before\n"));
         assert_eq!(diff.after_content.as_deref(), Some("after\nadded\n"));
+        std::fs::remove_file(linked.join("app/中文.txt")).unwrap();
+        // The status used for the request still describes a modification.
+        let deletion = panel_git_diff(
+            display_path(&linked.join("app")),
+            snapshot.changes[0].clone(),
+        )
+        .await
+        .unwrap();
+        assert!(complete_file_patch(&deletion.patch).is_some());
+        assert_eq!(deletion.before_content.as_deref(), Some("before\n"));
+        assert_eq!(deletion.after_content.as_deref(), Some(""));
         let non_repo = base.join("not a repo");
         std::fs::create_dir_all(&non_repo).unwrap();
-        assert!(
-            panel_git_status(display_path(&non_repo))
-                .await
-                .unwrap()
-                .repo_root
-                .is_none()
-        );
-        assert!(
-            panel_git_status("relative/project".into())
-                .await
-                .unwrap_err()
-                .contains("项目路径无效")
-        );
+        assert!(panel_git_status(display_path(&non_repo))
+            .await
+            .unwrap()
+            .repo_root
+            .is_none());
+        assert!(panel_git_status("relative/project".into())
+            .await
+            .unwrap_err()
+            .contains("项目路径无效"));
         assert!(base.starts_with(std::env::temp_dir()));
         std::fs::remove_dir_all(base).unwrap();
     }
@@ -945,17 +1285,18 @@ mod tests {
         std::fs::write(base.join("other/hidden.txt"), "other\n").unwrap();
         std::fs::write(base.join("app/empty.txt"), "").unwrap();
         let initial = panel_git_status(project.clone()).await.unwrap();
-        assert_eq!(initial.changes.len(), 1);
-        assert_eq!(initial.changes[0].added, 1);
+        assert_eq!(initial.changes.len(), 2);
+        assert!(initial
+            .changes
+            .iter()
+            .all(|change| change.source == "untracked"));
         assert!(initial.upstream.is_none());
         checked(&base, &["add", "."]).await.unwrap();
         let staged = panel_git_status(project.clone()).await.unwrap();
-        assert!(
-            staged
-                .changes
-                .iter()
-                .all(|change| change.source == "staged")
-        );
+        assert!(staged
+            .changes
+            .iter()
+            .all(|change| change.source == "staged"));
         let initial_diff = panel_git_diff(
             project.clone(),
             staged
@@ -983,32 +1324,22 @@ mod tests {
             .unwrap()
             .clone();
         assert_eq!(renamed.old_path.as_deref(), Some("app/中文 name.txt"));
-        assert!(
-            panel_git_diff(project.clone(), renamed)
-                .await
-                .unwrap()
-                .patch
-                .contains("rename")
-        );
-        assert!(
-            !updated
-                .changes
-                .iter()
-                .any(|c| c.path.ends_with("binary.dat"))
-        );
-        let binary = Change {
-            path: "app/binary.dat".into(),
-            source: "untracked".into(),
-            ..Default::default()
-        };
-        assert!(
-            panel_git_diff(project, binary)
-                .await
-                .unwrap()
-                .notice
-                .unwrap()
-                .contains("二进制")
-        );
+        assert!(panel_git_diff(project.clone(), renamed)
+            .await
+            .unwrap()
+            .patch
+            .contains("rename"));
+        let binary = updated
+            .changes
+            .into_iter()
+            .find(|c| c.path.ends_with("binary.dat"))
+            .unwrap();
+        assert!(panel_git_diff(project, binary)
+            .await
+            .unwrap()
+            .notice
+            .unwrap()
+            .contains("二进制"));
         // 仅清理本测试创建的独立临时仓库。
         assert!(base.starts_with(std::env::temp_dir()));
         std::fs::remove_dir_all(base).unwrap();
@@ -1142,15 +1473,23 @@ mod tests {
             Some("")
         );
         for (name, bytes, expected) in [
-            ("tail", b"a\nb".as_slice(), 2),
-            ("empty", b"".as_slice(), 0),
-            ("binary", b"a\0b".as_slice(), 0),
+            ("tail", b"a\nb".as_slice(), Some(2)),
+            ("empty", b"".as_slice(), Some(0)),
+            ("binary", b"a\0b".as_slice(), None),
+            ("large", vec![b'x'; 1024 * 1024 + 1].as_slice(), None),
         ] {
             std::fs::write(base.join(name), bytes).unwrap();
-            assert_eq!(untracked_lines(base.join(name)).await, expected);
+            let project = display_path(&base);
+            let listed = panel_git_status(project.clone()).await.unwrap();
+            let change = listed.changes.into_iter().find(|c| c.path == name).unwrap();
+            assert_eq!(change.source, "untracked");
+            assert_eq!(change.added, 0);
+            let diff = panel_git_diff(project, change).await.unwrap();
+            assert_eq!(diff.untracked_lines, expected);
+            if expected.is_none() {
+                assert!(diff.notice.is_some());
+            }
         }
-        std::fs::write(base.join("large"), vec![b'x'; 1024 * 1024 + 1]).unwrap();
-        assert_eq!(untracked_lines(base.join("large")).await, 0);
         assert!(base.starts_with(std::env::temp_dir()));
         std::fs::remove_dir_all(base).unwrap();
     }

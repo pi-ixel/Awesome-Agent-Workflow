@@ -18,11 +18,16 @@ import { createAcpSession } from "./channelSession.ts";
 import { readCatalogHistory } from "../catalog/catalogHistory.ts";
 import { diagnosticProbeFor } from "../protocol/diagnosticProbe.ts";
 import type { Logger } from "../../../shared/logging/logger.ts";
+import type { AgentLaunch } from "../../agents/types.ts";
+import type { IsolatedSessionLease } from "../service.ts";
+import type { AcpSessionOptions } from "../types.ts";
+import { bindAcpSession } from "./channelSession.ts";
 
 /** 每个运行时实例持有自己的连接池、Agent 选择与会话租约索引。 */
 export class RuntimeConnections implements AcpProtocolResources {
   private pool?: AcpSessionPool;
   private shared?: AcpSharedConnectionPoolPort;
+  private readonly configAgents = new Map<string,string>();
   private readonly configurations = new Map<string, AcpSessionPool>();
   private readonly preparationObservers = new Map<
     string,
@@ -34,6 +39,7 @@ export class RuntimeConnections implements AcpProtocolResources {
     readonly adapter: AgentAdapter;
     readonly pool: AcpSessionPool;
     readonly key: string;
+    session?: AcpSessionPort;
   };
   private selected?: NonNullable<AcpProtocolResources["selection"]>;
   private selectionNeedsUpdate = false;
@@ -41,12 +47,42 @@ export class RuntimeConnections implements AcpProtocolResources {
   private readonly ordinary = new Set<AcpSessionPort>();
   private closing?: Promise<void>;
   private disposed = false;
+  private readonly isolated = new Set<() => Promise<void>>();
+  private sharedPool(factory: () => Promise<AcpConnectionPort>, key: string) {
+    return this.shared ??= this.base.createPool(factory, key);
+  }
+
+  async openIsolated(adapter: AgentAdapter, launch: AgentLaunch, options: AcpSessionOptions): Promise<IsolatedSessionLease> {
+    this.assertOpen();
+    const key = `isolated:${crypto.randomUUID()}`;
+    const factory = async () => {
+      const transport = await this.agents.openTransport(adapter, launch, { isolated: true });
+      if (!transport) throw new Error("当前环境无法启动独立 Agent");
+      try { return this.base.createConnection(transport, adapter.maxConcurrentRequests ?? 1, adapter.diagnosticPrivacy); }
+      catch (cause) { const cleanup = async () => { await transport.kill(); await transport.dispose?.(); }; try { await cleanup(); } catch (failure) { throw new AcpUnconfirmedCleanupError(failure, cleanup); } throw cause; }
+    };
+    this.shared = this.sharedPool(factory, key);
+    const pool = this.shared.scope(key, factory);
+    if (!pool.acquireChannel || !this.shared.retireConfiguration) throw new Error("当前运行时不支持独立配置回收");
+    const lease = await pool.acquireChannel({ background: true });
+    const { session } = bindAcpSession({ openChannel: () => lease }, { ...options, agentId: adapter.id, clientInfo: adapter.clientInfo, dialect: adapter.createDialect?.({}) }, this.logger);
+    let disposing: Promise<void> | undefined;
+    const dispose = () => disposing ??= (async () => {
+      try { await session.closeSession(); } finally {
+        await lease.release(() => Promise.resolve());
+        await this.shared?.retireConfiguration?.(key);
+        this.isolated.delete(dispose);
+      }
+    })();
+    this.isolated.add(dispose);
+    return { session, request: (method, params) => lease.port.request(method, params, { timeoutMs: 15000 }), dispose };
+  }
 
   constructor(
     private readonly base: AcpConnectionInternals,
     private readonly agents: Pick<
       AgentsService,
-      "selectedId" | "buildLaunch" | "openTransport"
+      "selectedId" | "buildLaunch" | "openTransport" | "afterInitialize"
     >,
     private readonly logger: Logger,
     private readonly supportsCustomAnswers: (agentId: string) => boolean = () =>
@@ -111,6 +147,7 @@ export class RuntimeConnections implements AcpProtocolResources {
           );
           notify({ kind: "handshake" });
           const negotiated = await handshake.initialize({ timeoutMs: 30_000 });
+          await this.agents.afterInitialize?.(adapter, launch, negotiated);
           await handshake.closeSession();
           connection.configureDiagnosticProbe(diagnosticProbeFor(negotiated));
           notify({ kind: "ready" });
@@ -145,11 +182,12 @@ export class RuntimeConnections implements AcpProtocolResources {
     const factory = this.factory(adapter, toolPaths, (event) =>
       this.preparationObservers.get(key)?.(event),
     );
-    if (!this.shared) this.shared = this.base.createPool(factory, key);
+    this.shared = this.sharedPool(factory, key);
     let pool = this.configurations.get(key);
     if (!pool) {
       pool = new AcpSessionPool(this.shared.scope(key, factory), this.logger);
       this.configurations.set(key, pool);
+      this.configAgents.set(key,adapter.id);
     }
     return { key, pool };
   }
@@ -190,7 +228,6 @@ export class RuntimeConnections implements AcpProtocolResources {
     onConnection?: (event: AcpConnectionPreparationEvent) => void,
   ): Promise<number> {
     this.assertOpen();
-    if (!this.pool) throw new Error("ACP connection pool is not ready");
     const configured = this.configured(adapter, toolPaths);
     if (onConnection)
       this.preparationObservers.set(configured.key, onConnection);
@@ -214,23 +251,47 @@ export class RuntimeConnections implements AcpProtocolResources {
     }
   }
 
-  async commitSwitch(revision: number): Promise<void> {
+  async openCandidate(revision: number, options: AcpProtocolSessionOptions) {
     this.assertOpen();
     const candidate = this.candidate;
-    if (!this.pool || candidate?.revision !== revision)
+    if (candidate?.revision !== revision) throw new Error("切换已失效");
+    const session = await candidate.pool.acquireSession(
+      this.sessionOptions(candidate.adapter, options),
+    );
+    if (candidate !== this.candidate || this.closing || this.disposed || candidate.session) {
+      await candidate.pool.release(session);
+      throw new Error("切换已失效");
+    }
+    // 暂不加入旧的普通租约集合，避免提交清理时把刚恢复的会话一并释放。
+    candidate.session = session;
+    this.sessions.set(session, candidate.pool);
+    return session;
+  }
+
+  private async discardOrdinary(only?: AcpSessionPool) {
+    await Promise.all(
+      [...this.ordinary].map(async (session) => {
+        const pool = this.sessions.get(session);
+        if (only && pool !== only) return;
+        this.sessions.delete(session);
+        this.ordinary.delete(session);
+        await pool?.discard(session);
+      }),
+    );
+  }
+
+  async commitSwitch(revision: number, publish?: () => void): Promise<void> {
+    this.assertOpen();
+    const candidate = this.candidate;
+    if (candidate?.revision !== revision)
       throw new Error("ACP switch is not ready or is superseded");
     this.selectionNeedsUpdate = true;
     try {
       // 项目层已请求停止普通会话；这里只归还其租约，保留任务通道。
-      await Promise.all(
-        [...this.ordinary].map(async (session) => {
-          const pool = this.sessions.get(session);
-          this.sessions.delete(session);
-          this.ordinary.delete(session);
-          await pool?.discard(session);
-        }),
-      );
-      await this.shared!.commitSwitch(revision);
+      if (!publish) await this.discardOrdinary();
+      await this.shared!.commitSwitch(revision, publish);
+      if (publish) await this.discardOrdinary();
+      if (candidate.session) this.ordinary.add(candidate.session);
       this.pool = candidate.pool;
       this.adapter = candidate.adapter;
       this.candidate = undefined;
@@ -256,13 +317,26 @@ export class RuntimeConnections implements AcpProtocolResources {
     this.selectionNeedsUpdate = false;
   }
 
-  open(
+  async open(
     agentKey: string,
     options: AcpProtocolSessionOptions = {},
-  ): AcpSessionPort {
+  ): Promise<AcpSessionPort> {
     this.assertOpen();
     const pool = this.poolFor(agentKey);
-    const session = this.openWithPool(pool, this.adapter, options);
+    const session = await pool.acquireSession(
+      this.sessionOptions(this.adapter, options),
+    );
+    if (
+      this.disposed ||
+      this.closing ||
+      this.pool !== pool ||
+      this.selectionNeedsUpdate ||
+      this.selected?.agentKey !== agentKey
+    ) {
+      await pool.release(session);
+      throw new Error("ACP 会话所属配置已切换或关闭");
+    }
+    this.sessions.set(session, pool);
     this.ordinary.add(session);
     return session;
   }
@@ -282,16 +356,6 @@ export class RuntimeConnections implements AcpProtocolResources {
       await pool.release(session);
       this.assertOpen();
     }
-    this.sessions.set(session, pool);
-    return session;
-  }
-
-  private openWithPool(
-    pool: AcpSessionPool,
-    adapter: AgentAdapter | undefined,
-    options: AcpProtocolSessionOptions,
-  ) {
-    const session = pool.createSession(this.sessionOptions(adapter, options));
     this.sessions.set(session, pool);
     return session;
   }
@@ -350,8 +414,13 @@ export class RuntimeConnections implements AcpProtocolResources {
     this.sessions.get(session)?.promote(session);
   }
 
-  async release(session: AcpSessionPort): Promise<void> {
+  async release(
+    session: AcpSessionPort,
+    options?: { forReload?: boolean },
+  ): Promise<void> {
     const pool = this.sessions.get(session);
+    // 切换关联失败时保留原通道，以便同一条会话重试关闭。
+    if (pool && options?.forReload) await session.closeRemoteForReload?.();
     this.sessions.delete(session);
     this.ordinary.delete(session);
     await pool?.release(session);
@@ -380,7 +449,15 @@ export class RuntimeConnections implements AcpProtocolResources {
       await session.loadSession(
         options.sessionId,
         options.workspacePath,
-        options.mcpServers?.length ? { mcpServers: options.mcpServers } : undefined,
+        options.mcpServers?.length ||
+          options.additionalDirectories !== undefined ||
+          options.scopeReload
+          ? {
+              mcpServers: options.mcpServers,
+              additionalDirectories: options.additionalDirectories,
+              scopeReload: options.scopeReload,
+            }
+          : undefined,
       );
     } finally {
       stopReplay();
@@ -419,6 +496,23 @@ export class RuntimeConnections implements AcpProtocolResources {
     }
   }
 
+  async retireAgent(agentId: string) {
+    if (!this.shared?.retireConfiguration) return;
+    for (const [key, id] of this.configAgents) {
+      if (id !== agentId) continue;
+      const pool = this.configurations.get(key);
+      if (pool) await this.discardOrdinary(pool);
+      await this.shared.retireConfiguration(key);
+      if (this.pool === this.configurations.get(key)) {
+        this.pool = undefined;
+        this.adapter = undefined;
+        this.selected = undefined;
+      }
+      this.configurations.delete(key);
+      this.configAgents.delete(key);
+    }
+  }
+
   close(options?: { force?: boolean }): Promise<void> {
     if (this.closing) return this.closing;
     if (!this.shared) return Promise.resolve();
@@ -426,6 +520,7 @@ export class RuntimeConnections implements AcpProtocolResources {
       this.pool = undefined;
       this.shared = undefined;
       this.configurations.clear();
+      this.configAgents.clear();
       this.preparationObservers.clear();
       this.adapter = undefined;
       this.candidate = undefined;
@@ -440,6 +535,7 @@ export class RuntimeConnections implements AcpProtocolResources {
 
   async dispose(options?: { force?: boolean }): Promise<void> {
     this.disposed = true;
+    await Promise.all([...this.isolated].map((dispose) => dispose()));
     await this.close(options);
   }
 }

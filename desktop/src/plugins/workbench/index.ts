@@ -1,3 +1,5 @@
+import { createEditorPreferences } from "./appearance/editorPreferences.ts";
+import { createShortcuts } from "./shortcuts/registry.ts";
 import type { Context } from "cordis";
 import type { ConfigurationScope } from "../configuration/types.ts";
 import { desktopSettingsKey } from "../configuration/service.ts";
@@ -13,6 +15,7 @@ import { createWindowChrome } from "./window/windowChrome.ts";
 import { observeTaskbarUnread } from "./window/taskbarUnread.ts";
 import { createLogger, type LoggerFactory } from "../../shared/logging/logger.ts";
 import type { PanelLayoutCompatibility } from "./types.ts";
+import { openLauncherPanel } from "./navigation/launcher.ts";
 
 export const name = "workbench";
 export const inject = ["host", "configuration"];
@@ -45,11 +48,23 @@ export function apply(
   const { window, storage, shell, exitGate } = ctx.host;
   const logger = loggerFactory("ui");
   const chrome = window.chrome ? createWindowChrome(window.chrome, logger) : undefined;
+  const editor = createEditorPreferences(ctx.configuration.register(
+    desktopSettingsKey, ["editorPreferences", "editorRemoteSave", "editorSoftWrap"],
+  ));
+  ctx.effect(() => () => editor.dispose(), "workbench:editor-configuration");
+  const shortcuts = createShortcuts(
+    ctx.configuration.register(desktopSettingsKey, ["shortcutOverrides"]),
+    () => workbench.navigation.getState().openSettingsTab("shortcuts"),
+  );
+  ctx.effect(() => () => shortcuts.dispose(), "workbench:shortcut-configuration");
   const workbench = new DesktopWorkbench(
     window,
     appearance,
     storage,
     {
+      editorTools: ctx.host.files?.editorTools,
+      editorPreferences: editor.service,
+      shortcuts: shortcuts.service,
       exitGate,
       Window: WorkbenchWindow,
       shutdownWindow: options?.shutdownWindow,
@@ -60,6 +75,18 @@ export function apply(
     },
   );
   ctx.provide(name, workbench.service);
+  const keyboardWindow = options?.appearanceRoot?.ownerDocument.defaultView ?? globalThis.window;
+  if (keyboardWindow)
+    ctx.effect(() => shortcuts.attach(keyboardWindow), "workbench:shortcut-listener");
+  ctx.effect(() => {
+    let active = true;
+    let stop: (() => void) | undefined;
+    void ctx.host.listenLauncher((target) => {
+      if (!active) throw new Error("工作台正在关闭。");
+      return openLauncherPanel(workbench.service, target);
+    }).then((dispose) => { if (active) stop = dispose; else dispose(); }).catch((error: unknown) => logger.warn("launcher-listener", { error: String(error) }));
+    return () => { active = false; stop?.(); };
+  }, "workbench:launcher");
   ctx.effect(() => () => workbench.dispose(), "workbench:resources");
   if (ctx.host.isNative() && window.setTaskbarUnread) {
     const write = window.setTaskbarUnread.bind(window);

@@ -1,9 +1,11 @@
 import { readdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import ts from "typescript";
+import postcss from "postcss";
 import { expect, it } from "vitest";
 
 const rawSvg = new Map([
+  ["plugins/git/ui/GitHistory.tsx", "0 0 ${graphSize} ${size}"],
   ["shared/ui/UiIcon.tsx", "ui-icon"],
   ["plugins/diagnostics/ui/ResourceReport.tsx", "0 0 600 160"],
   ["plugins/diagnostics/ui/perf/MemoryChart.tsx", "0 0 ${WIDTH} ${HEIGHT}"],
@@ -37,13 +39,49 @@ const interactiveRoles = new Set([
   "switch",
   "menuitem",
 ]);
-const iconTag = /(?:Icon|Glyph|Spinner|BadgeDot|StatusDot|BrandMark)$|^Svg$/;
+const iconTag = /(?:Icon|Glyph|Spinner|BadgeDot|StatusDot|Brand(?:Mark|Orb))$|^Svg$/;
+
+function privateFontTokens(file: string, source: string) {
+  const violations: string[] = [];
+  if (file === "shared/styles/index.css") return violations;
+  postcss.parse(source).walkDecls((decl) => {
+    if (/^--(?:ui-font-size$|text-ui-)/.test(decl.prop))
+      violations.push(`${file}:${decl.source?.start?.line} ${decl.prop}`);
+  });
+  return violations;
+}
+
+it("业务页面不得重定义共享字号刻度，覆盖嵌套媒体规则", () => {
+  const violations: string[] = [];
+  for (const entry of readdirSync("src", {
+    recursive: true,
+    encoding: "utf8",
+  })) {
+    if (entry.endsWith(".css"))
+      violations.push(
+        ...privateFontTokens(
+          entry.replaceAll("\\", "/"),
+          readFileSync(join("src", entry), "utf8"),
+        ),
+      );
+  }
+  expect(violations).toEqual([]);
+  expect(
+    privateFontTokens(
+      "feature.css",
+      "@media(min-width:1px){.panel{--text-ui-sm:11px;--ui-font-size:13px;}}",
+    ),
+  ).toHaveLength(2);
+  expect(
+    privateFontTokens("shared/styles/index.css", ":root{--text-ui-sm:12px;}"),
+  ).toEqual([]);
+});
 
 it("keeps skill and MCP page filters on the shared control font scale", () => {
   const controls = readFileSync("src/shared/ui/PageFilterControls.tsx", "utf8");
   expect(controls).toContain('const pageFilterSize = "min-h-9 text-ui-sm"');
   expect(controls).toMatch(
-    /<input\s+type="search"[\s\S]*?className=\{[^}]*\}\s*\$\{pageFilterSize\}/,
+    /<input\s+type="search"[\s\S]*?className=\{[^}]*\}\s*\$\{compact \? "min-h-7 text-ui-sm" : pageFilterSize\}/,
   );
   expect(controls).toMatch(
     /<Listbox\s+\{\.\.\.props\}\s+className=\{[^\n]*\$\{pageFilterSize\}/,
@@ -60,6 +98,14 @@ it("keeps skill and MCP page filters on the shared control font scale", () => {
   expect(mcp).toMatch(/<PageFilterSearch\s+label="搜索 MCP"/);
   expect(mcp).toMatch(/<PageFilterListbox\s+label="筛选状态"/);
   expect(mcp).toMatch(/<PageFilterListbox\s+label="筛选传输方式"/);
+  const tree = readFileSync("src/plugins/documents/ui/FileTree.tsx", "utf8");
+  expect(tree).toMatch(
+    /<PageFilterSearch\s+label="搜索文件"[^>]*?\bcompact\s*\/>/,
+  );
+  const menu = readFileSync("src/shared/ui/ContextMenu.tsx", "utf8");
+  expect(menu).toMatch(
+    /<PageFilterSearch\b[\s\S]*?className="flex-1"\s+compact/,
+  );
 });
 
 function jsxAttribute(
@@ -88,6 +134,13 @@ it("routes desktop glyphs, text and control heights through scalable UI styles",
       continue;
     }
 
+    // Plain TS has no JSX. Keep escaped literals for TypeScript to decode.
+    if (
+      file.endsWith(".ts") &&
+      !/fontSize|font-size|text-|[▶▷▸▹▾▿▼▽►◄▴▲◀◂\\]/.test(source)
+    ) {
+      continue;
+    }
     const ast = ts.createSourceFile(file, source, ts.ScriptTarget.Latest, true);
     const iconAliases = new Set<string>();
     for (const statement of ast.statements) {
@@ -142,6 +195,14 @@ it("routes desktop glyphs, text and control heights through scalable UI styles",
           report(node, "use a minimum height so control contents can grow");
         }
       }
+      if (
+        (ts.isJsxText(node) ||
+          ts.isStringLiteral(node) ||
+          ts.isTemplateLiteralToken(node)) &&
+        /[▶▷▸▹▾▿▼▽►◄▴▲◀◂]/.test(node.text)
+      ) {
+        report(node, "use a shared Chevron icon instead of a text triangle");
+      }
       if (ts.isStringLiteral(node) || ts.isTemplateLiteralToken(node)) {
         const value = node.text;
         if (
@@ -163,6 +224,10 @@ it("routes desktop glyphs, text and control heights through scalable UI styles",
         const terminalFont =
           file === "plugins/terminal/ui/TerminalSessionView.tsx" &&
           value === "readTerminalFontSize(host)";
+        // The code sample previews the explicit editor size, independent of the UI scale.
+        const editorPreview =
+          file === "plugins/workbench/ui/EditorSettings.tsx" &&
+          value === "previewSize ?? p.fontSize";
         const mermaidFont =
           file === "shared/ui/markdown/MermaidBlock.tsx" &&
           value === "`${uiFontSize}px`";
@@ -170,6 +235,7 @@ it("routes desktop glyphs, text and control heights through scalable UI styles",
           !scalesWithFont.test(value) &&
           !editorDecoration &&
           !terminalFont &&
+          !editorPreview &&
           !mermaidFont
         ) {
           report(node, "derive fontSize from a shared font token");
@@ -240,4 +306,22 @@ it("routes desktop glyphs, text and control heights through scalable UI styles",
     }
   }
   expect(violations).toEqual([]);
+});
+
+it("shares project form fields across new, edit and repair flows", () => {
+  const form = readFileSync(
+    "src/plugins/remoteProject/ui/AddRemoteProjectModal.tsx",
+    "utf8",
+  );
+  const fields = readFileSync(
+    "src/plugins/remoteProject/ui/ProjectFolderFields.tsx",
+    "utf8",
+  );
+  expect(form).toContain("<ProjectFolderFields");
+  expect(fields).toMatch(
+    /aria-label="项目名称"[\s\S]*?className=\{[^\n]*text-ui-sm/,
+  );
+  expect(fields).toMatch(
+    /className=\{[^\n]*text-ui-sm[^\n]*\n\s*leadingIcon=\{<PlusIcon[^\n]*\n\s*align="start"\s*>\s*添加文件夹/,
+  );
 });

@@ -3,6 +3,9 @@ import { createDesktopRuntime } from "../../src/bootstrap/bootstrap.ts";
 import type { DesktopSessionOperations } from "../../src/bootstrap/bootstrap.ts";
 import type { AcpProcessHost, HostRuntime } from "../../src/plugins/host/types.ts";
 
+/** 实验性功能在测试里默认打开，测「默认关闭」的用例自己写入关闭。 */
+const experimentsKey = "aaw-desktop/experiments.v1";
+
 /** Unused test operations fail loudly; production always supplies the full host. */
 export function createTestDesktopRuntime(
   host: Pick<DesktopSessionOperations, "attachPreloading" | "close"> &
@@ -11,6 +14,8 @@ export function createTestDesktopRuntime(
   contribute?: Parameters<typeof createDesktopRuntime>[3],
   backend?: HostRuntime,
 ) {
+  if (localStorage.getItem(experimentsKey) === null)
+    localStorage.setItem(experimentsKey, JSON.stringify({ supervisor: true }));
   const unused = (): never => {
     throw new Error("Unexpected runtime host operation in this test");
   };

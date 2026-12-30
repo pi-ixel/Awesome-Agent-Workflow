@@ -12,7 +12,7 @@
  * - 过滤：复用 mention 的归一子串 / 子序列口径（分隔符与大小写不敏感）。
  */
 import type { ProjectSlashEntry } from "../../ui/extension.ts";
-import type { AgentCommandEntry } from "../../../acpRuntime/types.ts";
+import type { AgentCommandEntry } from "../../../agentRuntime/types.ts";
 import type { SlashSkillCatalog } from "../../../skills/service.ts";
 import type { SkillReference } from "../../composer/skillReferences.ts";
 
@@ -109,8 +109,8 @@ export function buildSlashItems(
     ...STATIC_ITEMS,
     ...extensionEntries.map((entry): SlashItem => ({
       ...entry,
-      group: extensionGroup,
-      kind: "action",
+      group: entry.insertText === undefined ? extensionGroup : "内置技能",
+      kind: entry.insertText === undefined ? "action" : "insert",
     })),
     ...(localSkills?.skills ?? []).map((skill): SlashItem => ({
       id: `local-skill:${skill.path}`,

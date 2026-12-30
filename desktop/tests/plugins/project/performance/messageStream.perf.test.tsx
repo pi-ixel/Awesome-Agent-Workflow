@@ -11,7 +11,7 @@ import { useSessionStore } from "../../../helpers/foreground.ts";
  * 4. 快照脏判：条目未变更的重复 flush 不再序列化；千级条目单次
  *    序列化耗时有界（宽松上限防 CI 抖动，实际值打印读数）。
  */
-import { act, render } from "@testing-library/react";
+import { act, render, waitFor } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { SessionView } from "../../../../src/plugins/project/conversation/ui/SessionView.tsx";
@@ -65,6 +65,43 @@ describe("消息流性能基准", () => {
     expect(mounted).toBeLessThanOrEqual(WINDOW_CHUNK);
   });
 
+  it("快速切换先显示最后两轮，后续补齐当前会话且保留首屏节点", () => {
+    vi.useFakeTimers();
+    useSessionStore.getState().seedPerfMessages(12);
+    const { container } = render(<SessionView />);
+    const rows = () => Array.from(container.querySelectorAll('[data-item-kind="assistant"]'));
+    act(() => useSessionStore.setState({ activeSessionId: "first" }));
+    act(() => useSessionStore.setState({ activeSessionId: "second" }));
+    const firstFrame = rows();
+    expect(firstFrame).toHaveLength(2);
+    // 走完首帧时还不能补挂，否则会阻塞这一帧的绘制。
+    act(() => { vi.advanceTimersToNextFrame(); });
+    expect(rows()).toHaveLength(2);
+    for (let i = 0; i < 3; i++) {
+      act(() => { vi.advanceTimersByTime(32); });
+    }
+    expect(rows()).toHaveLength(12);
+    expect(rows().at(-2)).toBe(firstFrame[0]);
+    expect(rows().at(-1)).toBe(firstFrame[1]);
+  });
+
+  it.each([6, 8, 14])("已显示 %i 轮时追加新轮次，不挤掉再挂回最早的回答", async (turns) => {
+    useSessionStore.getState().seedPerfMessages(turns);
+    const { container } = render(<SessionView />);
+    const rows = () => container.querySelectorAll('[data-item-kind="assistant"]');
+    await waitFor(() => expect(rows()).toHaveLength(turns));
+    const previous = Array.from(rows());
+    act(() => useSessionStore.getState().beginTurn("下一轮"));
+    expect(Array.from(rows()).every((row, i) => row === previous[i])).toBe(true);
+    expect(rows()).toHaveLength(turns);
+    act(() => {
+      feedChunk("新回答");
+      useSessionStore.getState().flushStreamingChunks();
+    });
+    await waitFor(() => expect(rows()).toHaveLength(turns + 1));
+    for (const [i, row] of previous.entries()) expect(rows()[i]).toBe(row);
+  });
+
   it("流式分片到达：历史消息 DOM 零变更（memo + 引用稳定）", async () => {
     useSessionStore.getState().seedPerfMessages(500);
     render(<SessionView />);
@@ -72,7 +109,8 @@ describe("消息流性能基准", () => {
     // 窗口内最旧的一条消息：分片到达期间它必须一动不动
     const first = document.querySelector("[data-item-kind]");
     expect(first).not.toBeNull();
-    const observer = new MutationObserver(() => undefined);
+    const mutations: MutationRecord[] = [];
+    const observer = new MutationObserver((records) => mutations.push(...records));
     observer.observe(first as Element, {
       childList: true,
       subtree: true,
@@ -89,7 +127,8 @@ describe("消息流性能基准", () => {
       await Promise.resolve();
     });
 
-    expect(observer.takeRecords()).toHaveLength(0);
+    expect(first?.isConnected).toBe(true);
+    expect([...mutations, ...observer.takeRecords()]).toHaveLength(0);
     observer.disconnect();
     // 尾部确实更新了（证明断言不是「整个流都没动」）
     expect(document.body.textContent).toContain("新增分片：历史不应重渲。");

@@ -1,3 +1,4 @@
+import { TurnUsageBadge } from "../../src/plugins/project/conversation/ui/TurnUsageBadge.tsx";
 import { useState } from "react";
 import { HintNumber } from "../../src/shared/ui/controls/HintNumber.tsx";
 import { HintSurface } from "../../src/shared/ui/controls/HintSurface.tsx";
@@ -31,6 +32,23 @@ export function HintMotionFixture() {
         </dl>
         <button type="button" className="block">浮框内操作</button>
       </HintSurface>
+      <div className="fixed right-3 bottom-8">
+        <TurnUsageBadge
+          usage={{
+            samples: [
+              {
+                scope: "message",
+                messageId: "a",
+                inputTokens: 195,
+                outputTokens: 9,
+                cachedReadTokens: 17792,
+                cachedWriteTokens: 0,
+                totalTokens: 17996,
+              },
+            ],
+          }}
+        />
+      </div>
     </div>
   );
 }

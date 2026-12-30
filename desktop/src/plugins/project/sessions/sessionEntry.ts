@@ -2,6 +2,7 @@ import { projectConversationPageId } from "../workspace/pageIds.ts";
 import type { DesktopProject } from "../lifecycle/project.ts";
 import type { PageActivation, WorkbenchLayout } from "../../workbench/types.ts";
 import { pathKey } from "../../../shared/panelPaths.ts";
+import { isPrivateWorkspace } from "../workspace/knownPaths.ts";
 /**
  * 「点会话自动重连」的共享入口（workbench 组装层）：
  * 项目树与会话视角（跨项目最近会话列表）共用同一条打开路径。
@@ -71,7 +72,7 @@ export function flattenRecentSessions(
 export function openSessionFromEntry(
   project: Pick<
     DesktopProject,
-    "focusSession" | "openSession" | "enqueueSessionNavigation" | "workspace" | "foreground"
+    "focusSession" | "openSession" | "enqueueSessionNavigation" | "workspace" | "foreground" | "isAgentSelected"
   >,
   layout: WorkbenchLayout,
   path: string,
@@ -80,9 +81,13 @@ export function openSessionFromEntry(
   isCurrent: () => boolean,
   supersede: () => void,
   logger = createLogger("app"),
+  onOpened?: () => void,
 ): Promise<void> {
   if (!isCurrent()) return Promise.resolve();
+  // 私有工作区的会话由登记它的插件在自己的页面上显示：原地打开，不切到项目会话页。
+  const inPlace = isPrivateWorkspace(project.workspace.getState(), path);
   if (
+    !inPlace &&
     pathKey(layout.navigation.getState().contextPath ?? "") !==
       pathKey(path) &&
     layout.navigationGuard.pending()
@@ -98,16 +103,21 @@ export function openSessionFromEntry(
             isCurrent,
             supersede,
             logger,
+            onOpened,
           )
         : undefined,
     );
   const ui = layout.navigation.getState();
   // 回滚锚点：点击前的视图（失败时回到「没点过」的样子）
   const previousView: PageActivation = { viewId: ui.viewId, contextPath: ui.contextPath };
+  const rollback = () => {
+    if (!inPlace) layout.navigation.getState().restoreContextView(previousView);
+  };
   const { session } = project.foreground;
   const openingStore = session.getState();
   openingStore.beginOpenSession(sessionId);
-  ui.openView(projectConversationPageId, path);
+  if (!inPlace) ui.openView(projectConversationPageId, path);
+  onOpened?.();
 
   if (project.focusSession(path, sessionId, agentKey)) {
     supersede();
@@ -119,11 +129,13 @@ export function openSessionFromEntry(
     return Promise.resolve();
   }
 
-  // Explicit-owner notifications may only focus their retained runtime. Never
-  // reopen a same-ID session using the currently selected, unrelated Agent.
-  if (agentKey !== undefined) {
+  // 会话已释放时只能用当前选中的 Agent 重新载入；属于别的 Agent 就不打开，
+  // 免得把另一个 Agent 的同 ID 会话当成目标。
+  const isOwnerSelected = () =>
+    agentKey === undefined || project.isAgentSelected(agentKey);
+  if (!isOwnerSelected()) {
     openingStore.endOpenSession(sessionId);
-    ui.restoreContextView(previousView);
+    rollback();
     return Promise.reject(
       new Error("通知所属 Agent 会话已关闭，请切换到该 Agent 后重新打开"),
     );
@@ -133,9 +145,11 @@ export function openSessionFromEntry(
     const canFocus = () => isCurrent() && isLatest();
     try {
       if (!canFocus()) return;
-      const workspace = project.workspace.getState();
-      if (pathKey(workspace.activePath ?? "") !== pathKey(path))
-        workspace.selectWorkspace(path);
+      // 排队期间可能切换了 Agent
+      if (!isOwnerSelected()) {
+        rollback();
+        return;
+      }
       const opened = await project.openSession(path, {
         sessionId,
         shouldFocus: canFocus,
@@ -145,7 +159,7 @@ export function openSessionFromEntry(
         project.workspace.getState().openWorkspace(path);
         session.getState().openSession(sessionId);
       } else {
-        layout.navigation.getState().restoreContextView(previousView);
+        rollback();
       }
     } catch (error) {
       // 编排本身的意外错误：同样回滚，不让用户停在假会话视图里
@@ -154,8 +168,7 @@ export function openSessionFromEntry(
         sessionId,
         reason: error instanceof Error ? error.message : String(error),
       });
-      if (canFocus())
-        layout.navigation.getState().restoreContextView(previousView);
+      if (canFocus()) rollback();
     } finally {
       if (isLatest()) openingStore.endOpenSession(sessionId);
     }

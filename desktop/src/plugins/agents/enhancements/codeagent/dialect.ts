@@ -1,3 +1,5 @@
+import { builtinToolKinds } from "../../../../contracts/agent/tools.ts";
+import { taskChange } from "./taskTools.ts";
 import type { AcpDialect } from "../../../acpRuntime/types.ts";
 import type { AcpSessionEvent } from "../../../acpRuntime/events.ts";
 import { parseToolKind } from "../../../../contracts/acp/tools.ts";
@@ -15,6 +17,7 @@ type ToolEvent = Extract<
   AcpSessionEvent,
   { type: "tool_call" | "tool_call_update" }
 >;
+
 interface Task {
   id: string;
   parent?: string;
@@ -384,6 +387,7 @@ export function createCodeAgentDialect(): AcpDialect {
     };
   }
   const enhance = (event: AcpSessionEvent): AcpSessionEvent => {
+    if (event.type === "plan") return { ...event, source: "standard" };
     if (event.type !== "tool_call" && event.type !== "tool_call_update")
       return event;
     const id = key(event.sessionId, event.toolCallId);
@@ -433,7 +437,23 @@ export function createCodeAgentDialect(): AcpDialect {
     remember(parents, id, merged);
     const name = toolNameOf(merged);
     if (!name) return presented;
-    if (!spawner.test(name)) return { ...presented, toolName: name };
+    if (!spawner.test(name)) {
+      // session/load 的标题可能是路径或命令，只认结构化工具名。
+      const fallback = merged.kind == null ? builtinToolKinds.get(name) : undefined;
+      const change =
+        merged.status === "completed" &&
+        !owners.has(id) &&
+        !event.subagent &&
+        !event.removed
+          ? taskChange(name, merged.rawInput, merged.content)
+          : undefined;
+      return {
+        ...presented,
+        toolName: name,
+        ...(fallback && { kind: fallback }),
+        ...(change && { taskChange: change }),
+      };
+    }
     // Missing live parent IDs may only be recovered from explicit history identity.
     const agentId = asString(object(merged.rawOutput)?.agentId);
     const orphan = agentId
@@ -457,13 +477,17 @@ export function createCodeAgentDialect(): AcpDialect {
       }
       if (event.type !== "tool_call" && event.type !== "tool_call_update")
         return [];
-      const merged = parents.get(key(event.sessionId, event.toolCallId));
+      const identity = key(event.sessionId, event.toolCallId);
+      const merged = parents.get(identity);
       if (
         !merged ||
-        toolNameOf(merged) !== "TodoWrite" ||
-        merged.status !== "completed"
+        merged.status !== "completed" ||
+        owners.has(identity) ||
+        event.subagent
       )
         return [];
+      const name = toolNameOf(merged);
+      if (name !== "TodoWrite") return [];
       const todos = object(merged.rawInput)?.todos;
       if (!Array.isArray(todos)) return [];
       const entries: PlanEntry[] = [];
@@ -491,7 +515,9 @@ export function createCodeAgentDialect(): AcpDialect {
       const signature = planSignature(entries);
       if (planSignatures.get(event.sessionId) === signature) return [];
       remember(planSignatures, event.sessionId, signature);
-      return [{ type: "plan", sessionId: event.sessionId, entries }];
+      return [
+        { type: "plan", source: "todo", sessionId: event.sessionId, entries },
+      ];
     },
     requireConfigurationConfirmation: true,
     normalizeConfigOptions,

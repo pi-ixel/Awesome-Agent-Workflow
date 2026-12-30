@@ -54,7 +54,7 @@ beforeEach(() => {
       selectionKey: () => agentKey,
     } as unknown as AgentsService,
   );
-  projectIndexes.archive
+  void projectIndexes.archive
     .getState()
     .archiveSession(target.workspacePath, target.sessionId, agentKey);
 });
@@ -65,7 +65,7 @@ it("processes a fixed batch sequentially, retaining precheck failures for retry"
   const late = { ...target, sessionId: "late" };
   const archive = projectIndexes.archive.getState().archiveSession;
   for (const item of [owned, last])
-    archive(item.workspacePath, item.sessionId, agentKey);
+    void archive(item.workspacePath, item.sessionId, agentKey);
   const groups = projectIndexes.groups.register();
   groups.publish(owned.workspacePath, [
     {
@@ -92,13 +92,13 @@ it("processes a fixed batch sequentially, retaining precheck failures for retry"
   );
   await vi.waitFor(() => expect(nativeDelete).toHaveBeenCalledOnce());
   expect(projectIndexes.deletions.store.getState().batch?.isRunning).toBe(true);
-  archive(late.workspacePath, late.sessionId, agentKey);
+  void archive(late.workspacePath, late.sessionId, agentKey);
   queue.push(late);
   finish();
   await deleting;
   const status = projectIndexes.deletions.store.getState().batch;
   expect(status).toMatchObject({ isRunning: false, succeeded: 2 });
-  expect(status?.failed[deletionKey(owned)]).toContain("定时任务或工作流拥有");
+  expect(status?.failed[deletionKey(owned)]).toContain("自动任务或工作流拥有");
   expect(nativeDelete.mock.calls.map((call) => call[2])).toEqual([
     target.sessionId,
     last.sessionId,
@@ -116,7 +116,7 @@ it("processes a fixed batch sequentially, retaining precheck failures for retry"
 
 it("leaves untouched batch entries out of the persisted recovery log", async () => {
   const later = { ...target, sessionId: "later" };
-  projectIndexes.archive
+  void projectIndexes.archive
     .getState()
     .archiveSession(later.workspacePath, later.sessionId, agentKey);
   let isOpen = true;
@@ -195,7 +195,7 @@ it("retries only local cleanup when deleting the target browser snapshot fails",
     .mockResolvedValue(undefined);
   const other = { ...target, workspacePath: "D:/Other" };
   const clean = () => Promise.resolve();
-  projectIndexes.archive
+  void projectIndexes.archive
     .getState()
     .archiveSession(other.workspacePath, other.sessionId, other.agentKey);
   try {
@@ -221,6 +221,33 @@ it("retries only local cleanup when deleting the target browser snapshot fails",
     forgot.mockRestore();
   }
 });
+
+it.each([true, false])(
+  "删除会话只清理对应项目的浏览器授权（同一项目 %s）",
+  async (owned) => {
+    const catalog = vi.spyOn(browser, "dataCatalog").mockResolvedValue([
+      {
+        workspaceId: owned ? target.workspacePath : "D:/Other",
+        sessionId: target.sessionId,
+        partitionId: "fixture",
+        directory: "",
+        lifecycle: "active",
+        activeTabCount: 0,
+        occupancy: { bytes: null, status: "unknown", reason: null },
+      },
+    ]);
+    const clear = vi
+      .spyOn(browser, "clearSessionData")
+      .mockResolvedValue("completed");
+    try {
+      await deleteArchivedSession(target, () => Promise.resolve());
+      expect(clear.mock.calls).toEqual(owned ? [[target.sessionId]] : []);
+    } finally {
+      clear.mockRestore();
+      catalog.mockRestore();
+    }
+  },
+);
 
 it("refuses sessions owned by another executor", async () => {
   projectIndexes.catalog.excludeSessions([target]);
@@ -284,7 +311,7 @@ it("retains archive and error status after source deletion fails", async () => {
     projectIndexes.deletions.store.getState().entries[deletionKey(target)]
       ?.error,
   ).toBe("source is locked");
-  projectIndexes.archive
+  void projectIndexes.archive
     .getState()
     .unarchiveSession(target.workspacePath, target.sessionId, agentKey);
   expect(projectIndexes.archive.getState().archivedSessions.size).toBe(1);
@@ -303,5 +330,48 @@ it("does not invoke the native deletion when its journal cannot be saved", async
     expect(projectIndexes.archive.getState().archivedSessions.size).toBe(1);
   } finally {
     write.mockRestore();
+  }
+});
+
+import { execFileSync } from "node:child_process";
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+it("归档再删除会话后保留关联工作树和用户草稿", async () => {
+  const dir = mkdtempSync(join(tmpdir(), "aaw-session-tree-"));
+  try {
+    const git = (...args: string[]) =>
+      execFileSync("git", args, {
+        cwd: dir,
+        encoding: "utf8",
+        windowsHide: true,
+      });
+    git("init", "-b", "main");
+    git(
+      "-c",
+      "user.name=Test",
+      "-c",
+      "user.email=t@example.org",
+      "commit",
+      "--allow-empty",
+      "-m",
+      "base",
+    );
+    const workspacePath = join(dir, "linked");
+    git("worktree", "add", "-b", "topic", workspacePath);
+    const file = join(workspacePath, "draft.txt");
+    writeFileSync(file, "keep");
+    const item = { ...target, workspacePath, sessionId: "linked-session" };
+    await projectIndexes.archive
+      .getState()
+      .archiveSession(workspacePath, item.sessionId, agentKey);
+    expect(readFileSync(file, "utf8")).toBe("keep");
+    await deleteArchivedSession(item, () => Promise.resolve());
+    expect(git("worktree", "list", "--porcelain")).toContain(
+      "branch refs/heads/topic",
+    );
+    expect(readFileSync(file, "utf8")).toBe("keep");
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
   }
 });

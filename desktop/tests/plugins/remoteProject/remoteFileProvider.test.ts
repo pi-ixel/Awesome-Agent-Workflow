@@ -35,8 +35,10 @@ describe("createDocumentFileHost + remoteFileProvider routing", () => {
       ],
     ]);
 
+    const startBinaryRead = vi.fn().mockResolvedValue(7);
     const remoteProvider = createRemoteDocumentFileProvider({
       getById: (id) => records.get(id) ?? null,
+      startBinaryRead,
       listDirectory: (_connectionId, remotePath) =>
         Promise.resolve({
           path: remotePath,
@@ -82,6 +84,9 @@ describe("createDocumentFileHost + remoteFileProvider routing", () => {
       saveMarkdown: vi.fn(),
       gitStatus: vi.fn(),
       gitDiff: vi.fn(),
+      gitAction: vi.fn(), gitHistory: vi.fn(), gitInspect: vi.fn(),
+      gitBranches: vi.fn(),
+      gitCommitsSince: vi.fn(),
       watch: vi.fn().mockResolvedValue(() => {}),
     };
 
@@ -95,6 +100,13 @@ describe("createDocumentFileHost + remoteFileProvider routing", () => {
     // 1. 本地目录走本地 panel
     await files.directory("D:/dev/local-project");
     expect(localPanel.directory).toHaveBeenCalledWith("D:/dev/local-project");
+    let current = true;
+    await files.directory("D:/dev/next", () => current);
+    expect(localPanel.directory).toHaveBeenLastCalledWith("D:/dev/next", expect.any(Function));
+    const valid = localPanel.directory.mock.calls[1]![1] as () => boolean;
+    expect(valid()).toBe(true);
+    current = false;
+    expect(valid()).toBe(false);
 
     // 2. 两个远程项目同名目录分别读取各自内容，且返回的 entry.path 携带各自 projectId
     const dirA = await files.directory(formatRemoteProjectPath("rp_alice", "/srv/app"));
@@ -106,6 +118,15 @@ describe("createDocumentFileHost + remoteFileProvider routing", () => {
     const previewB = await files.preview(dirB.entries[0]!.path);
     expect(previewA.content).toBe("alice-data");
     expect(previewB.content).toBe("bob-data");
+    const remoteDeck = (projectId: string) => formatRemoteProjectPath(projectId, "/srv/app/deck.pptx");
+    await expect(remoteProvider.resolveBinarySource?.(remoteDeck("rp_alice"))).resolves.toEqual({
+      generation: 7, connectionId: "conn-alice", remotePath: "/srv/app/deck.pptx",
+    });
+    await expect(remoteProvider.resolveBinarySource?.(remoteDeck("rp_bob"))).resolves.toEqual({
+      generation: 7, connectionId: "conn-bob", remotePath: "/srv/app/deck.pptx",
+    });
+    await expect(remoteProvider.resolveBinarySource?.(remoteDeck("missing"))).rejects.toThrow("未找到远程项目记录");
+    expect(startBinaryRead).toHaveBeenCalledTimes(2);
 
     // 3. 远端只读语义：watch 返回空释放器，saveMarkdown 与 openInFileManager 拒绝
     const unwatch = await files.watch(

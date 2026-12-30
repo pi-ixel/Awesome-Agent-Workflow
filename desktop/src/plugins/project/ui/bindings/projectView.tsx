@@ -14,6 +14,7 @@ export interface ProjectViewBinding {
   readonly sidebar: ReadonlySnapshot<ProjectSidebarState>;
   readonly navigation?: ProjectViewNavigation;
   readonly gitReview?: ReadonlySnapshot<Partial<GitReviewNavigation>>;
+  readonly greetingProfile?: ReadonlySnapshot<{ readonly name: string }>;
   /** 插件给项目界面的扩展（未装配时为空 store）。 */
   readonly extension?: ReadonlySnapshot<{ readonly view?: ProjectExtension }>;
   readonly isActive: () => boolean;

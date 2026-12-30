@@ -1,0 +1,16 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 184 18" preserveAspectRatio="none">
+  <path
+    fill="none"
+    stroke="#fff"
+    stroke-width="1.5"
+    stroke-linecap="round"
+    d="M2 5.2C32 9.4 64 11.4 94 10.6c30-.8 58-2.8 88-6.4"
+  />
+  <path
+    fill="none"
+    stroke="#fff"
+    stroke-width="1.15"
+    stroke-linecap="round"
+    d="M12 6.4l-4.5-2.6M18 7.2l-3.8 2.8M28 8.3l-4.2-2.7M36 9l-3.6 2.8M48 9.8l-4.1-2.8M57 10.2l-3.5 2.7M70 10.7l-4.2-2.8M80 10.8l-3.5 2.7M93 10.6l-4.1-2.8M104 10.3l-3.4 2.7M117 9.7l-4.1-2.7M128 9l-3.4 2.6M141 8l-4.1-2.6M152 7.1l-3.5 2.6M165 5.9l-4.1-2.4M174 5l-3.2 2.4"
+  />
+</svg>

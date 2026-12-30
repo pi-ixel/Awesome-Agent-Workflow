@@ -4,7 +4,7 @@ use std::collections::BTreeSet;
 
 pub const PROFILE: &str = "CodeAgent 用户配置";
 
-fn config(bytes: Option<&[u8]>) -> Result<Map<String, Value>> {
+pub(super) fn config(bytes: Option<&[u8]>) -> Result<Map<String, Value>> {
     match bytes {
         None => Ok(Map::new()),
         Some(bytes) => {
@@ -13,7 +13,7 @@ fn config(bytes: Option<&[u8]>) -> Result<Map<String, Value>> {
     }
 }
 
-fn servers(value: &Map<String, Value>) -> Result<Option<&Map<String, Value>>> {
+pub(super) fn servers(value: &Map<String, Value>) -> Result<Option<&Map<String, Value>>> {
     value
         .get("mcpServers")
         .map(|value| {
@@ -183,7 +183,8 @@ fn plugins(
     workspace: Option<&Path>,
     entries: &mut Vec<Configured>,
 ) {
-    let plugin_root = home.join(".cac").join("plugins");
+    let Ok(config) = crate::codeagent_config::root(home) else { return };
+    let plugin_root = config.join("plugins");
     let Ok(index) = read_json(&plugin_root.join("installed_plugins.json")) else {
         return;
     };
@@ -288,6 +289,15 @@ fn inventory(
         entries,
         warnings,
     ))
+}
+
+pub(super) fn user_mcp_names(home: &Path) -> Result<Vec<String>> {
+    let bytes = read(&home.join(".cac.json"))?;
+    let root = config(bytes.as_deref())?;
+    Ok(servers(&root)?
+        .into_iter()
+        .flat_map(|servers| servers.keys().cloned())
+        .collect())
 }
 
 pub fn read_local(home: &Path, workspace: Option<&str>) -> Result<native::LocalProfile> {
@@ -565,6 +575,50 @@ pub fn change(
     expected: &str,
     change: Change<native::Draft>,
 ) -> Result<String> {
+    change_with_enabled(home, profile, expected, change, None)
+}
+
+pub(super) fn preview_marketplace_stdio(home: &Path, draft: &native::Draft) -> Result<String> {
+    if !valid_name(&draft.name) || reserved(&draft.name) {
+        return Err("MCP 名称无效或已保留".into());
+    }
+    let before = read(&home.join(".cac.json"))?;
+    let root = config(before.as_deref())?;
+    if servers(&root)?.is_some_and(|servers| servers.contains_key(&draft.name)) {
+        return Err("CodeAgent 已有同名原生 MCP".into());
+    }
+    apply_draft(Map::new(), draft.clone())?;
+    Ok(revision(before.as_deref().unwrap_or_default()))
+}
+
+pub(super) fn install_marketplace_stdio(
+    home: &Path,
+    expected: &str,
+    draft: native::Draft,
+) -> Result<()> {
+    change_with_enabled(
+        home,
+        native::Profile {
+            id: None,
+            name: PROFILE.into(),
+        },
+        expected,
+        Change::Save {
+            previous_name: None,
+            draft,
+        },
+        Some(false),
+    )?;
+    Ok(())
+}
+
+fn change_with_enabled(
+    home: &Path,
+    profile: native::Profile,
+    expected: &str,
+    change: Change<native::Draft>,
+    initial_enabled: Option<bool>,
+) -> Result<String> {
     if profile.id.is_some() || profile.name != PROFILE {
         return Err("只能修改 CodeAgent 用户配置".into());
     }
@@ -598,7 +652,11 @@ pub fn change(
             } else {
                 Map::new()
             };
-            configured.insert(name, Value::Object(apply_draft(value, draft)?));
+            let mut value = apply_draft(value, draft)?;
+            if let Some(enabled) = initial_enabled {
+                value.insert("enabled".into(), json!(enabled));
+            }
+            configured.insert(name, Value::Object(value));
         }
         Change::Toggle { name, enabled } => {
             let value = configured

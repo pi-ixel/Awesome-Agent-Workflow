@@ -23,6 +23,9 @@ export const fakeSessionControl: {
   instances: FakeAcpSession[];
   listed: SessionInfo[];
   loadShouldFail: boolean;
+  supportsRelatedDirectories: boolean;
+  supportsFork: boolean;
+  supportsLoad: boolean;
   replayOnLoad: AcpSessionEvent[];
   newSessionId: string;
   listShouldFail: boolean;
@@ -35,6 +38,9 @@ export const fakeSessionControl: {
   instances: [],
   listed: [],
   loadShouldFail: false,
+  supportsRelatedDirectories: false,
+  supportsFork: false,
+  supportsLoad: true,
   replayOnLoad: [],
   newSessionId: "new-session-id",
   listShouldFail: false,
@@ -47,7 +53,15 @@ export const fakeSessionControl: {
 /** 模拟 loadSession 成功时向监听器回放历史事件的公开发射器。 */
 export class FakeAcpSession {
   sessionId: string | null = null;
-  agentInfo = { agentCapabilities: { loadSession: true } };
+  readonly supportsFork = fakeSessionControl.supportsFork;
+  agentInfo = {
+    agentCapabilities: {
+      loadSession: fakeSessionControl.supportsLoad,
+      ...(fakeSessionControl.supportsRelatedDirectories
+        ? { sessionCapabilities: { close: {}, additionalDirectories: {} } }
+        : {}),
+    },
+  };
   models = null;
   modes = null;
   configOptions = [];
@@ -150,6 +164,17 @@ export class FakeAcpSession {
     };
   }
 
+  forkSession(
+    sourceId: string,
+    cwd: string,
+    options?: { readonly beforeDispatch?: () => void },
+  ): Promise<{ sessionId: string; models: null; modes: null }> {
+    void sourceId;
+    void cwd;
+    options?.beforeDispatch?.();
+    return Promise.reject(new Error("fixture does not support fork"));
+  }
+
   onEvent(listener: (event: AcpSessionEvent) => void): () => void {
     this.listeners.add(listener);
     return () => {
@@ -188,6 +213,9 @@ export function resetFakeSessionControl(): void {
   fakeSessionControl.instances = [];
   fakeSessionControl.listed = [];
   fakeSessionControl.loadShouldFail = false;
+  fakeSessionControl.supportsRelatedDirectories = false;
+  fakeSessionControl.supportsFork = false;
+  fakeSessionControl.supportsLoad = true;
   fakeSessionControl.replayOnLoad = [];
   fakeSessionControl.newSessionId = "new-session-id";
   fakeSessionControl.listShouldFail = false;

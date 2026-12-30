@@ -103,6 +103,9 @@ export function createConversationTurns() {
       // 重渲染（否则每个 chunk 都重建全部 turn，可见列表全量 reconcile）。
       const visibleUser = from >= start ? user : undefined;
       const cached = previous.get(id);
+      // 正文分片只改变 answer 时，复用过程引用，避免反复分组和统计。
+      const sameHistory = cached?.history.length === history.length &&
+        cached.history.every((item, index) => item === history[index]);
       if (
         cached !== undefined &&
         cached.running === isRunning &&
@@ -116,8 +119,7 @@ export function createConversationTurns() {
             cached.tokenCounts.totalTokens === tokenCounts.totalTokens &&
             cached.tokenCounts.cachedReadTokens === tokenCounts.cachedReadTokens)) &&
         cached.answer === answer &&
-        cached.history.length === history.length &&
-        cached.history.every((item, index) => item === history[index])
+        sameHistory
       ) {
         result.push(cached);
         next.set(id, cached);
@@ -126,7 +128,7 @@ export function createConversationTurns() {
       const turn: ConversationTurn = {
         id,
         ...(visibleUser ? { user: visibleUser } : {}),
-        history,
+        history: sameHistory ? cached.history : history,
         ...(answer?.kind === "assistant" ? { answer } : {}),
         running: isRunning,
         stopped,

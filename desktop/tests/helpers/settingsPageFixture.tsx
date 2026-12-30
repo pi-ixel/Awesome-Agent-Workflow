@@ -4,7 +4,10 @@ import { expect, vi } from "vitest";
 import { installDesktopWorkbench } from "../../src/bootstrap/installDesktopWorkbench.ts";
 import type { AgentsService } from "../../src/plugins/agents/service.ts";
 import { createDemoHost } from "../../src/plugins/host/adapters/host.ts";
-import type { ProjectService } from "../../src/plugins/project/service.ts";
+import type {
+  ProjectService,
+  ProjectSessions,
+} from "../../src/plugins/project/service.ts";
 import type { ProjectPreferences } from "../../src/plugins/project/types.ts";
 import type { SkillsService } from "../../src/plugins/skills/service.ts";
 import type { WorkbenchService } from "../../src/plugins/workbench/service.ts";
@@ -14,10 +17,13 @@ import { createTestDesktopRuntime } from "./desktopRuntime.ts";
 
 export const demoHost = createDemoHost();
 
-export const switchAgentFixture = vi.fn((agentId: string) => {
-  agentService.select(agentId);
-  return Promise.resolve();
-});
+export const switchAgentFixture = vi.fn<ProjectSessions["switchAgent"]>(
+  (agentId, _onProgress, runtime) => {
+    runtime?.commit();
+    agentService.select(agentId);
+    return Promise.resolve();
+  },
+);
 
 export let projectService: ProjectService;
 
@@ -49,6 +55,7 @@ export async function setupSettingsRuntime(
   onTestFinished: (cleanup: () => Promise<void>) => void,
 ) {
   window.localStorage.clear();
+  switchAgentFixture.mockReset();
   demoHost.reset();
   const runtime = createTestDesktopRuntime(
     {
@@ -61,7 +68,8 @@ export async function setupSettingsRuntime(
     demoHost,
   );
   onTestFinished(() => runtime.shutdown());
-  const { agents, workbench, project, skills } = await runtime.ready;
+  const { agents, workbench, project, skills, workflow } = await runtime.ready;
+  vi.spyOn(workflow, "runsAcrossProjects").mockResolvedValue([]);
   projectService = project;
   agentService = agents;
   settingsWorkbench = workbench;

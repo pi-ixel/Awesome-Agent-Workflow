@@ -1,4 +1,4 @@
-import type { EditPayload } from "../../acpRuntime/types.ts";
+import type { EditPayload } from "../../agentRuntime/types.ts";
 
 export function parseEditPayload(value: unknown): EditPayload | undefined {
   if (!value || typeof value !== "object") return undefined;

@@ -8,6 +8,30 @@ import {
 
 const productionAppearance = scanAppearanceInventory();
 
+it("行内代码和活动页签使用独立的主题语义", () => {
+  const inlineCode = [
+    "shared/ui/MarkdownView.tsx",
+    "plugins/trace/ui/StepDetail.tsx",
+    "plugins/skills/ui/SkillsInstallerSection.tsx",
+  ];
+  const selectedTabs = [
+    "plugins/workbench/ui/right-panel/PanelTabStrip.tsx",
+    "plugins/browser/ui/BrowserPanel.tsx",
+    "plugins/terminal/ui/TerminalPanel.tsx",
+  ];
+  for (const file of inlineCode)
+    expect(readFileSync(join("src", file), "utf8"), file).toContain(
+      "bg-inline-code",
+    );
+  for (const file of selectedTabs)
+    expect(readFileSync(join("src", file), "utf8"), file).toContain(
+      "bg-tab-selected",
+    );
+  expect(
+    readFileSync("src/plugins/documents/ui/FileTree.tsx", "utf8"),
+  ).not.toContain("bg-tab-selected");
+});
+
 it("共享基底、内嵌图形与品牌素材均有明确的实现入口", () => {
   const uses = Object.entries(productionAppearance).flatMap(([file, entries]) =>
     entries
@@ -19,18 +43,22 @@ it("共享基底、内嵌图形与品牌素材均有明确的实现入口", () =
       .map((use) => file + "#" + use),
   );
   expect(uses).toEqual([
-    "plugins/agents/enhancements/codeagent/credit/QuotaContent.tsx#CreditIcon · 内嵌图形",
     "plugins/diagnostics/ui/ResourceReport.tsx#Chart · <svg>",
     "plugins/diagnostics/ui/perf/MemoryChart.tsx#MemoryChart · <svg>",
     "plugins/documents/ui/FileDocumentTools.tsx#FileDocumentTools · 内嵌图形",
     "plugins/documents/ui/FileDocumentTools.tsx#FileDocumentTools · 内嵌图形",
     "plugins/documents/ui/FilePreview.tsx#FilePreview/headerInner · 内嵌图形",
+    "plugins/documents/ui/IndexIndicator.tsx#IndexIndicator · 内嵌图形",
+    "plugins/git/ui/GitHistory.tsx#GitHistory · <svg>",
     "plugins/project/conversation/ui/ChatInput.tsx#StopIcon · 内嵌图形",
     "plugins/project/conversation/ui/InputStatusBar.tsx#ContextRing · 内嵌图形",
     "plugins/project/conversation/ui/SessionPerformanceBadge.tsx#SessionPerformanceBadge · 内嵌图形",
+    "plugins/supervisor/ui/parts.tsx#ProgressRing · 内嵌图形",
+    "plugins/tools/ui/ToolManagement.tsx#Section · 内嵌图形",
+    "plugins/tools/ui/ToolPath.tsx#ToolPath · 内嵌图形",
     "shared/ui/BrandLoading.tsx#BrandLoading · 内嵌图形",
     "shared/ui/BrandMark.tsx#品牌图形 · ../assets/aaw-logo-rail.svg",
-    "shared/ui/BrandMark.tsx#品牌图形 · ../assets/aaw-logo.png",
+    "shared/ui/BrandMark.tsx#品牌图形 · ../assets/aaw-logo.webp",
     "shared/ui/Callout.tsx#ToneIcon · 内嵌图形",
     "shared/ui/UiIcon.tsx#UiIcon · <svg>",
     "shared/ui/controls.tsx#Checkbox · 内嵌图形",
@@ -43,7 +71,7 @@ it("共享基底、内嵌图形与品牌素材均有明确的实现入口", () =
       "page.tsx",
       `import { UiIcon as Shape } from "./UiIcon.tsx";
        import { createElement as make } from "react";
-       import brand from "./aaw-logo.png";
+       import brand from "./aaw-logo.webp";
        function Page() { return <><svg />{make("svg")}{make(Shape)}<Shape /><BrandMark /></>; }`,
     ),
   ).toEqual([
@@ -51,7 +79,7 @@ it("共享基底、内嵌图形与品牌素材均有明确的实现入口", () =
     "Page · createElement(svg)",
     "Page · 内嵌图形",
     "Page · 内嵌图形",
-    "品牌图形 · ./aaw-logo.png",
+    "品牌图形 · ./aaw-logo.webp",
   ]);
 });
 
@@ -78,19 +106,39 @@ it("专用渲染库和 Canvas 由已接入公共外观设置的实现持有", ()
     ),
   );
   expect(owners).toEqual([
+    "plugins/documents/codeNavigation/mapperHint.ts",
+    "plugins/documents/codeNavigation/sourceCoordinates.ts",
+    "plugins/documents/codeNavigation/useCodeNavigation.ts",
+    "plugins/documents/codeNavigation/useOutline.tsx",
+    "plugins/documents/editor/chatContext.ts",
+    "plugins/documents/editor/editorQuery.ts",
+    "plugins/documents/editor/indentation.ts",
     "plugins/documents/ui/FilePreview.tsx",
     "plugins/documents/ui/FileTree.tsx",
     "plugins/documents/ui/MarkdownSourceEditor.tsx",
+    "plugins/documents/ui/SourceEditor.tsx",
+    "plugins/documents/ui/WindowPreview.tsx",
+    "plugins/documents/ui/assistancePopups.ts",
+    "plugins/documents/ui/editorAssistance.ts",
+    "plugins/documents/ui/file-tree/FileTreeRow.tsx",
+    "plugins/documents/ui/javaDefinition.ts",
+    "plugins/documents/ui/javaDocs.ts",
     "plugins/documents/ui/markdownFind.ts",
+    "plugins/documents/ui/selectionCommands.ts",
+    "plugins/documents/ui/sourceCommands.ts",
+    "plugins/git/ui/MergeEditor.tsx",
+    "plugins/project/conversation/ui/FoxMotion.tsx",
     "plugins/project/usage/UsageSettings.tsx",
     "plugins/terminal/rendering/terminalLinks.ts",
     "plugins/terminal/rendering/terminalTheme.ts",
     "plugins/terminal/ui/TerminalSessionView.tsx",
     "plugins/workflow/ui/FlowStages.tsx",
+    "plugins/wrapped/ui/WrappedModal.tsx",
+    "shared/ui/BrandOrb.tsx",
     "shared/ui/MarkdownView.tsx",
     "shared/ui/controls/treePositionParticles.ts",
+    "shared/ui/markdown/CodeBlock.tsx",
     "shared/ui/markdown/MermaidBlock.tsx",
-    "shared/ui/markdown/deferredCodePlugin.ts",
   ]);
   expect(
     inventoryAppearance(
@@ -120,7 +168,6 @@ it("页面标题复用 PageHeader，原生一级标题只保留专用呈现", ()
     "plugins/project/ui/projectHeaders.tsx#SessionBar · <h1>",
     "plugins/scheduledTasks/ui/TaskViews.tsx#TaskWorkspace · <h1>",
     "plugins/workbench/ui/SettingsPage.tsx#SettingsContent · <h1>",
-    "shared/ui/MarkdownView.tsx#buildMarkdownComponents/h1 · <h1>",
   ]);
   expect(
     inventoryAppearance(
@@ -223,10 +270,12 @@ it("模态语义与焦点由共享 ModalShell 管理", () => {
 it("页面通过共享表面声明弹窗语义", () => {
   const rawRole = " · 原生 role=dialog";
   expect(
-    Object.values(productionAppearance)
-      .flat()
-      .filter((use) => use.endsWith(rawRole)),
-  ).toEqual([]);
+    Object.entries(productionAppearance).flatMap(([file, uses]) =>
+      uses
+        .filter((use) => use.endsWith(rawRole))
+        .map((use) => file + "#" + use),
+    ),
+  ).toEqual(["shared/ui/ContextMenu.tsx#ContextMenu" + rawRole]);
   expect(
     inventoryAppearance(
       "page.tsx",
@@ -239,17 +288,25 @@ it("页面通过共享表面声明弹窗语义", () => {
   ).toEqual(Array.from({ length: 3 }, () => "Page" + rawRole));
 });
 
-it("按钮语义由登记的共享控件渲染", () => {
-  const owners = Object.entries(productionAppearance).flatMap(([file, uses]) =>
+function nativeButtonOwners(inventory: Record<string, string[]>) {
+  return Object.entries(inventory).flatMap(([file, uses]) =>
     uses
       .filter((use) =>
         / · (?:<button>|createElement\(button\)|role=button)$/.test(use),
       )
       .map((use) => file + "#" + use),
   );
-  expect(owners).toEqual([
+}
+
+it("原生按钮仅由共享控件和既有专用入口渲染", () => {
+  expect(nativeButtonOwners(productionAppearance)).toEqual([
+    "plugins/tools/ui/ToolManagement.tsx#Section · <button>",
+    "plugins/tools/ui/ToolProjects.tsx#ToolProjectList · <button>",
+    "plugins/tools/ui/ToolsPanel.tsx#ToolsPanel · <button>",
+    "plugins/tools/ui/ToolsPanel.tsx#ToolsPanel · <button>",
+    "plugins/tools/ui/ToolsPanel.tsx#ToolsPanel · <button>",
     "shared/ui/Breadcrumb.tsx#Breadcrumb · <button>",
-    "shared/ui/ContextMenu.tsx#ContextMenu · <button>",
+    "shared/ui/ContextMenu.tsx#ContextMenu/renderedEntries · <button>",
     "shared/ui/IconButton.tsx#IconButton · <button>",
     "shared/ui/NavigationRow.tsx#NavigationRow · <button>",
     "shared/ui/TextLink.tsx#TextLink · <button>",
@@ -263,6 +320,27 @@ it("按钮语义由登记的共享控件渲染", () => {
   ]);
 });
 
+it("新页面和已有工具页面新增原生、伪按钮或工厂创建的按钮都进入排查", () => {
+  const file = "plugins/tools/ui/ToolsPanel.tsx";
+  const records = inventoryAppearance(
+    file,
+    `
+    import { createElement as make } from "react";
+    function ToolsPanel() { return <>
+      <button>新增</button>
+      <div role={"button"}>新增</div>
+      {make("button", {}, "新增")}
+      <ActionButton tone="primary">新增</ActionButton>
+    </>; }
+  `,
+  );
+  expect(nativeButtonOwners({ [file]: records })).toEqual([
+    file + "#ToolsPanel · <button>",
+    file + "#ToolsPanel · createElement(button)",
+    file + "#ToolsPanel · role=button",
+  ]);
+});
+
 it("菜单和菜单项的原生语义由共享 ContextMenu 管理", () => {
   const nativeMenu = " · 原生 role=menu";
   const owners = Object.entries(productionAppearance).flatMap(([file, uses]) =>
@@ -270,8 +348,11 @@ it("菜单和菜单项的原生语义由共享 ContextMenu 管理", () => {
       .filter((use) => use.endsWith(nativeMenu))
       .map((use) => file + "#" + use),
   );
-  const owner = "shared/ui/ContextMenu.tsx#ContextMenu" + nativeMenu;
-  expect(owners).toEqual([owner, owner]);
+  const owner = "shared/ui/ContextMenu.tsx#ContextMenu";
+  expect(owners).toEqual([
+    owner + nativeMenu,
+    owner + "/renderedEntries" + nativeMenu,
+  ]);
   expect(
     inventoryAppearance(
       "page.tsx",

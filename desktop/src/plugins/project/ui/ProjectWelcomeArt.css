@@ -1,0 +1,7 @@
+.project-welcome-art {
+  display: block;
+  inline-size: min(100%, calc(440 * var(--ui-icon-unit)), 54vh);
+  block-size: auto;
+  margin-inline: auto;
+  pointer-events: none;
+}

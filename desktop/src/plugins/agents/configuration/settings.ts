@@ -152,6 +152,7 @@ async function resolveNativeExe(
 
 export function defaultAgentPreferences(): AgentPreferences {
   return {
+    codeagentRuntime: "acp",
     agentSettings: defaultAgentSettings(),
     agents: [],
     activeAgentId: DEFAULT_AGENT_ID,
@@ -163,6 +164,7 @@ export function loadAgentPreferences(
 ): AgentPreferences {
   const agents = asCustomAgents(record.agents);
   return {
+    codeagentRuntime: record.codeagentRuntime === "sdk" ? "sdk" : "acp",
     agentSettings: loadAgentSettings(record),
     agents,
     activeAgentId: isValidAgentId(record.activeAgentId, agents)
@@ -228,6 +230,7 @@ export function createAgentConfiguration(
       const next = { ...get(), ...patch };
       try {
         scope.update({
+          codeagentRuntime: next.codeagentRuntime,
           agentSettings: next.agentSettings,
           agents: next.agents,
           activeAgentId: next.activeAgentId,
@@ -239,6 +242,17 @@ export function createAgentConfiguration(
     };
     return {
       ...persisted,
+      setCodeagentRuntime(mode, settings) {
+        lifecycle.throwIfAborted();
+        if (mode === get().codeagentRuntime && !settings) return;
+        // 连接已切换，落盘失败时保持内存状态一致，交给配置作用域重试。
+        apply({
+          codeagentRuntime: mode,
+          ...(settings && {
+            agentSettings: { ...get().agentSettings, ...settings },
+          }),
+        });
+      },
       ...temporary,
       ...createAgentSettingsActions(get, write, apply, context, logger),
       resetToDefaults: () => {

@@ -5,12 +5,13 @@ import { useShallow } from "zustand/react/shallow";
 import { IconButton } from "../../../../../shared/ui/IconButton.tsx";
 import {
   ActionButton,
-  focusVisibleRing,
+  keyboardFocusClass,
   Listbox,
 } from "../../../../../shared/ui/controls.tsx";
 import { SegmentedControl } from "../../../../../shared/ui/controls/SegmentedControl.tsx";
 import { HintSurface } from "../../../../../shared/ui/controls/HintSurface.tsx";
-import { CreditIcon, QuotaContent, TokenContent } from "./QuotaContent.tsx";
+import { CreditIcon } from "../../../../../shared/ui/icons.tsx";
+import { QuotaContent, TokenContent } from "./QuotaContent.tsx";
 import { createQuotaStore, monthlyCreditRatio } from "./state.ts";
 
 export const name = "codeagent-credit";
@@ -97,9 +98,8 @@ export function apply(ctx: Context): void {
           )}
           <ActionButton
             tone={settings ? "secondary" : "ghost"}
-            size={settings ? "compact" : undefined}
+            size="compact"
             disabled={isLoading}
-            className={settings ? undefined : "shrink-0 px-2 py-1 text-ui-caption"}
             onClick={() =>
               void (tab === "credit" ? refreshCredit() : refreshToken())
             }
@@ -139,7 +139,7 @@ export function apply(ctx: Context): void {
     );
   }
 
-  function RailAction() {
+  function RailAction({ openUsage }: { readonly openUsage?: () => void }) {
     const id = useId();
     const [isOpen, setIsOpen] = useState(false);
     const trigger = useRef<HTMLButtonElement>(null);
@@ -189,8 +189,8 @@ export function apply(ctx: Context): void {
           aria-expanded={isOpen}
           aria-controls={id}
           popoverTarget={id}
-          data-hint="CodeAgent 额度"
-          className={`grid shrink-0 place-items-center rounded-control text-ink-mute transition-colors hover:bg-hover hover:text-ink ${focusVisibleRing}`}
+          data-hint={openUsage ? "使用统计与 CodeAgent 额度" : "CodeAgent 额度"}
+          className={`grid shrink-0 place-items-center rounded-control text-ink-mute transition-colors hover:bg-hover hover:text-ink ${keyboardFocusClass}`}
         >
           <CreditIcon className="ui-icon-18" ratio={ratio} />
         </IconButton>
@@ -205,16 +205,34 @@ export function apply(ctx: Context): void {
           className="fixed inset-auto m-0 max-h-[calc(100dvh-2rem)] w-80 max-w-[calc(100dvw-4.5rem)] overflow-auto p-4"
         >
           {isOpen && <QuotaPanel isActive />}
-          <ActionButton
-            tone="ghost"
-            className="mt-4 w-full border-t border-line pt-3 text-left text-ui-caption"
-            onClick={() => {
-              panel.current?.hidePopover();
-              workbench.navigation.getState().openSettingsTab(name);
-            }}
-          >
-            查看用量配额
-          </ActionButton>
+          <div className="mt-4 flex flex-wrap gap-1 border-t border-line pt-3">
+            {openUsage && (
+              <ActionButton
+                size="compact"
+                tone="ghost"
+                align="start"
+                className="flex-1"
+                onClick={() => {
+                  panel.current?.hidePopover();
+                  openUsage();
+                }}
+              >
+                使用统计
+              </ActionButton>
+            )}
+            <ActionButton
+              size="compact"
+              tone="ghost"
+              align="start"
+              className="flex-1"
+              onClick={() => {
+                panel.current?.hidePopover();
+                workbench.navigation.getState().openSettingsTab(name);
+              }}
+            >
+              查看用量配额
+            </ActionButton>
+          </div>
         </HintSurface>
       </>
     );
@@ -237,6 +255,7 @@ export function apply(ctx: Context): void {
         document.addEventListener("visibilitychange", check);
         const rail = workbench.register("activityRailActions", {
           id: name,
+          providesUsage: true,
           View: RailAction,
         });
         const settings = workbench.register("settings", {

@@ -1,5 +1,5 @@
 import {
-  sameSessionAgent,
+  sessionAgentId,
   type DeleteSessionTarget,
 } from "./sessionDeletion.ts";
 import { createStore } from "zustand";
@@ -14,8 +14,10 @@ import {
   type SessionStoreState,
   type SessionSummary,
 } from "../conversation/sessionStore.ts";
-import type { SessionInfo } from "../../../contracts/acp/protocol.ts";
+import type { SessionInfo } from "../../../contracts/agent/session.ts";
 import type { SessionTarget } from "./types.ts";
+import type { SessionRecords } from "./sessionMetadata.ts";
+import type { createSessionForks } from "./sessionForks.ts";
 
 export interface CatalogOwner {
   readonly workspacePath: string;
@@ -23,7 +25,7 @@ export interface CatalogOwner {
 }
 
 /**
- * 会话列表回填（左栏树可见）：当前会话置顶，其余历史会话随后；标题一律
+ * 会话列表回填（左栏树可见）：按活动时间排序，并列时沿用已有顺序。标题一律
  * 不含 UUID（首条用户消息前 24 字 / 时间兜底）。带路径回填，断开后树仍
  * 能显示该项目的历史会话子节点。恢复的历史会话优先用 session/list 的
  * 权威标题；新会话从消息流首条用户消息推导。
@@ -40,12 +42,24 @@ export function sessionListEntries(
     Object.entries(store.sessionsByPath).find(
       ([path]) => pathKey(path) === pathKey(runtime.workspacePath),
     )?.[1] ?? [];
+  const catalogSessions =
+    catalog.agentKey === runtime.agentKey
+      ? (Object.entries(catalog.sessionsByPath).find(
+          ([path]) => pathKey(path) === pathKey(runtime.workspacePath),
+        )?.[1] ?? [])
+      : [];
+  const previousEntries = new Map(
+    [...cachedSessions, ...catalogSessions].map((entry) => [entry.id, entry]),
+  );
+  const previousOrder = new Map<string, number>();
+  for (const entry of [...catalogSessions, ...cachedSessions]) {
+    if (!previousOrder.has(entry.id)) previousOrder.set(entry.id, previousOrder.size);
+  }
   const cachedTitle = (id: string): string | undefined => {
-    const entry = cachedSessions.find((cached) => cached.id === id);
-    return agentSessionTitle(entry?.nativeTitle ?? entry?.title);
+    const entry = previousEntries.get(id);
+    const title = agentSessionTitle(entry?.nativeTitle ?? entry?.title);
+    return title === "会话" ? undefined : title;
   };
-  const cachedUpdatedAt = (id: string): string | null | undefined =>
-    cachedSessions.find((entry) => entry.id === id)?.updatedAt;
   const entries: SessionSummary[] = [];
   if (activeSessionId !== null) {
     const listedSelf = listed.find(
@@ -56,15 +70,16 @@ export function sessionListEntries(
       id: activeSessionId,
       title:
         agentSessionTitle(listedSelf?.title) ??
-        (cached && cached !== "会话" ? cached : sessionTitleOf(store.items)),
+        cached ?? sessionTitleOf(store.items),
       // 排序语义对齐 ZCode：updatedAt = 会话最后活动时间（chrys 权威
       // 优先，本地缓存次之）。打开/切换会话**不**盖当前时刻——否则每次
       // 载入历史会话它都会跳到列表顶部。全新会话（无任何时间来源，首条
       // 消息转正 / forceNew 新建）兜底 now：置顶一次是合理的。
       updatedAt:
         listedSelf?.updatedAt ??
-        cachedUpdatedAt(activeSessionId) ??
-        new Date().toISOString(),
+        (listedSelf || previousEntries.has(activeSessionId)
+          ? previousEntries.get(activeSessionId)?.updatedAt ?? null
+          : new Date().toISOString()),
     });
   }
   for (const info of listed) {
@@ -77,16 +92,10 @@ export function sessionListEntries(
         agentSessionTitle(info.title) ??
         cachedTitle(info.sessionId) ??
         sessionListTitleOf(info.updatedAt),
-      updatedAt: info.updatedAt ?? null,
+      updatedAt: info.updatedAt ?? previousEntries.get(info.sessionId)?.updatedAt ?? null,
     });
   }
   // 新连接的索引可能不完整，缺席不代表删除；保留已知会话。
-  const catalogSessions =
-    catalog.agentKey === runtime.agentKey
-      ? (Object.entries(catalog.sessionsByPath).find(
-          ([path]) => pathKey(path) === pathKey(runtime.workspacePath),
-        )?.[1] ?? [])
-      : [];
   const retain = (entry: SessionSummary) => {
     if (entries.some((item) => item.id === entry.id)) return;
     const nativeTitle = entry.nativeTitle ?? entry.title;
@@ -101,7 +110,7 @@ export function sessionListEntries(
       title:
         entry.title !== nativeTitle
           ? entry.title
-          : displayTitleOf(entry.id, fallback, runtime.agentKey),
+          : displayTitleOf(entry.id, fallback, runtime.agentKey, runtime.workspacePath),
     });
   };
   for (const entry of [...catalogSessions, ...cachedSessions]) retain(entry);
@@ -112,7 +121,8 @@ export function sessionListEntries(
   entries.sort((a, b) => {
     const au = a.updatedAt ?? "";
     const bu = b.updatedAt ?? "";
-    if (au === bu) return 0;
+    if (au === bu) return (previousOrder.get(a.id) ?? previousOrder.size) -
+      (previousOrder.get(b.id) ?? previousOrder.size);
     if (au === "") return 1;
     if (bu === "") return -1;
     return au < bu ? 1 : -1;
@@ -145,34 +155,76 @@ export const emptyCatalog: SessionCatalogState = {
 /** Directory and per-Agent cached indexes are owned by one Project Fiber. */
 export function createSessionCatalog(
   signal: AbortSignal,
-  deleted: (target: DeleteSessionTarget) => boolean = () => false,
+  hidden: (target: DeleteSessionTarget) => boolean = () => false,
+  retainedSessions: (agent: string) => { project: string; sessionId: string }[] = () => [],
+  localRecords: () => Iterable<SessionRecords["records"][number]> = () => [],
+  hasCrossProjectIdentity: (project: string, agent: string) => boolean = () => false,
+  forks?: ReturnType<typeof createSessionForks>,
 ) {
   const store = createStore<SessionCatalogState>()(() => emptyCatalog);
   const catalogCache = new Map<string, SessionCatalogState>();
   const externalSessions = new Set<string>();
+  const scheduledCrossProjectSessions = new Set<string>();
   const externalKey = (agent: string, path: string, id: string) =>
-    JSON.stringify([agent, pathKey(path), id]);
+    JSON.stringify([sessionAgentId(agent) ?? agent, pathKey(path), id]);
+  const scheduledKey = (agent: string, id: string) =>
+    JSON.stringify([sessionAgentId(agent) ?? agent, id]);
+  const isExternal = ({ agentKey, workspacePath, sessionId }: DeleteSessionTarget) =>
+    externalSessions.has(externalKey(agentKey, workspacePath, sessionId)) ||
+    (hasCrossProjectIdentity(workspacePath, agentKey) &&
+      scheduledCrossProjectSessions.has(scheduledKey(agentKey, sessionId)));
   const visibleEntries = (
     agent: string,
     path: string,
     entries: readonly SessionSummary[],
-  ) =>
-    entries.filter(
-      (entry) =>
-        !externalSessions.has(externalKey(agent, path, entry.id)) &&
-        !deleted({ agentKey: agent, workspacePath: path, sessionId: entry.id }),
-    );
+  ) => {
+    const ids = new Set(entries.map((entry) => entry.id));
+    const missing = retainedSessions(agent)
+      .filter((owner) => pathKey(owner.project) === pathKey(path) && !ids.has(owner.sessionId))
+      .map(({ sessionId }) => ({
+        id: sessionId,
+        title: displayTitleOf(sessionId, "会话", agent, path),
+        nativeTitle: "会话",
+        updatedAt: null,
+      }));
+    const visible = (sessionId: string) =>
+      !isExternal({ agentKey: agent, workspacePath: path, sessionId }) &&
+      !hidden({ agentKey: agent, workspacePath: path, sessionId });
+    const rows = [...entries, ...missing].filter((entry) => visible(entry.id));
+    return forks?.project({ agentKey: agent, workspacePath: path }, rows, visible) ?? rows;
+  };
 
-  function excludeSessions(sessions: readonly SessionTarget[]): void {
+  function excludeSessions(sessions: readonly SessionTarget[], isScheduled = false): void {
     if (signal.aborted) return;
     for (const session of sessions) {
-      if (session.sessionId) externalSessions.add(externalKey(session.agentKey, session.workspacePath, session.sessionId));
+      if (!session.sessionId) continue;
+      externalSessions.add(externalKey(session.agentKey, session.workspacePath, session.sessionId));
+      if (isScheduled && hasCrossProjectIdentity(session.workspacePath, session.agentKey))
+        scheduledCrossProjectSessions.add(scheduledKey(session.agentKey, session.sessionId));
     }
-    const filter = (state: SessionCatalogState): SessionCatalogState => ({
-      ...state,
-      sessionsByPath: Object.fromEntries(Object.entries(state.sessionsByPath).map(([path, entries]) =>
-        [path, visibleEntries(state.agentKey ?? "", path, entries)])),
-    });
+    refreshVisibility();
+  }
+
+  function refreshVisibility(): void {
+    if (signal.aborted) return;
+    const filter = (state: SessionCatalogState): SessionCatalogState => {
+      let changed = false;
+      const sessionsByPath = Object.fromEntries(
+        Object.entries(state.sessionsByPath).map(
+          ([path, entries]): [string, readonly SessionSummary[]] => {
+            const visible = visibleEntries(state.agentKey ?? "", path, entries);
+            if (
+              visible.length === entries.length &&
+              visible.every((entry, index) => entry === entries[index])
+            )
+              return [path, entries];
+            changed = true;
+            return [path, visible];
+          },
+        ),
+      );
+      return changed ? { ...state, sessionsByPath } : state;
+    };
     for (const [agent, state] of catalogCache) catalogCache.set(agent, filter(state));
     store.setState(filter(store.getState()));
   }
@@ -186,9 +238,41 @@ export function createSessionCatalog(
     if (current.agentKey !== agentKey) {
       if (current.agentKey) catalogCache.set(current.agentKey, current);
       invalidatePreviousPreparation();
+      const cached = catalogCache.get(agentKey);
+      const byPath = { ...cached?.sessionsByPath };
+      if (!cached) {
+        const agentId = sessionAgentId(agentKey) ?? agentKey;
+        const localByPath = new Map<string, SessionSummary[]>();
+        for (const record of localRecords()) {
+          if (record.agentId !== agentId) continue;
+          const path = pathKey(record.project);
+          const entries = localByPath.get(path) ?? [];
+          const updatedAt = record.metadata.listing?.updatedAt ?? record.metadata.archive?.updatedAt ?? null;
+          const nativeTitle = agentSessionTitle(record.metadata.listing?.title)
+            ?? agentSessionTitle(record.metadata.archive?.title)
+            ?? sessionListTitleOf(updatedAt);
+          entries.push({ id: record.sessionId, title: record.title ?? nativeTitle, nativeTitle, updatedAt });
+          localByPath.set(path, entries);
+        }
+        for (const [path, entries] of localByPath) {
+          byPath[path] = entries.sort((a, b) => (b.updatedAt ?? "").localeCompare(a.updatedAt ?? ""));
+        }
+      }
+      const paths = new Set(Object.keys(byPath).map(pathKey));
+      for (const path of forks?.projects(agentKey) ?? []) {
+        if (!paths.has(path)) byPath[path] = [];
+      }
+      for (const { project } of retainedSessions(agentKey)) {
+        const path = pathKey(project);
+        if (!paths.has(path)) byPath[path] = [];
+      }
+      for (const [path, entries] of Object.entries(byPath)) {
+        byPath[path] = visibleEntries(agentKey, path, entries);
+      }
       store.setState({
         agentKey,
-        sessionsByPath: catalogCache.get(agentKey)?.sessionsByPath ?? {},
+        supportsFork: undefined,
+        sessionsByPath: byPath,
         statusByPath: {},
       });
     }
@@ -218,6 +302,7 @@ export function createSessionCatalog(
     sessionId: string,
     title: string,
     updateOpenViews: () => void,
+    workspacePath?: string,
   ): void | Promise<void> {
     if (signal.aborted) return;
     const publish = () => {
@@ -229,21 +314,21 @@ export function createSessionCatalog(
         sessionsByPath: Object.fromEntries(
           Object.entries(state.sessionsByPath).map(([path, list]) => [
             path,
-            list.map((entry) => {
+            !workspacePath || pathKey(path) === pathKey(workspacePath) ? list.map((entry) => {
               if (entry.id !== sessionId) return entry;
               const nativeTitle = entry.nativeTitle ?? entry.title;
               return {
                 ...entry,
                 nativeTitle,
-                title: displayTitleOf(sessionId, nativeTitle, agentKey),
+                title: displayTitleOf(sessionId, nativeTitle, agentKey, path),
               };
-            }),
+            }) : list,
           ]),
         ),
       };
       });
     };
-    const save = setManualTitle(sessionId, title, agentKey);
+    const save = setManualTitle(sessionId, title, agentKey, workspacePath);
     if (save) return save.then(publish);
     publish();
   }
@@ -272,9 +357,109 @@ export function createSessionCatalog(
     });
   }
 
+  function updateCatalogEntry(
+    selectedAgentKey: string,
+    owner: CatalogOwner,
+    before: SessionSummary,
+    after: SessionSummary,
+  ): boolean {
+    const { agentKey, sessionsByPath } = store.getState();
+    if (
+      signal.aborted ||
+      owner.agentKey !== selectedAgentKey ||
+      agentKey !== owner.agentKey
+    )
+      return false;
+    const ownerPath = pathKey(owner.workspacePath);
+    const path = Object.keys(sessionsByPath).find(
+      (key) => pathKey(key) === ownerPath,
+    );
+    if (path === undefined) return false;
+    const entries = sessionsByPath[path];
+    const index = entries?.findIndex((entry) => entry.id === after.id) ?? -1;
+    const entry = entries?.[index];
+    if (!entries || !entry) return false;
+
+    // 只从运行时取实际变化的字段，其余沿用目录里的最新值。
+    const nativeTitle =
+      before.nativeTitle !== after.nativeTitle
+        ? (after.nativeTitle ?? entry.nativeTitle)
+        : entry.nativeTitle;
+    const title =
+      before.title !== after.title || before.nativeTitle !== after.nativeTitle
+        ? displayTitleOf(after.id, nativeTitle ?? after.title, agentKey, path)
+        : entry.title;
+    const updatedAt =
+      before.updatedAt !== after.updatedAt ? after.updatedAt : entry.updatedAt;
+    if (
+      title === entry.title &&
+      nativeTitle === entry.nativeTitle &&
+      updatedAt === entry.updatedAt
+    )
+      return false;
+
+    const next = [...entries];
+    next[index] = { ...entry, title, nativeTitle, updatedAt };
+    store.setState({ sessionsByPath: { ...sessionsByPath, [path]: next } });
+    return true;
+  }
+
   function resetCatalog(): void {
     catalogCache.clear();
     store.setState(emptyCatalog, true);
+  }
+
+  function relocateCatalogProject(from: string, to: string): void {
+    if (signal.aborted) return;
+    const fromKey = pathKey(from);
+    const toKey = pathKey(to);
+    if (!fromKey || !toKey || fromKey === toKey) return;
+    const migrateState = (state: SessionCatalogState): SessionCatalogState => {
+      const matchingKeys = Object.keys(state.sessionsByPath).filter(
+        (key) => pathKey(key) === fromKey,
+      );
+      const statusKeys = Object.keys(state.statusByPath).filter(
+        (key) => pathKey(key) === fromKey,
+      );
+      if (!matchingKeys.length && !statusKeys.length) return state;
+      const nextByPath = { ...state.sessionsByPath };
+      const existingTargetKey = Object.keys(nextByPath).find(
+        (key) => pathKey(key) === toKey,
+      );
+      const targetKey = existingTargetKey ?? to;
+      const merged = new Map<string, SessionSummary>();
+      for (const entry of nextByPath[targetKey] ?? []) {
+        merged.set(entry.id, entry);
+      }
+      for (const key of matchingKeys) {
+        for (const entry of nextByPath[key] ?? []) {
+          if (!merged.has(entry.id)) merged.set(entry.id, entry);
+        }
+        delete nextByPath[key];
+      }
+      const combined = [...merged.values()].sort((a, b) =>
+        (b.updatedAt ?? "").localeCompare(a.updatedAt ?? ""),
+      );
+      nextByPath[targetKey] = visibleEntries(
+        state.agentKey ?? "",
+        targetKey,
+        combined,
+      );
+      const nextStatus = { ...state.statusByPath };
+      for (const key of statusKeys) {
+        nextStatus[toKey] ??= nextStatus[key]!;
+        delete nextStatus[key];
+      }
+      return {
+        ...state,
+        sessionsByPath: nextByPath,
+        statusByPath: nextStatus,
+      };
+    };
+    for (const [agent, state] of catalogCache) {
+      catalogCache.set(agent, migrateState(state));
+    }
+    store.setState(migrateState(store.getState()));
   }
 
   return {
@@ -283,16 +468,11 @@ export function createSessionCatalog(
     writeCatalogStatus,
     renameCatalogEntry,
     updateCatalog,
+    updateCatalogEntry,
     resetCatalog,
+    relocateCatalogProject,
     excludeSessions,
-    isExternal: (target: DeleteSessionTarget) =>
-      [...externalSessions].some((key) => {
-        const [agent, path, id] = JSON.parse(key) as [string, string, string];
-        return (
-          path === pathKey(target.workspacePath) &&
-          id === target.sessionId &&
-          sameSessionAgent(agent, target.agentKey)
-        );
-      }),
+    refreshVisibility,
+    isExternal,
   };
 }

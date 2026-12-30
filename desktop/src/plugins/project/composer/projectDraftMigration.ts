@@ -66,6 +66,7 @@ export function finishProjectDraftMigration(
   if (
     readDraft(from) ||
     source?.annotations.length ||
+    source?.quotes.length ||
     Object.keys(source?.submissions ?? {}).length
   )
     return;

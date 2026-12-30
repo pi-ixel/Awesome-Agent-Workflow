@@ -36,6 +36,7 @@ pub(super) struct Output {
     pub text: String,
     pub error: String,
     pub truncated: bool,
+    pub fingerprint: String,
 }
 
 fn git_candidates() -> Vec<PathBuf> {
@@ -136,7 +137,13 @@ async fn runtime() -> Result<&'static GitRuntime, String> {
         .await
 }
 
-async fn drain<R: AsyncRead + Unpin>(mut reader: R) -> Result<(Vec<u8>, bool), String> {
+async fn drain<R: AsyncRead + Unpin>(
+    mut reader: R,
+    offset: Option<usize>,
+) -> Result<(Vec<u8>, bool, String), String> {
+    use sha2::{Digest, Sha256};
+    let mut hash = offset.map(|_| Sha256::new());
+    let mut skip = offset.unwrap_or(0);
     let mut result = Vec::new();
     let mut truncated = false;
     // Keep buffers out of the enclosing IPC future's stack frame.
@@ -146,20 +153,117 @@ async fn drain<R: AsyncRead + Unpin>(mut reader: R) -> Result<(Vec<u8>, bool), S
         if count == 0 {
             break;
         }
+        if let Some(h) = &mut hash {
+            h.update(&buffer[..count]);
+        }
+        let from = skip.min(count);
+        skip -= from;
+        let count = count - from;
         let keep = count.min(OUTPUT_LIMIT.saturating_sub(result.len()));
-        result.extend_from_slice(&buffer[..keep]);
+        result.extend_from_slice(&buffer[from..from + keep]);
         truncated |= keep < count;
     }
-    Ok((result, truncated))
+    Ok((
+        result,
+        truncated,
+        hash.map(|h| format!("{:x}", h.finalize()))
+            .unwrap_or_default(),
+    ))
 }
 
 async fn run(executable: &Path, cwd: &Path, args: &[&str]) -> Result<Output, String> {
+    run_inner(executable, cwd, args, None, false, false, None).await
+}
+
+pub(super) struct GitIndex<'a> {
+    pub path: &'a Path,
+    pub objects: Option<&'a Path>,
+}
+
+pub(super) async fn operation(
+    cwd: &Path,
+    args: &[&str],
+    index: Option<GitIndex<'_>>,
+) -> Result<Output, String> {
+    run_inner(
+        &runtime().await?.executable,
+        cwd,
+        args,
+        index,
+        true,
+        false,
+        None,
+    )
+    .await
+}
+
+pub(super) fn image_url(bytes: &[u8]) -> Option<String> {
+    use base64::Engine;
+    if bytes.len() > 1024 * 1024 {
+        return None;
+    }
+    let mime = if bytes.starts_with(b"\x89PNG\r\n\x1a\n") {
+        "png"
+    } else if bytes.starts_with(&[255, 216, 255]) {
+        "jpeg"
+    } else if bytes.starts_with(b"GIF89a") || bytes.starts_with(b"GIF87a") {
+        "gif"
+    } else if bytes.starts_with(b"RIFF") && bytes.get(8..12) == Some(b"WEBP") {
+        "webp"
+    } else {
+        return None;
+    };
+    Some(format!(
+        "data:image/{mime};base64,{}",
+        base64::engine::general_purpose::STANDARD.encode(bytes)
+    ))
+}
+pub(super) async fn image_blob(cwd: &Path, object: &str) -> Option<String> {
+    let out = run_inner(
+        &runtime().await.ok()?.executable,
+        cwd,
+        &["cat-file", "blob", object],
+        None,
+        false,
+        true,
+        None,
+    )
+    .await
+    .ok()?;
+    (out.code == 0 && !out.truncated && !out.text.is_empty()).then_some(out.text)
+}
+async fn run_inner(
+    executable: &Path,
+    cwd: &Path,
+    args: &[&str],
+    index: Option<GitIndex<'_>>,
+    write: bool,
+    image: bool,
+    offset: Option<usize>,
+) -> Result<Output, String> {
     let mut command = tokio::process::Command::new(executable);
     isolate_environment(&mut command);
+    if let Some(index) = index {
+        command.env("GIT_INDEX_FILE", display_path(index.path));
+        if let Some(objects) = index.objects {
+            command.env("GIT_OBJECT_DIRECTORY", display_path(objects));
+            command.args(["-c", "core.splitIndex=false"]);
+        }
+    }
+    if write {
+        command
+            .env("GCM_INTERACTIVE", "never")
+            .env("GIT_EDITOR", ":");
+    }
+    // Git for Windows 2.53 passes literal pathspecs into stash's internal
+    // clean command, leaving saved untracked files behind. Our stash push
+    // callers pass no paths. Keep literal semantics for all file operations.
+    if !args.starts_with(&["stash", "push"]) {
+        command.arg("--literal-pathspecs");
+    }
     command
         .current_dir(cwd)
         .args([
-            "--literal-pathspecs",
             "-c",
             "core.quotepath=false",
             "-c",
@@ -185,34 +289,75 @@ async fn run(executable: &Path, cwd: &Path, args: &[&str]) -> Result<Output, Str
     let mut child = command
         .spawn()
         .map_err(|e| format!("无法启动 Git（{}）：{e}", executable.display()))?;
+    // Git for Windows often launches the real git.exe through cmd/git.exe.
+    // Own its descendants too, including when a future is cancelled mid-command.
+    #[cfg(windows)]
+    let job = if write {
+        use std::os::windows::io::{FromRawHandle, OwnedHandle};
+        child
+            .id()
+            .and_then(crate::acp_process::assign_kill_on_close_job)
+            // SAFETY: assignment transfers a newly created Job handle to this caller.
+            .map(|handle| unsafe { OwnedHandle::from_raw_handle(handle as *mut _) })
+    } else {
+        None
+    };
     let stdout = child.stdout.take().ok_or("Git stdout 不可用")?;
     let stderr = child.stderr.take().ok_or("Git stderr 不可用")?;
-    let result = tokio::time::timeout(std::time::Duration::from_secs(20), async {
-        let (out, err, status) = tokio::join!(drain(stdout), drain(stderr), child.wait());
-        let (mut bytes, truncated) = out?;
-        let (errors, _) = err?;
-        if truncated {
-            if let Err(error) = std::str::from_utf8(&bytes) {
-                if error.error_len().is_none() {
-                    bytes.truncate(error.valid_up_to());
+    let result = tokio::time::timeout(
+        std::time::Duration::from_secs(if write { 120 } else { 20 }),
+        async {
+            let (out, err, status) =
+                tokio::join!(drain(stdout, offset), drain(stderr, None), child.wait());
+            let (mut bytes, truncated, fingerprint) = out?;
+            let (errors, _, _) = err?;
+            if truncated {
+                if let Err(error) = std::str::from_utf8(&bytes) {
+                    if error.error_len().is_none() {
+                        bytes.truncate(error.valid_up_to());
+                    }
                 }
             }
-        }
-        Ok::<_, String>(Output {
-            code: status.map_err(|e| e.to_string())?.code().unwrap_or(-1),
-            text: String::from_utf8(bytes)
-                .map_err(|_| "Git 输出包含非 UTF-8 文件名或内容，暂不支持显示".to_string())?,
-            error: String::from_utf8_lossy(&errors).into(),
-            truncated,
-        })
-    })
+            Ok::<_, String>(Output {
+                code: status.map_err(|e| e.to_string())?.code().unwrap_or(-1),
+                text: if image {
+                    image_url(&bytes).unwrap_or_default()
+                } else {
+                    String::from_utf8(bytes).map_err(|_| {
+                        "Git 输出包含非 UTF-8 文件名或内容，暂不支持显示".to_string()
+                    })?
+                },
+                error: String::from_utf8_lossy(&errors).into(),
+                truncated,
+                fingerprint,
+            })
+        },
+    )
     .await;
     match result {
         Ok(value) => value,
         Err(_) => {
+            #[cfg(windows)]
+            {
+                if job.is_none()
+                    && let Some(pid) = child.id()
+                {
+                    crate::acp_process::send_tree_signal(
+                        pid,
+                        crate::acp_process::SignalStage::Force,
+                    )
+                    .await;
+                }
+                drop(job);
+            }
             let _ = child.kill().await;
             let _ = child.wait().await;
-            Err("Git 查询超过 20 秒，可手动重试".into())
+            Err(if write {
+                "Git 操作超时，请重新核对仓库状态"
+            } else {
+                "Git 查询超过 20 秒，可手动重试"
+            }
+            .into())
         }
     }
 }
@@ -249,6 +394,35 @@ pub(super) async fn git(cwd: &Path, args: &[&str]) -> Result<Output, String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[cfg(windows)]
+    #[tokio::test]
+    async fn cancelled_git_cannot_leave_a_writing_descendant() {
+        use std::time::Duration;
+        let tmp = tempfile::tempdir().unwrap();
+        {
+            let child = operation(
+                tmp.path(),
+                &[
+                    "-c",
+                    "alias.aaw-test=!echo started > started && sleep 2 && echo late > late",
+                    "aaw-test",
+                ],
+                None,
+            );
+            tokio::pin!(child);
+            tokio::select! {
+                result = &mut child => panic!("child exited before cancellation: {:?}", result.err()),
+                _ = tokio::time::timeout(Duration::from_secs(15), async {
+                    while !tmp.path().join("started").exists() {
+                        tokio::time::sleep(Duration::from_millis(20)).await;
+                    }
+                }) => assert!(tmp.path().join("started").exists()),
+            }
+        }
+        tokio::time::sleep(Duration::from_millis(2300)).await;
+        assert!(!tmp.path().join("late").exists());
+    }
 
     #[tokio::test]
     async fn invalid_candidate_falls_back_to_working_git() {
@@ -321,9 +495,20 @@ fn report_failure(
 }
 
 pub(super) async fn checked(cwd: &Path, args: &[&str]) -> Result<Output, String> {
+    checked_page(cwd, args, None).await
+}
+pub(super) async fn checked_page(
+    cwd: &Path,
+    args: &[&str],
+    offset: Option<usize>,
+) -> Result<Output, String> {
     let started = std::time::Instant::now();
     let info = runtime().await?;
-    let out = git(cwd, args).await?;
+    let out = if offset.is_some() {
+        run_inner(&info.executable, cwd, args, None, false, false, offset).await?
+    } else {
+        git(cwd, args).await?
+    };
     if out.code != 0 {
         report_failure(
             info,
@@ -341,4 +526,10 @@ pub(super) async fn checked(cwd: &Path, args: &[&str]) -> Result<Output, String>
         ));
     }
     Ok(out)
+}
+
+pub(super) async fn clone_command() -> Result<tokio::process::Command, String> {
+    let mut cmd = tokio::process::Command::new(&runtime().await?.executable);
+    isolate_environment(&mut cmd);
+    Ok(cmd)
 }

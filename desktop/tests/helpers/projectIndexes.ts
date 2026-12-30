@@ -3,6 +3,7 @@ import { vi } from "vitest";
 import type { ProjectSessions } from "../../src/plugins/project/service.ts";
 import type { SessionCatalogState } from "../../src/plugins/project/types.ts";
 import { webviewStorage } from "../../src/plugins/host/storage/storage.ts";
+import { createSessionActions } from "../../src/plugins/project/sessions/sessionActions.ts";
 import { createProjectSessionIndexes } from "../../src/plugins/project/sessions/sessionIndexes.ts";
 
 const catalogOwners = vi.hoisted(
@@ -22,6 +23,7 @@ vi.mock(import("../../src/plugins/project/sessions/sessionIndexes.ts"), async (o
 
 export function createTestProjectIndexes() {
   const owned = createProjectSessionIndexes(webviewStorage);
+  const actions = createSessionActions();
   const { dismissNotice, archiveWithNotice, unarchiveSession } = owned.archive.getState();
   return {
     catalog: owned.catalog.store,
@@ -32,6 +34,8 @@ export function createTestProjectIndexes() {
     unarchiveSession,
     groups: owned.groups.snapshot,
     registerSessionGroups: () => owned.groups.register(),
+    sessionActions: actions.list,
+    registerSessionAction: actions.register,
     dispose: () => owned.dispose(),
   };
 }

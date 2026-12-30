@@ -4,11 +4,13 @@ import {
   render,
   screen,
   waitFor,
-  within,
 } from "@testing-library/react";
 import { describe, expect, it, vi } from "vitest";
 import { BrowserPanel } from "../../../src/plugins/browser/ui/BrowserPanel.tsx";
-import type { BrowserHost } from "../../../src/plugins/host/browser/types.ts";
+import type {
+  BrowserHost,
+  BrowserRestoreSnapshot,
+} from "../../../src/plugins/host/browser/types.ts";
 import type { BrowserPageEvent, BrowserSpace } from "../../../src/contracts/browser/types.ts";
 import { browserElement } from "../../helpers/browserElement.ts";
 
@@ -19,17 +21,20 @@ function host(): BrowserHost {
     forgetRestore: vi.fn().mockResolvedValue(undefined),
     migrateLegacyRestores: () => () => {},
     isAvailable: () => true,
+    isLocalHtmlAvailable: () => true,
     agentControlEnabled: vi.fn().mockResolvedValue(true),
     setAgentControl: vi
       .fn()
       .mockImplementation((enabled) => Promise.resolve(enabled)),
     onAgentControl: vi.fn().mockResolvedValue(() => {}),
     beginWork: vi.fn().mockRejectedValue(new Error("NOT_IMPLEMENTED")),
+    resumeAgent: vi.fn(),
     cancelRequests: vi.fn().mockResolvedValue([]),
     cancelWork: vi.fn().mockResolvedValue([]),
     closeSession: vi.fn().mockResolvedValue([]),
     createSpace: vi.fn(),
     createTab: vi.fn(),
+    openHtmlPreview: vi.fn(),
     recoverTab: vi.fn(),
     navigate: vi.fn(),
     back: vi.fn(),
@@ -150,10 +155,100 @@ describe("浏览器标签恢复存储", () => {
     await waitFor(() => expect(createTab).toHaveBeenCalledOnce());
     await act(async () => { await new Promise((resolve) => setTimeout(resolve, 350)); });
     expect(saveRestore).not.toHaveBeenCalled();
-    resolveTab(tab);
+    resolveTab({ ...tab, committedUrl: "about:blank" });
+    await screen.findByRole("button", { name: "关闭标签 tab-1" });
+    await act(async () => { await new Promise((resolve) => setTimeout(resolve, 350)); });
+    expect(saveRestore).not.toHaveBeenCalled();
+  });
+
+  it("读取旧标签期间新建的标签仍选中，保存时保留旧标签且按需加载", async () => {
+    const live = spaceWithTab();
+    const urls = ["https://first.test/", "https://second.test/"];
+    let finishRead!: (snapshot: BrowserRestoreSnapshot) => void;
+    const reading = new Promise<BrowserRestoreSnapshot>((resolve) => {
+      finishRead = resolve;
+    });
+    const createTab = vi.fn<BrowserHost["createTab"]>((_, url) =>
+      Promise.resolve({
+        ...live.tabs[0]!,
+        tabId: url === "about:blank" ? "new-tab" : "restored-tab",
+        committedUrl: url,
+      }),
+    );
+    const saveRestore = vi.fn<BrowserHost["saveRestore"]>((_, update) =>
+      Promise.resolve({ ...update, revision: "updated" }),
+    );
+    const readRestore = vi.fn(() => reading);
+    const fake = {
+      ...host(),
+      createSpace: vi.fn().mockResolvedValue({ ...live, tabs: [] }),
+      createTab,
+      readRestore,
+      saveRestore,
+    };
+    render(<BrowserPanel host={fake} sessionId="session-a" visible />);
+    await waitFor(() => expect(readRestore).toHaveBeenCalledOnce());
+    fireEvent.click(screen.getByRole("button", { name: "新建标签页" }));
+    await screen.findByRole("button", { name: "关闭标签 new-tab" });
+    expect(saveRestore).not.toHaveBeenCalled();
+
+    await act(async () => {
+      finishRead({ epoch: "", revision: "saved", urls, activeIndex: 1 });
+      await reading;
+    });
+    await waitFor(() => expect(saveRestore).toHaveBeenCalledOnce());
+    expect(saveRestore).toHaveBeenCalledWith(
+      { sessionId: "session-a", workspaceId: "session-a" },
+      expect.objectContaining({
+        urls: [...urls, "about:blank"],
+        activeIndex: 2,
+      }),
+    );
+    expect(
+      screen.getByRole("button", { current: "page" }),
+    ).toHaveAccessibleName("新标签页");
+    expect(screen.getByRole("button", { name: "second.test" })).toBeVisible();
+    expect(createTab).toHaveBeenCalledOnce();
+
+    fireEvent.click(screen.getByRole("button", { name: "first.test" }));
+    await waitFor(() => expect(createTab).toHaveBeenCalledTimes(2));
+    expect(createTab).toHaveBeenNthCalledWith(
+      2,
+      "session-a",
+      urls[0],
+      expect.any(Object),
+    );
+  });
+
+  it("按原顺序显示页签，先加载上次选中的网页，再按点击加载其他网页", async () => {
+    const fake = host();
+    const live = spaceWithTab();
+    const urls = ["https://first.test/", "https://second.test/", "https://third.test/"];
+    fake.createSpace = vi.fn().mockResolvedValue({ ...live, tabs: [] });
+    fake.readRestore = vi.fn().mockResolvedValue({
+      epoch: "", revision: "saved", urls, activeIndex: 1,
+    });
+    const createTab = vi.fn<BrowserHost["createTab"]>((_, url) => Promise.resolve({
+      ...live.tabs[0]!, committedUrl: url, tabId: "tab-" + urls.indexOf(url),
+    }));
+    const saveRestore = vi.fn().mockResolvedValue({ epoch: "", revision: "updated", urls, activeIndex: 2 });
+    fake.createTab = createTab;
+    fake.saveRestore = saveRestore;
+    render(<BrowserPanel host={fake} sessionId="session-a" visible />);
+    const first = await screen.findByRole("button", { name: "first.test" });
+    const second = screen.getByRole("button", { name: "second.test" });
+    const third = screen.getByRole("button", { name: "third.test" });
+    expect(first.compareDocumentPosition(second) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    expect(second.compareDocumentPosition(third) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    expect(second).toHaveAttribute("aria-current", "page");
+    await waitFor(() => expect(createTab).toHaveBeenCalledTimes(1));
+    expect(createTab).toHaveBeenNthCalledWith(1, "session-a", urls[1], expect.any(Object));
+    fireEvent.click(third);
+    await waitFor(() => expect(createTab).toHaveBeenCalledTimes(2));
+    expect(createTab).toHaveBeenNthCalledWith(2, "session-a", urls[2], expect.any(Object));
     await waitFor(() => expect(saveRestore).toHaveBeenCalledWith(
-      { workspaceId: "workspace", sessionId: "session-a" },
-      { epoch: "", revision: "old", enabled: true, urls: [tab.committedUrl] },
+      { sessionId: "session-a", workspaceId: "session-a" },
+      expect.objectContaining({ urls, activeIndex: 2 }),
     ));
   });
 });
@@ -169,6 +264,70 @@ describe("TD-024-U02 活动驱动浏览器控件", () => {
     expect(screen.getByRole("button", { name: "新建标签页" })).toBeEnabled();
     expect(screen.getByRole("button", { name: "拾取元素" })).toBeEnabled();
     expect(screen.queryByRole("switch")).toBeNull();
+    expect(screen.queryByText("用户可控制")).not.toBeInTheDocument();
+    expect(screen.queryByText("就绪")).not.toBeInTheDocument();
+  });
+
+  it("重新挂载时选中宿主已打开的弹窗标签", async () => {
+    const fake = host();
+    const current = spaceWithTab();
+    fake.createSpace = vi.fn().mockResolvedValue({
+      ...current,
+      activeTabId: "tab-2",
+      tabs: [
+        ...current.tabs,
+        {
+          ...current.tabs[0],
+          tabId: "tab-2",
+          committedUrl: "https://example.test/detail",
+        },
+      ],
+    });
+    render(<BrowserPanel host={fake} sessionId="session-a" visible />);
+    await waitFor(() =>
+      expect(screen.getByRole("textbox", { name: "地址栏" })).toHaveValue(
+        "https://example.test/detail",
+      ),
+    );
+  });
+
+  it("拦截弹窗可查看原因并单次接管打开", async () => {
+    const fake = host();
+    const current = spaceWithTab();
+    fake.createSpace = vi
+      .fn()
+      .mockResolvedValue({
+        ...current,
+        agentActive: true,
+        blockedPopups: [
+          {
+            popupId: "p-1",
+            sourceTabId: "tab-1",
+            target: "https://example.test",
+            reason: "POPUP_LIMIT_EXCEEDED",
+            timestampMs: 1700000000000,
+            canOpen: true,
+          },
+        ],
+      });
+    const openBlockedPopup = vi.fn().mockResolvedValue(current.tabs[0]);
+    fake.openBlockedPopup = openBlockedPopup;
+    fake.snapshot = vi.fn().mockResolvedValue(current);
+    render(<BrowserPanel host={fake} sessionId="session-a" visible />);
+    fireEvent.click(
+      await screen.findByRole("button", { name: "已拦截 1 个弹窗" }),
+    );
+    expect(screen.getByText(/每次操作最多打开一个标签页/)).toBeVisible();
+    expect(screen.getByText(/https:\/\/example.test/)).toBeVisible();
+    fireEvent.click(screen.getByRole("button", { name: "接管并打开" }));
+    await waitFor(() =>
+      expect(openBlockedPopup).toHaveBeenCalledWith("session-a", "p-1"),
+    );
+    await waitFor(() =>
+      expect(
+        screen.queryByRole("button", { name: "已拦截 1 个弹窗" }),
+      ).toBeNull(),
+    );
   });
 
   it("AI 活动时禁用用户页面控件", async () => {
@@ -184,6 +343,9 @@ describe("TD-024-U02 活动驱动浏览器控件", () => {
     expect(screen.getByRole("button", { name: "新建标签页" })).toBeDisabled();
     expect(screen.getByRole("button", { name: "拾取元素" })).toBeDisabled();
     expect(screen.queryByRole("switch")).toBeNull();
+    expect(screen.getByRole("button", { name: "刷新" })).toHaveAttribute(
+      "data-hint", expect.stringContaining("我来接管"),
+    );
   });
 
   it("用户接管后活动结束并恢复用户控件", async () => {
@@ -201,6 +363,74 @@ describe("TD-024-U02 活动驱动浏览器控件", () => {
     expect(screen.getByRole("button", { name: "拾取元素" })).toBeEnabled();
     expect(screen.queryByRole("switch")).toBeNull();
   });
+
+  it("Agent 主动交还后用户可操作，点击按钮交还给 Agent", async () => {
+    const fake = host();
+    const handedOff = {
+      ...spaceWithTab(),
+      manualTakeover: true,
+      agentHandoff: true,
+    };
+    vi.spyOn(fake, "createSpace").mockResolvedValue(handedOff);
+    vi.spyOn(fake, "snapshot").mockResolvedValue(handedOff);
+    const resumeAgent = vi.spyOn(fake, "resumeAgent").mockResolvedValue({
+      ...spaceWithTab(),
+      generation: 2,
+      agentActive: true,
+    });
+    render(<BrowserPanel host={fake} sessionId="session-a" visible />);
+    const resume = await screen.findByRole("button", { name: "交还给 Agent" });
+    expect(screen.getByRole("textbox", { name: "地址栏" })).toBeEnabled();
+    fireEvent.click(resume);
+    await waitFor(() => expect(resume).not.toBeInTheDocument());
+    expect(resumeAgent).toHaveBeenCalledWith("session-a", 1);
+    expect(screen.getByRole("textbox", { name: "地址栏" })).toBeDisabled();
+  });
+});
+
+it("在地址栏切换简化显示与完整地址，提交时保留原始协议", async () => {
+  const space = spaceWithTab();
+  const tab = space.tabs[0]!;
+  tab.committedUrl = "file:///D:/site/demo%20page.html#section";
+  const openHtmlPreview = vi.fn().mockResolvedValue(tab);
+  render(<BrowserPanel host={{ ...host(), createSpace: vi.fn().mockResolvedValue(space), openHtmlPreview }} sessionId="session-a" visible />);
+  const address = screen.getByRole("textbox", { name: "地址栏" });
+  expect(await screen.findByText("D:\\site\\demo page.html#section")).toBeInTheDocument();
+  expect(screen.getByRole("img", { name: "本地文件" })).toBeVisible();
+  fireEvent.focus(address);
+  expect(address).toHaveValue(tab.committedUrl);
+  const edit = "file:///D:/site/demo%20page.html#changed";
+  fireEvent.change(address, { target: { value: edit } });
+  fireEvent.blur(address);
+  expect(screen.getByText("D:\\site\\demo page.html#changed")).toBeInTheDocument();
+  fireEvent.focus(address);
+  expect(address).toHaveValue(edit);
+  fireEvent.submit(address.closest("form")!);
+  expect(openHtmlPreview).toHaveBeenCalledWith("session-a", edit, expect.anything());
+});
+
+it("输入裸域名后直接打开对应的 HTTPS 页面", async () => {
+  const space = spaceWithTab();
+  const navigate = vi.fn().mockResolvedValue(space.tabs[0]);
+  render(<BrowserPanel host={{ ...host(), createSpace: vi.fn().mockResolvedValue(space), navigate }} sessionId="session-a" visible />);
+  const address = screen.getByRole("textbox", { name: "地址栏" });
+  await waitFor(() => expect(address).toHaveValue("https://local.test"));
+  fireEvent.change(address, { target: { value: "www.baidu.com" } });
+  fireEvent.submit(address.closest("form")!);
+  await waitFor(() => expect(navigate).toHaveBeenCalledExactlyOnceWith("session-a", "tab-1", "https://www.baidu.com/"));
+  expect(screen.queryByRole("alert")).not.toBeInTheDocument();
+});
+
+it("标签使用宿主标题和图标，崩溃时保留恢复提示", async () => {
+  const space = spaceWithTab();
+  const favicon = "data:image/png;base64,iVBORw0KGgo=";
+  space.tabs[0] = { ...space.tabs[0]!, title: "网页标题", favicon, lifecycle: "crashed" };
+  render(<BrowserPanel host={{ ...host(), createSpace: vi.fn().mockResolvedValue(space) }} sessionId="session-a" visible />);
+  const tab = await screen.findByRole("button", { name: "网页标题" });
+  expect(tab).toHaveAttribute("data-hint", "网页标题");
+  expect(tab.querySelector("img")).toHaveAttribute("src", favicon);
+  expect(await screen.findByRole("alert")).toHaveTextContent("页面进程已退出");
+  expect(screen.getByRole("button", { name: "恢复页面" })).toBeEnabled();
 });
 
 describe("TD-025-U01 单行工具栏", () => {
@@ -210,7 +440,7 @@ describe("TD-025-U01 单行工具栏", () => {
     const toolbar = form?.parentElement;
     expect(toolbar).toHaveClass("flex-nowrap", "gap-0.5", "px-1");
     expect(form).toHaveClass("min-w-16", "flex-1");
-    expect(screen.getByText("100%")).toHaveClass("w-8", "shrink-0");
+    expect(screen.queryByText("100%")).not.toBeInTheDocument();
     for (const name of [
       "后退",
       "前进",
@@ -218,7 +448,6 @@ describe("TD-025-U01 单行工具栏", () => {
       "拾取元素",
       "保存证据",
       "停止 Agent 浏览器操作",
-      "浏览器数据管理",
       "新建标签页",
     ]) {
       const button = screen.getByRole("button", { name });
@@ -261,13 +490,12 @@ describe("TD-011 停止结果反馈", () => {
 });
 
 describe("TD-008 图标按钮与交互动效", () => {
-  it("四个功能按钮使用统一 SVG 图标和公共悬停能力", () => {
+  it("浏览器工具按钮使用统一 SVG 图标和公共悬停能力", () => {
     render(<BrowserPanel host={host()} sessionId="session-a" visible />);
     for (const name of [
       "拾取元素",
       "保存证据",
       "停止 Agent 浏览器操作",
-      "浏览器数据管理",
     ]) {
       const button = screen.getByRole("button", { name });
       expect(button.querySelector("svg")).not.toBeNull();
@@ -287,7 +515,7 @@ describe("原生导航和标签状态投影", () => {
         <BrowserPanel host={fake} sessionId="session-a" visible />
       </div>,
     );
-    await screen.findByRole("button", { name: "https://local.test" });
+    await screen.findByRole("button", { name: "local.test" });
     const drawer = container.querySelector("[data-edge-drawer]");
     const viewport = container.querySelector("[data-browser-viewport]");
     if (!drawer || !viewport) throw new Error("Browser drawer is missing");
@@ -340,6 +568,8 @@ describe("原生导航和标签状态投影", () => {
     fake.createSpace = vi.fn().mockResolvedValue(snapshot);
     fake.snapshot = vi.fn().mockImplementation(() => Promise.resolve(snapshot));
     fake.back = vi.fn().mockRejectedValue(new Error("HISTORY_FAILED"));
+    const stop = vi.fn().mockResolvedValue(undefined);
+    fake.stop = stop;
     let onPage: ((event: BrowserPageEvent) => void) | undefined;
     fake.onPage = vi.fn((receive: (event: BrowserPageEvent) => void) => {
       onPage = receive;
@@ -375,7 +605,9 @@ describe("原生导航和标签状态投影", () => {
     await emit("tab-1", "HistoryChanged");
     expect(input).toHaveValue("https://local.test/redirected");
     expect(back).toBeEnabled();
-    expect(screen.getByText("加载中")).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "停止加载" })).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: "停止加载" }));
+    expect(stop).toHaveBeenCalledWith("session-a", "tab-1");
     fireEvent.click(back);
     await screen.findByText(/HISTORY_FAILED/);
     expect(back).toBeEnabled();
@@ -383,16 +615,16 @@ describe("原生导航和标签状态投影", () => {
     fireEvent.change(input, { target: { value: "https://typed.test" } });
     await emit("tab-2", "Finished");
     expect(input).toHaveValue("https://typed.test");
-    expect(screen.getByText("加载中")).toBeInTheDocument();
-    fireEvent.click(screen.getByRole("button", { name: "https://other.test" }));
+    expect(screen.getByRole("button", { name: "停止加载" })).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: "other.test" }));
     expect(input).toHaveValue("https://other.test");
     expect(back).toBeDisabled();
-    expect(screen.queryByText("加载中")).not.toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "停止加载" })).not.toBeInTheDocument();
     fireEvent.click(
-      screen.getByRole("button", { name: "https://local.test/redirected" }),
+      screen.getByRole("button", { name: "local.test" }),
     );
     expect(input).toHaveValue("https://typed.test");
-    expect(screen.getByText("加载中")).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "停止加载" })).toBeInTheDocument();
   });
 });
 
@@ -466,7 +698,7 @@ describe("TD-010 活动标签生命周期", () => {
     fake.readEvidence = vi.fn().mockResolvedValue([137, 80, 78]);
 
     render(<BrowserPanel host={fake} sessionId="session-a" visible />);
-    fireEvent.click(await screen.findByRole("button", { name: /about:blank/ }));
+    fireEvent.click(await screen.findByRole("button", { name: "新标签页" }));
     fireEvent.click(screen.getByRole("button", { name: "关闭标签 tab-2" }));
 
     await waitFor(() =>
@@ -575,7 +807,7 @@ describe("TD-006 会话状态隔离", () => {
 });
 
 describe("TD-003 原生视口与交互区", () => {
-  it("证据预览和数据管理不使用绝对定位覆盖原生视口", async () => {
+  it("证据预览不使用绝对定位覆盖原生视口，工具栏无数据管理入口", async () => {
     const fake = host();
     fake.createSpace = vi.fn().mockResolvedValue(spaceWithTab());
     fake.screenshot = vi.fn().mockResolvedValue({
@@ -599,130 +831,7 @@ describe("TD-003 原生视口与交互区", () => {
     });
     expect(evidence.closest("div.absolute")).toBeNull();
 
-    fireEvent.click(screen.getByRole("button", { name: "浏览器数据管理" }));
-    const dataTitle = await screen.findByText("浏览器数据管理");
-    expect(dataTitle.closest("div.absolute")).toBeNull();
-  });
-});
-
-describe("TD-030 数据管理结果与关闭闭环", () => {
-  it("数据按钮在打开和关闭之间切换并公开 aria-expanded", async () => {
-    const fake = host();
-    fake.createSpace = vi.fn().mockResolvedValue(spaceWithTab());
-    render(<BrowserPanel host={fake} sessionId="session-a" visible />);
-    const trigger = await screen.findByRole("button", {
-      name: "浏览器数据管理",
-    });
-    fireEvent.click(trigger);
-    expect(
-      await screen.findByRole("dialog", { name: "浏览器数据管理" }),
-    ).toBeInTheDocument();
-    expect(trigger).toHaveAttribute("aria-expanded", "true");
-
-    fireEvent.click(trigger);
-    expect(
-      screen.queryByRole("dialog", { name: "浏览器数据管理" }),
-    ).not.toBeInTheDocument();
-    expect(trigger).toHaveAttribute("aria-expanded", "false");
-  });
-
-  it("顶部关闭始终可达，内容使用有界内部滚动", async () => {
-    const fake = host();
-    fake.createSpace = vi.fn().mockResolvedValue(spaceWithTab());
-    render(<BrowserPanel host={fake} sessionId="session-a" visible />);
-    fireEvent.click(
-      await screen.findByRole("button", { name: "浏览器数据管理" }),
-    );
-    const dialog = await screen.findByRole("dialog", {
-      name: "浏览器数据管理",
-    });
-    expect(dialog).toHaveClass("max-h-[70vh]", "overflow-y-auto");
-    fireEvent.click(screen.getByRole("button", { name: "关闭数据管理" }));
-    expect(
-      screen.queryByRole("dialog", { name: "浏览器数据管理" }),
-    ).not.toBeInTheDocument();
-  });
-
-  it("显示真实聚合和子项结果，重试该范围后展示新结果", async () => {
-    const fake = host();
-    fake.createSpace = vi.fn().mockResolvedValue(spaceWithTab());
-    fake.snapshot = vi.fn().mockResolvedValue(spaceWithTab());
-    const first = {
-      status: "partially_completed",
-      items: [
-        { itemId: "cache", status: "completed" },
-        { itemId: "site-data", status: "failed" },
-        { itemId: "evidence", status: "cancelled" },
-        { itemId: "unknown-area", status: "unknown" },
-      ],
-    };
-    const second = {
-      status: "completed",
-      items: [
-        { itemId: "cache", status: "completed" },
-        { itemId: "site-data", status: "completed" },
-        { itemId: "evidence", status: "completed" },
-        { itemId: "unknown-area", status: "completed" },
-      ],
-    };
-    const clearAllData = vi
-      .fn()
-      .mockResolvedValueOnce(first)
-      .mockResolvedValueOnce(second);
-    fake.clearAllData = clearAllData;
-    render(<BrowserPanel host={fake} sessionId="session-a" visible />);
-    fireEvent.click(
-      await screen.findByRole("button", { name: "浏览器数据管理" }),
-    );
-    fireEvent.click(screen.getByRole("button", { name: "清除全部浏览器数据" }));
-    fireEvent.click(screen.getByRole("button", { name: "确认清理" }));
-
-    expect(await screen.findByText("partially_completed")).toBeInTheDocument();
-    expect(screen.getByText("site-data")).toBeInTheDocument();
-    expect(screen.getByText("failed")).toBeInTheDocument();
-    expect(screen.getByText("cancelled")).toBeInTheDocument();
-    expect(screen.getByText("unknown")).toBeInTheDocument();
-
-    fireEvent.click(screen.getByRole("button", { name: "重试该范围清理" }));
-    expect(
-      await screen.findByText("completed", { selector: "strong" }),
-    ).toBeInTheDocument();
-    expect(clearAllData).toHaveBeenCalledTimes(2);
-  });
-
-  it("清理确认默认聚焦取消，进行中的清理可以停止剩余子项且不能重复提交", async () => {
-    const fake = host();
-    fake.createSpace = vi.fn().mockResolvedValue(spaceWithTab());
-    let complete!: () => void;
-    const operation = new Promise<{ status: "completed"; items: [] }>((resolve) => {
-      complete = () => resolve({ status: "completed", items: [] });
-    });
-    const clear = vi.fn<BrowserHost["clearAllData"]>().mockReturnValue(operation);
-    const cancelCleanup = vi.fn().mockResolvedValue(undefined);
-    fake.clearAllData = clear;
-    fake.cancelCleanup = cancelCleanup;
-    render(<BrowserPanel host={fake} sessionId="session-a" visible />);
-    fireEvent.click(await screen.findByRole("button", { name: "浏览器数据管理" }));
-    const trigger = screen.getByRole("button", { name: "清除全部浏览器数据" });
-    const scope = () => screen.getByRole("group", { name: "确认清理浏览器数据" });
-    fireEvent.click(trigger);
-    const cancel = within(scope()).getByRole("button", { name: "取消" });
-    expect(cancel).toHaveFocus();
-    fireEvent.keyDown(cancel, { key: "Escape" });
-    expect(trigger).toHaveFocus();
-    expect(clear).not.toHaveBeenCalled();
-
-    fireEvent.click(trigger);
-    const confirmation = within(scope()).getByRole("button", { name: "确认清理" });
-    fireEvent.click(confirmation);
-    expect(confirmation).toBeDisabled();
-    fireEvent.click(confirmation);
-    expect(clear).toHaveBeenCalledOnce();
-    fireEvent.click(screen.getByRole("button", { name: "取消剩余子项" }));
-    expect(cancelCleanup).toHaveBeenCalledWith(clear.mock.calls[0]?.[0]);
-    complete();
-    await screen.findByRole("region", { name: "清理结果" });
-    expect(screen.queryByRole("group", { name: "确认清理浏览器数据" })).toBeNull();
+    expect(screen.queryByRole("button", { name: "浏览器数据管理" })).toBeNull();
   });
 });
 
@@ -743,7 +852,7 @@ describe("TD-022 原生前台页面唯一性", () => {
     render(<BrowserPanel host={fake} sessionId="session-a" visible />);
 
     const secondTab = await screen.findByRole("button", {
-      name: /https:\/\/www\.baidu\.com\//,
+      name: "www.baidu.com",
     });
     await waitFor(() =>
       expect(setVisible).toHaveBeenCalledWith("session-a", "tab-1", true),
@@ -799,6 +908,44 @@ describe("TD-022 原生前台页面唯一性", () => {
 });
 
 describe("TD-021 全局浮层与原生页面遮挡", () => {
+  it("全屏浮窗过渡时只更新相交区域，移开后恢复整页且未隐藏 WebView", async () => {
+    const fake = host();
+    fake.createSpace = vi.fn().mockResolvedValue(spaceWithTab());
+    const setOcclusion = vi.fn().mockResolvedValue(undefined);
+    fake.setOcclusion = setOcclusion;
+    const visible = vi.fn().mockResolvedValue(undefined);
+    fake.setVisible = visible;
+    const view = render(<BrowserPanel host={fake} sessionId="session-a" visible />);
+    const viewport = view.container.querySelector<HTMLElement>("[data-browser-viewport]")!;
+    vi.spyOn(viewport, "getBoundingClientRect").mockReturnValue(new DOMRect(20, 40, 400, 300));
+    await waitFor(() => expect(visible).toHaveBeenCalledWith("session-a", "tab-1", true));
+    const chat = document.createElement("div");
+    chat.dataset.sidePaneFullViewHost = "floating";
+    chat.style.cssText = "position: fixed; z-index: 40; opacity: 1";
+    const chatBounds = vi.spyOn(chat, "getBoundingClientRect")
+      .mockReturnValue(new DOMRect(315, 275, 220, 120));
+    Object.assign(chat, { getAnimations: () => [{ playState: "running" }] });
+    document.body.append(chat);
+    try {
+      const dpr = window.devicePixelRatio || 1;
+      const x = Math.floor(295 * dpr);
+      const y = Math.floor(235 * dpr);
+      await waitFor(() => expect(setOcclusion).toHaveBeenLastCalledWith("session-a", "tab-1", [
+        { x, y, width: Math.ceil(400 * dpr) - x, height: Math.ceil(300 * dpr) - y },
+      ]));
+      chatBounds.mockReturnValue(new DOMRect(315, 250, 220, 145));
+      const animatedY = Math.floor(210 * dpr);
+      await waitFor(() => expect(setOcclusion).toHaveBeenLastCalledWith("session-a", "tab-1", [
+        { x, y: animatedY, width: Math.ceil(400 * dpr) - x, height: Math.ceil(300 * dpr) - animatedY },
+      ]));
+      chat.remove();
+      await waitFor(() => expect(setOcclusion).toHaveBeenLastCalledWith("session-a", "tab-1", []));
+      expect(visible).not.toHaveBeenCalledWith("session-a", "tab-1", false);
+    } finally {
+      chat.remove();
+    }
+  });
+
   it("全局模态出现时隐藏原生页面，删除后恢复", async () => {
     const fake = host();
     const setVisible = vi.fn().mockResolvedValue(undefined);
@@ -903,7 +1050,7 @@ describe("TD-034 关闭活动标签清理错误隔离", () => {
     fake.setVisible = setVisible;
     render(<BrowserPanel host={fake} sessionId="session-a" visible />);
 
-    fireEvent.click(await screen.findByRole("button", { name: /about:blank/ }));
+    fireEvent.click(await screen.findByRole("button", { name: "新标签页" }));
     await waitFor(() =>
       expect(setVisible).toHaveBeenCalledWith("session-a", "tab-2", true),
     );
@@ -934,7 +1081,7 @@ describe("TD-034 关闭活动标签清理错误隔离", () => {
     );
     render(<BrowserPanel host={fake} sessionId="session-a" visible />);
 
-    fireEvent.click(await screen.findByRole("button", { name: /about:blank/ }));
+    fireEvent.click(await screen.findByRole("button", { name: "新标签页" }));
     fireEvent.click(screen.getByRole("button", { name: "关闭标签 tab-2" }));
 
     expect(await screen.findByRole("alert")).toHaveTextContent(
@@ -953,12 +1100,120 @@ describe("TD-034 关闭活动标签清理错误隔离", () => {
 
     await waitFor(() =>
       expect(
-        screen.queryByRole("button", { name: /about:blank/ }),
+        screen.queryByRole("button", { name: "新标签页" }),
       ).not.toBeInTheDocument(),
     );
     expect(
       setVisible.mock.calls.filter((call) => call[1] === "tab-2"),
     ).toHaveLength(0);
     expect(screen.queryByRole("alert")).not.toBeInTheDocument();
+  });
+});
+
+it("会话链接只在浏览器面板可见且恢复完毕后打开一次", async () => {
+  const space = spaceWithTab();
+  const createTab = vi.fn().mockResolvedValue(space.tabs[0]!);
+  const readRestore = vi.fn().mockResolvedValue({ epoch: "", revision: null, urls: [] });
+  const fake = { ...host(), createSpace: vi.fn().mockResolvedValue(space), createTab, readRestore };
+  const takeTarget = vi.fn().mockReturnValueOnce({ kind: "url", path: "https://example.test/report" });
+  const props = { host: fake, sessionId: "session-a", requestId: "request-1", takeTarget };
+  const view = render(<BrowserPanel {...props} visible={false} />);
+  expect(readRestore).not.toHaveBeenCalled();
+  expect(createTab).not.toHaveBeenCalled();
+  view.rerender(<BrowserPanel {...props} visible />);
+  await waitFor(() => expect(readRestore).toHaveBeenCalled());
+  await waitFor(() => expect(createTab).toHaveBeenCalledWith("session-a", "https://example.test/report", expect.anything()));
+  view.rerender(<BrowserPanel {...props} visible />);
+  expect(createTab).toHaveBeenCalledTimes(1);
+});
+
+it("HTML 打开请求选中宿主返回的已有标签", async () => {
+  const space = spaceWithTab();
+  const preview = {
+    ...space.tabs[0]!,
+    tabId: "tab-preview",
+    committedUrl: "file:///D:/site/index.html",
+  };
+  space.tabs.push(preview);
+  const openHtmlPreview = vi.fn().mockResolvedValue(preview);
+  const createTab = vi.fn();
+  const fake = {
+    ...host(),
+    createSpace: vi.fn().mockResolvedValue(space),
+    createTab,
+    openHtmlPreview,
+  };
+  const takeTarget = vi.fn().mockReturnValueOnce({ kind: "html", path: "D:/site/index.html" });
+  render(<BrowserPanel host={fake} sessionId="session-a" visible requestId="preview" takeTarget={takeTarget} />);
+  await waitFor(() => expect(openHtmlPreview).toHaveBeenCalledExactlyOnceWith(
+    "session-a", "D:/site/index.html", expect.anything(),
+  ));
+  await waitFor(() => expect(screen.getByRole("textbox", { name: "地址栏" })).toHaveValue(preview.committedUrl));
+  expect(screen.getAllByRole("button", { name: /^关闭标签 / })).toHaveLength(2);
+  expect(createTab).not.toHaveBeenCalled();
+});
+
+it("地址栏的 file:// 交给本地 HTML 入口，并保留宿主拒绝原因", async () => {
+  const openHtmlPreview = vi.fn().mockRejectedValue(new Error("无法打开 HTML 文件"));
+  const fake = {
+    ...host(),
+    createSpace: vi.fn().mockResolvedValue(spaceWithTab()),
+    openHtmlPreview,
+  };
+  render(<BrowserPanel host={fake} sessionId="session-a" visible />);
+  const address = screen.getByRole("textbox", { name: "地址栏" });
+  await waitFor(() => expect(address).toHaveValue("https://local.test"));
+  const url = "file:///D:/site/index.html";
+  fireEvent.change(address, { target: { value: url } });
+  fireEvent.submit(address.closest("form")!);
+  await waitFor(() => expect(openHtmlPreview).toHaveBeenCalledExactlyOnceWith(
+    "session-a", url, expect.anything(),
+  ));
+  expect(await screen.findByRole("alert")).toHaveTextContent("无法打开 HTML 文件");
+});
+
+it("在本地预览输入网址时新开网页标签并保留原标签", async () => {
+  const space = spaceWithTab();
+  const local = space.tabs[0]!;
+  local.committedUrl = "file:///D:/site/index.html";
+  const url = "https://example.test/";
+  const createTab = vi.fn().mockResolvedValue({ ...local, tabId: "tab-2", committedUrl: url });
+  const navigate = vi.fn();
+  render(
+    <BrowserPanel
+      host={{ ...host(), createSpace: vi.fn().mockResolvedValue(space), createTab, navigate }}
+      sessionId="session-a"
+      visible
+    />,
+  );
+  const address = screen.getByRole("textbox", { name: "地址栏" });
+  await waitFor(() => expect(address).toHaveValue(local.committedUrl));
+  fireEvent.change(address, { target: { value: url } });
+  fireEvent.submit(address.closest("form")!);
+  expect(await screen.findByRole("button", { name: "关闭标签 tab-2" })).toBeVisible();
+  expect(address).toHaveValue(url);
+  expect(createTab).toHaveBeenCalledExactlyOnceWith("session-a", url, expect.anything());
+  expect(navigate).not.toHaveBeenCalled();
+  expect(screen.getByRole("button", { name: "关闭标签 tab-1" })).toBeVisible();
+});
+
+/**
+ * 窄栏：工具条必须自己吞掉横向溢出。
+ *
+ * 2026-11-24 实机（暗夜 300 CSS px）：7 个图标按钮 + 64 px 地址栏的下限宽度
+ * 超过容器，溢出冒到右栏那个 `overflow-hidden` 的共同祖先上；键盘 Tab 到
+ * 「新建标签页」时浏览器为了让焦点可见，把祖先的 scrollLeft 推到 43.2——
+ * 工具中心的管理内容左侧整块被裁掉。管理页自己 clientWidth == scrollWidth
+ * == 289，只量它看不出来，所以这里从结构上钉住两件事：溢出归工具条自己，
+ * 以及默认缩放时让出空间。
+ */
+describe("TD-025-U02 窄栏工具条", () => {
+  it("工具条自己吞掉横向溢出并隐藏默认缩放", () => {
+    render(<BrowserPanel host={host()} sessionId="session-a" visible />);
+    const form = screen.getByRole("textbox", { name: "地址栏" }).parentElement;
+    const toolbar = form?.parentElement;
+    expect(toolbar).toHaveClass("overflow-x-auto", "overscroll-x-contain");
+    expect(screen.getByTestId("browser-panel")).toHaveClass("@container/browser");
+    expect(screen.queryByText("100%")).not.toBeInTheDocument();
   });
 });

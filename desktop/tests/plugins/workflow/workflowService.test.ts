@@ -1,6 +1,6 @@
 import { describe, expect, it, vi } from "vitest";
 import type { WorkflowEvent } from "../../../src/plugins/workflow/engine/protocol.ts";
-import { createWorkflowService } from "../../../src/plugins/workflow/status/workflowService.ts";
+import { createWorkflowService, type WorkflowServiceDeps } from "../../../src/plugins/workflow/status/workflowService.ts";
 import { emptyCanvasSnapshot } from "../../../src/plugins/workflow/status/snapshot.ts";
 import { createNodePlans, type NodePlans } from "../../../src/plugins/workflow/status/nodePlans.ts";
 
@@ -10,7 +10,7 @@ import { createNodePlans, type NodePlans } from "../../../src/plugins/workflow/s
  * 站点身份解析、reconcile 的 executed 分派、只读会话流缓冲。
  * 引擎客户端以桩驱动（request 记录方法与参数；emit 手动泵事件）。
  */
-function harness(options: { plans?: NodePlans } = {}) {
+function harness(options: { plans?: NodePlans; legacyProject?: WorkflowServiceDeps["legacyProject"] } = {}) {
   const requests: Array<{ method: string; params: Record<string, unknown> }> = [];
   let respond: ((method: string, params: Record<string, unknown>) => unknown) | null = null;
   const client = {
@@ -66,12 +66,76 @@ function snapshotAt(version: number) {
 }
 
 describe("createWorkflowService", () => {
+  it("isolates runs with the same working directory and keeps unassigned history accessible", async () => {
+    const group = "//aaw-project/12345678-1234-1234-1234-123456789abc/D%3A%2Fproject";
+    let single = false;
+    const h = harness({ legacyProject: (project) => single ? { project } : null });
+    const owner = { project: group, agentId: "codeagent" };
+    const groupRun = { ...snapshotAt(1).run, runId: "group", desktopOwner: owner };
+    const oldRun = { ...snapshotAt(1).run, runId: "legacy" };
+    h.respondWith((method, params) => {
+      if (method === "list" || method === "list-all") return [groupRun, oldRun].map((run) => ({ ...run, project: "D:/project" }));
+      if (method === "snapshot" && params.runId === "legacy") return { ...snapshotAt(1), run: oldRun };
+      return [];
+    });
+    h.service.bindWorkspace(group);
+    await vi.waitFor(() => expect(h.service.allRuns().map((run) => run.runId)).toEqual(["group"]));
+    expect(await h.service.runsAcrossProjects()).toMatchObject([
+      { runId: "group", project: group }, { runId: "legacy", unassigned: true },
+    ]);
+    const legacy = h.service.snapshot("legacy");
+    await vi.waitFor(() => expect(legacy.getState()).toMatchObject({ unassigned: true, run: { runId: "legacy" } }));
+    await expect(h.service.archiveRun("group", true, "D:/project")).rejects.toThrow("所属项目");
+    expect(h.requests.filter((entry) => entry.method === "run-archive")).toEqual([]);
+    await h.service.resume("group");
+    expect(h.agentLaunch).toHaveBeenLastCalledWith("group", undefined, "codeagent");
+    single = true;
+    h.service.bindWorkspace("D:/project");
+    await vi.waitFor(() => expect(h.service.allRuns().map((run) => run.runId)).toEqual(["legacy"]));
+    h.dispose();
+  });
+  it("opens runs at the real project path when the recorded owner is the lowercase comparison key", async () => {
+    const h = harness({ legacyProject: () => null });
+    const run = { ...snapshotAt(1).run, project: "D:\\Dev\\MyApp", desktopOwner: { project: "d:/dev/myapp", agentId: "codeagent" } };
+    h.respondWith((method) => method === "list" || method === "list-all" ? [run] : []);
+    h.service.bindWorkspace("D:\\Dev\\MyApp");
+    await vi.waitFor(() => expect(h.service.allRuns()).toHaveLength(1));
+    expect(await h.service.runsAcrossProjects()).toMatchObject([{ runId: "run-1", project: "D:\\Dev\\MyApp" }]);
+    await h.service.resume("run-1");
+    const resumed = h.requests.find((item) => item.method === "resume")?.params;
+    expect(resumed).toMatchObject({ cwd: "D:\\Dev\\MyApp" });
+    expect(resumed).not.toHaveProperty("agentUnconfirmed");
+    h.dispose();
+  });
+  it("marks the agent as unconfirmed for old runs until the user confirms", async () => {
+    const h = harness({ legacyProject: (project) => ({ project }) });
+    h.respondWith((method) => method === "list" ? [snapshotAt(1).run] : []);
+    h.service.bindWorkspace("D:/project");
+    await vi.waitFor(() => expect(h.service.allRuns()).toHaveLength(1));
+    await h.service.resume("run-1");
+    await h.service.resume("run-1", { useCurrentAgent: true });
+    const [first, second] = h.requests.filter((item) => item.method === "resume");
+    expect(first?.params).toMatchObject({ agentUnconfirmed: true });
+    expect(second?.params).not.toHaveProperty("agentUnconfirmed");
+    h.dispose();
+  });
   it("selects the launch configuration using the run being resumed", async () => {
     const h = harness();
     h.service.bindWorkspace("D:/project");
     await h.service.resume("run-original");
     expect(h.agentLaunch).toHaveBeenCalledWith("run-original");
     expect(h.requests.find((item) => item.method === "resume")?.params).toMatchObject({ runId: "run-original", command: ["icode", "acp"] });
+    h.dispose();
+  });
+  it("resumes a run of another project without switching to it", async () => {
+    const h = harness({ legacyProject: () => null });
+    const run = { ...snapshotAt(1).run, project: "D:/other", desktopOwner: { project: "D:/other", agentId: "codeagent" } };
+    h.respondWith((method) => (method === "list-all" ? [run] : []));
+    h.service.bindWorkspace("D:/project");
+    await h.service.runsAcrossProjects();
+    await expect(h.service.resume("run-1")).rejects.toThrow("所属项目");
+    await h.service.resume("run-1", { project: "D:/other" });
+    expect(h.requests.find((item) => item.method === "resume")?.params).toMatchObject({ runId: "run-1", cwd: "D:/other" });
     h.dispose();
   });
   it("scopes list and snapshot requests to the bound workspace and resets on rebinding", async () => {
@@ -96,6 +160,60 @@ describe("createWorkflowService", () => {
     unbind();
     h.service.bindWorkspace("D:/other");
     await vi.waitFor(() => expect(h.requests.some((r) => r.method === "list" && r.params.cwd === "D:/other")).toBe(true));
+    h.dispose();
+  });
+
+  it("keeps every project's grouping across rapid switches, failed loads and late replies", async () => {
+    const h = harness();
+    const projects = ["D:/project", "D:/other", "D:/third"];
+    const grouped = projects.map((project, index) => ({
+      project, runs: [runChanged(`run-${index}`, 1, { status: "running", active: true }).links],
+    }));
+    let late!: (value: unknown) => void;
+    const pending = new Promise((resolve) => { late = resolve; });
+    let stable = false;
+    h.respondWith((method, params) => {
+      if (method === "list") return [];
+      if (method === "session-links-others") return grouped.filter((item) => item.project !== params.exclude);
+      if (method !== "session-links") return null;
+      if (stable && params.cwd === projects[1]) return pending;
+      if (stable && params.cwd === projects[2]) throw new Error("暂时不可用");
+      return grouped.find((item) => item.project === params.cwd)?.runs ?? [];
+    });
+    h.service.bindWorkspace(projects[0]!);
+    await vi.waitFor(() => expect(h.service.otherSessionLinks()).toHaveLength(2));
+    stable = true;
+    const visible = () => {
+      const active = h.service.sessionLinks();
+      return [
+        ...h.service.otherSessionLinks().map(({ project, runs }) => [project, runs.length]),
+        [active.workspace, active.runs.length],
+      ].sort();
+    };
+    const expected = [...projects].sort().map((path) => [path, 1]);
+    const all = vi.fn(() => visible());
+    const remove = h.service.subscribe((event) => { if (event.type === "runs-changed") all(); });
+    const count = h.requests.filter(({ method }) => method === "session-links-others").length;
+    h.service.bindWorkspace(projects[1]!);
+    expect(visible()).toEqual(expected);
+    await vi.waitFor(() => expect(h.requests.some(({ method, params }) => method === "session-links" && params.cwd === projects[1])).toBe(true));
+    h.service.bindWorkspace(projects[2]!);
+    await vi.waitFor(() => expect(h.logger.warn).toHaveBeenCalled());
+    h.service.bindWorkspace(projects[0]!);
+    late([]);
+    await vi.waitFor(() => expect(all.mock.calls.length).toBeGreaterThanOrEqual(4));
+    expect(visible()).toEqual(expected);
+    for (const { value } of all.mock.results) expect(value).toEqual(expected);
+    expect(h.requests.filter(({ method }) => method === "session-links-others")).toHaveLength(count);
+    remove();
+    h.respondWith((method, params) => method === "session-links-others" ? grouped.filter((item) => item.project !== params.exclude) : []);
+    await h.service.refresh();
+    expect(h.service.sessionLinks().runs).toEqual([]);
+    expect(h.service.otherSessionLinks()).toHaveLength(2);
+    h.service.bindWorkspace("D:\\other");
+    expect(h.service.sessionLinks().runs).toHaveLength(1);
+    h.service.bindWorkspace("d:/other");
+    expect(h.service.sessionLinks().runs).toHaveLength(1);
     h.dispose();
   });
 

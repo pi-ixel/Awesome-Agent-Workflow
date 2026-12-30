@@ -4,24 +4,17 @@ use std::net::{Ipv4Addr, SocketAddr, TcpListener, TcpStream};
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 
-use super::{ROUTE_LIMIT, valid_route};
+use super::{ROUTE_LIMIT, valid_launch_route, valid_route};
 
 const INSTANCE_SUFFIX: &str = "&aawNotificationInstance=";
 pub(super) const ACTIVATE: &str = "aaw://activate";
 const RETRY_WINDOW: Duration = Duration::from_secs(10);
 const CONNECT_TIMEOUT: Duration = Duration::from_millis(200);
 const REPLY_TIMEOUT: Duration = Duration::from_secs(2);
-
-fn root() -> io::Result<PathBuf> {
-    // 开发构建可以另用一个实例锁目录，好与另一份开发版同时运行（发布构建没有这个开关）。
-    #[cfg(debug_assertions)]
-    if let Some(dir) = std::env::var_os("AAW_DEV_INSTANCE_DIR") {
-        return Ok(PathBuf::from(dir));
-    }
-    std::env::var_os("LOCALAPPDATA")
-        .map(|path| PathBuf::from(path).join("com.aaw.desktop"))
-        .ok_or_else(|| io::Error::new(io::ErrorKind::NotFound, "LOCALAPPDATA"))
-}
+/// 已有进程等待主线程完成唤起的上限；主线程短暂繁忙时不应判为无响应。
+pub(super) const DELIVERY_TIMEOUT: Duration = Duration::from_secs(5);
+/// 转交方等待确认的上限，须长于已有进程处理唤起的时间。
+const CONFIRM_TIMEOUT: Duration = Duration::from_secs(8);
 
 fn lock_file(path: PathBuf) -> io::Result<File> {
     OpenOptions::new()
@@ -45,7 +38,7 @@ fn admit(root: &Path) -> io::Result<Option<File>> {
 }
 
 pub(super) fn prepare(route: Option<&str>) -> io::Result<Option<File>> {
-    prepare_in(&root()?, route)
+    prepare_in(&crate::instance_dir::instance_dir()?, route)
 }
 
 fn prepare_in(root: &Path, route: Option<&str>) -> io::Result<Option<File>> {
@@ -110,7 +103,7 @@ fn forward(file: &Path, route: &str) -> Delivery {
     let Ok(mut stream) = TcpStream::connect_timeout(&address, CONNECT_TIMEOUT) else {
         return Delivery::Unavailable;
     };
-    let _ = stream.set_read_timeout(Some(REPLY_TIMEOUT));
+    let _ = stream.set_read_timeout(Some(CONFIRM_TIMEOUT));
     let _ = stream.set_write_timeout(Some(REPLY_TIMEOUT));
     // 将本次启动获得的前台权限转交给已有进程。
     unsafe {
@@ -139,7 +132,19 @@ fn route_owner(route: &str) -> Option<&str> {
 }
 
 fn forward_to_resident(root: &Path, route: &str) -> Delivery {
-    let directory = root.join("notification-instances");
+    for directory in [
+        root.join("runtime/notification-instances"),
+        root.join("notification-instances"),
+    ] {
+        let delivery = forward_to_instances(&directory, route);
+        if delivery != Delivery::Unavailable {
+            return delivery;
+        }
+    }
+    forward(&root.join("notification-relay"), route)
+}
+
+fn forward_to_instances(directory: &Path, route: &str) -> Delivery {
     if let Some(owner) = route_owner(route) {
         let delivery = forward(&directory.join(owner), route);
         if delivery != Delivery::Unavailable {
@@ -168,7 +173,7 @@ fn forward_to_resident(root: &Path, route: &str) -> Delivery {
             return delivery;
         }
     }
-    forward(&root.join("notification-relay"), route)
+    Delivery::Unavailable
 }
 
 fn random_id() -> io::Result<String> {
@@ -205,8 +210,8 @@ impl Drop for Registration {
 pub(super) fn listen(
     deliver: impl Fn(String) -> io::Result<()> + Send + 'static,
 ) -> io::Result<Registration> {
-    let root = root()?;
-    let directory = root.join("notification-instances");
+    let root = crate::instance_dir::instance_dir()?;
+    let directory = root.join("runtime/notification-instances");
     fs::create_dir_all(&directory)?;
     let listener = TcpListener::bind((Ipv4Addr::LOCALHOST, 0))?;
     let port = listener.local_addr()?.port();
@@ -251,7 +256,7 @@ fn handle_request(
         .and_then(|line| line.split_once(' '));
     match request {
         Some((given, request))
-            if given == token && (request == ACTIVATE || valid_route(request)) =>
+            if given == token && (request == ACTIVATE || valid_launch_route(request)) =>
         {
             // 主窗口实际处理完唤起请求后才确认成功。
             deliver(request.to_owned())?;
@@ -388,6 +393,22 @@ mod tests {
     }
 
     #[test]
+    fn busy_resident_is_still_confirmed_within_delivery_timeout() -> io::Result<()> {
+        let root = TestDirectory::new()?;
+        let _resident = admit(root.path())?.expect("resident");
+        let listener = TcpListener::bind((Ipv4Addr::LOCALHOST, 0))?;
+        descriptor(root.path(), "notification-relay", &listener)?;
+        // 主线程繁忙超过旧的 2 秒确认时限，但仍在处理时限内完成唤起。
+        let receiver = serve_once(listener, |_| {
+            std::thread::sleep(Duration::from_secs(3));
+            Ok(())
+        });
+        assert!(prepare_in(root.path(), Some(ROUTE))?.is_none());
+        receiver.join().expect("receiver")?;
+        Ok(())
+    }
+
+    #[test]
     fn normalized_notification_reuses_resident_and_preserves_route() -> io::Result<()> {
         let root = TestDirectory::new()?;
         let _resident = admit(root.path())?.expect("resident");
@@ -404,6 +425,22 @@ mod tests {
             Ok(())
         });
         assert!(prepare_in(root.path(), Some(&route))?.is_none());
+        receiver.join().expect("receiver")?;
+        Ok(())
+    }
+
+    #[test]
+    fn explorer_project_is_forwarded_to_the_running_instance() -> io::Result<()> {
+        let root = TestDirectory::new()?;
+        let _resident = admit(root.path())?.expect("resident");
+        let route = "aaw://open-project?path=D%3A%5C%E9%A1%B9%E7%9B%AE+%26+demo";
+        let listener = TcpListener::bind((Ipv4Addr::LOCALHOST, 0))?;
+        descriptor(root.path(), "notification-relay", &listener)?;
+        let receiver = serve_once(listener, move |request| {
+            assert_eq!(request, route);
+            Ok(())
+        });
+        assert!(prepare_in(root.path(), Some(route))?.is_none());
         receiver.join().expect("receiver")?;
         Ok(())
     }

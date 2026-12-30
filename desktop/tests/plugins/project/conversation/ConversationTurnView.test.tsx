@@ -9,10 +9,10 @@ const tool = (id: string): ToolCallItem => ({
   kind: "tool",
   id,
   toolCallId: id,
-  title: id,
+  title: `工具 ${id}`,
   toolKind: "read",
   status: "completed",
-  rawInput: null,
+  rawInput: { path: "file-" + id + ".ts" },
   rawOutput: null,
   inputSummary: "",
   resultSummary: "",
@@ -54,10 +54,12 @@ describe("ConversationTurnView", () => {
     expect(screen.getByText("工作中")).toBeVisible();
     const intermediate = screen.getByText("intermediate");
     expect(intermediate).toBeVisible();
-    // 中间过程文本不带动作行（复制/时间只属于轮次最终回答，对齐 ZCode）
+    // 复制和时间只属于最终回答。
     expect(
-      screen.queryByRole("button", { name: "复制消息" }),
-    ).not.toBeInTheDocument();
+      screen
+        .getByRole("button", { name: "复制消息" })
+        .closest("[data-item-id]"),
+    ).toHaveAttribute("data-item-id", "final");
     view.rerender(
       <ConversationTurnView
         turn={{ ...turn, running: false }}
@@ -66,53 +68,88 @@ describe("ConversationTurnView", () => {
     );
     expect(screen.getByText("intermediate")).toBe(intermediate);
     expect(intermediate).toBeVisible();
-    expect(screen.getByText("final")).toBeVisible();
+    expect(screen.getByText("final answer")).toBeVisible();
+    expect(screen.queryByRole("button", { name: /用量/ })).toBeNull();
     expect(screen.queryByText("first step")).not.toBeInTheDocument();
     expect(screen.queryByText("second step")).not.toBeInTheDocument();
     expect(screen.getByText("已处理")).toBeVisible();
     expect(screen.queryByRole("button", { name: "已处理" })).toBeNull();
-    const [first, second] = screen.getAllByRole("button", {
-      name: "Agent 处理了一些内容",
+    const first = screen.getByRole("button", {
+      name: "读取了 file-first step.ts",
     });
+    const second = screen.getByRole("button", {
+      name: "读取了 file-second step.ts",
+    });
+    expect(screen.getByText(/2 次工具调用/)).toBeVisible();
     expect(first).toHaveAttribute("aria-expanded", "false");
     expect(second).toHaveAttribute("aria-expanded", "false");
-    await userEvent.click(first!);
+    await userEvent.click(first);
     expect(screen.getByText("first step")).toBeVisible();
     expect(screen.queryByText("second step")).not.toBeInTheDocument();
-    await userEvent.click(second!);
+    await userEvent.click(second);
     expect(
       screen
-        .getAllByText(/first step|intermediate|second step|^final$/)
+        .getAllByText(/^(first step|intermediate|second step|final answer)$/)
         .map((element) => element.textContent),
-    ).toEqual(["first step", "intermediate", "second step", "final"]);
-    await userEvent.click(second!);
+    ).toEqual(["first step", "intermediate", "second step", "final answer"]);
+    await userEvent.click(second);
     expect(screen.getByText("first step")).toBeVisible();
     expect(intermediate).toBeVisible();
     expect(screen.queryByText("second step")).not.toBeInTheDocument();
   });
 
-  it("运行中折叠区尾部有常驻 spinner；结束即消失", () => {
+  it("流式结束时原位显示用量，保留回答行和正文节点", () => {
+    const turn: ConversationTurn = {
+      ...base,
+      history: [],
+      answer: { ...base.answer!, isStreaming: true },
+      tokenCounts: { inputTokens: 20, outputTokens: 3, totalTokens: 23 },
+    };
+    const view = render(
+      <ConversationTurnView turn={turn} renderItem={renderItem} />,
+    );
+    const reply = screen.getByText("final answer").closest("[data-reply-text]");
+    const row = reply?.closest("[data-item-id]");
+    expect(row).toHaveAttribute("data-item-id", "final");
+    expect(screen.queryByRole("button", { name: /用量/ })).toBeNull();
+
+    view.rerender(
+      <ConversationTurnView
+        turn={{ ...turn, running: false, answer: base.answer }}
+        renderItem={renderItem}
+      />,
+    );
+    expect(screen.getByText("final answer").closest("[data-reply-text]")).toBe(
+      reply,
+    );
+    const badge = screen.getByRole("button", { name: "用量 23 tok" });
+    expect(badge.closest("[data-item-id]")).toBe(row);
+  });
+
+  it("运行中折叠区尾部有常驻加载指示；结束即消失", () => {
     const view = render(
       <ConversationTurnView turn={base} renderItem={renderItem} />,
     );
-    // 运行中：工作块末尾的旋转 loader（role=status），标记「还有内容在路上」
-    expect(screen.getByRole("status", { name: "工作中" })).toBeInTheDocument();
+    // 运行中：工作块末尾的品牌点阵球（role=status），标记「还有内容在路上」
+    const indicator = screen.getByRole("status", { name: "工作中" });
+    expect(indicator).toBeInTheDocument();
+    expect(indicator.querySelector("canvas")).not.toBeNull();
     view.rerender(
       <ConversationTurnView
         turn={{ ...base, running: false }}
         renderItem={renderItem}
       />,
     );
-    // 回合结束：spinner 消失
+    // 回合结束：加载指示消失
     expect(
       screen.queryByRole("status", { name: "工作中" }),
     ).not.toBeInTheDocument();
   });
 
-  it("运行中且零工作条目：头部与 spinner 照常渲染（空窗期不显示会像卡死）", () => {
+  it("运行中且零工作条目：头部与加载指示照常渲染（空窗期不显示会像卡死）", () => {
     const empty: ConversationTurn = {
       id: "empty",
-          running: true,
+      running: true,
       history: [],
     };
     render(<ConversationTurnView turn={empty} renderItem={renderItem} />);
@@ -122,6 +159,45 @@ describe("ConversationTurnView", () => {
 });
 
 it("shows stopped even when the turn has no work items", () => {
-  render(<ConversationTurnView turn={{ id: "stopped", stopped: true, running: false, history: [] }} renderItem={renderItem} />);
+  render(
+    <ConversationTurnView
+      turn={{ id: "stopped", stopped: true, running: false, history: [] }}
+      renderItem={renderItem}
+    />,
+  );
   expect(screen.getByText("已停止")).toBeInTheDocument();
+});
+
+it("纯文字回答结轮后保留状态，从发送计到最终完成而非首字", () => {
+  const turn: ConversationTurn = {
+    ...base,
+    history: [],
+    user: {
+      kind: "user",
+      id: "u",
+      text: "你好",
+      createdAt: new Date(1000).toISOString(),
+      performance: {
+        startedAt: 1000,
+        firstResponseAt: 2000,
+        endedAt: 11000,
+        tools: {},
+        waits: [],
+      },
+    },
+    answer: { ...base.answer!, createdAt: new Date(2000).toISOString() },
+    running: false,
+  };
+  const view = render(
+    <ConversationTurnView turn={turn} renderItem={renderItem} />,
+  );
+  expect(screen.getByText("已工作 10 秒")).toBeVisible();
+  expect(screen.queryByRole("button", { name: /已工作/ })).toBeNull();
+  view.rerender(
+    <ConversationTurnView
+      turn={{ ...turn, history: [tool("读取")] }}
+      renderItem={renderItem}
+    />,
+  );
+  expect(screen.getByText("已工作 10 秒")).toBeVisible();
 });

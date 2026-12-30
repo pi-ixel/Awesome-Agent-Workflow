@@ -92,10 +92,10 @@ describe("LogSink", () => {
   it("条目包含级别、时间戳与结构化上下文", () => {
     const sink = new LogSink(8, "debug");
     const logger = new Logger(sink, "aaw");
-    logger.info("流程已启动", { workflow: "skill-eval" });
+    logger.info("流程已启动", { workflow: "code-review" });
     const entry = sink.snapshot().at(-1);
     expect(entry?.level).toBe("info");
     expect(entry?.timestamp).toMatch(/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}/);
-    expect(entry?.context).toEqual({ workflow: "skill-eval" });
+    expect(entry?.context).toEqual({ workflow: "code-review" });
   });
 });

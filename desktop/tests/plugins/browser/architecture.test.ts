@@ -153,15 +153,34 @@ describe("TD-024-U03 原生接管桥安全边界", () => {
     expect(host).toContain("controlGeneration");
     const requestControl = mcp.slice(
       mcp.indexOf('"browser_request_control"'),
-      mcp.indexOf('"browser_handoff"'),
+      mcp.indexOf('"browser_list_tabs" =>'),
     );
     expect(requestControl).not.toContain("require_approval");
     expect(requestControl).not.toContain("grant_control");
     const handoff = mcp.slice(
-      mcp.indexOf('"browser_handoff"'),
-      mcp.indexOf('"browser_list_tabs"'),
+      mcp.indexOf('if name == "browser_handoff"'),
+      mcp.indexOf("host.prepare_agent_space"),
     );
-    expect(handoff).toContain("CONTROL_SWITCH_REQUIRED");
-    expect(handoff).not.toContain("release_control");
+    expect(handoff).toContain("handoff_to_user");
+    expect(handoff).not.toContain("begin_agent_activity");
+    expect(handoff).not.toContain("browser-user-takeover");
   });
+});
+
+it("退出登录的临时 WebView 与登录窗口使用相同的 WebView2 环境参数", () => {
+  for (const file of ["browser/data.rs", "sso_login.rs"]) {
+    const source = readFileSync(
+      resolve(process.cwd(), "src-tauri/src", file),
+      "utf8",
+    );
+    const builder = source.match(
+      /\.data_directory\([^;]*?profile::directory\([^;]+;/g,
+    );
+    expect(builder, file).toBeTruthy();
+    for (const chain of builder ?? []) {
+      expect(chain, file).toMatch(
+        /\.additional_browser_args\(\s*&[\w:]*profile::browser_args\(\)/,
+      );
+    }
+  }
 });

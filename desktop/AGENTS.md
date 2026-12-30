@@ -14,7 +14,7 @@ AAW Desktop 是 AI Agent Workspace：通过共享会话服务承载 ACP（Agent 
 
 | 目录                  | 是什么                                                           | 技术栈              |
 | --------------------- | ---------------------------------------------------------------- | ------------------- |
-| `src/plugins/`        | Cordis 插件（30 个），全部业务能力所在                           | TypeScript          |
+| `src/plugins/`        | Cordis 插件（34 个），全部业务能力所在                           | TypeScript          |
 | `src/contracts/`      | 协议契约与报文校验（含标准 ACP 协议 `acp/`）                     | TypeScript          |
 | `src/shared/`         | 跨插件共享代码与主题样式（token 源在 `styles/index.css`）        | TypeScript + CSS    |
 | `src/bootstrap/`      | 启动装配层                                                       | TypeScript          |
@@ -30,7 +30,7 @@ Rust 测试分别位于 `src-tauri/` 与 `workflow-engine-rs/` 各自 crate 内�
 
 ### Cordis 插件
 
-前端能力全部以插件组织在 `src/plugins/`（31 个）：account、acpConnection、acpRuntime、agentRuntime、agents、browser、codeagentSdk、configuration、deskpilot、diagnostics、documents、experiments、git、host、marketplace、mcp、office、optimization、project、trace、remoteProject、scheduledTasks、skills、supervisor、taskBoard、terminal、tools、updates、visual、workbench、workflow。每个插件声明服务、依赖与资源所有权；`workbench` 提供根界面、布局与导航，`host` 承载进程、文件等原生能力入口。
+前端能力全部以插件组织在 `src/plugins/`（34 个）：account、acpConnection、acpRuntime、agentRuntime、agents、browser、codeagentSdk、configuration、deskpilot、diagnostics、documents、experiments、festival、git、host、marketplace、mcp、office、optimization、project、trace、remoteProject、scheduledTasks、skills、supervisor、taskBoard、terminal、tools、updates、visual、voiceInput、workbench、workflow、wrapped。每个插件声明服务、依赖与资源所有权；`workbench` 提供根界面、布局与导航，`host` 承载进程、文件等原生能力入口。
 
 装配主链为 `project → agentRuntime`。acpRuntime 和 codeagentSdk 向公共服务注册，前者通过 acpConnection 使用宿主，后者通过 host 使用 Rust 本机服务。依赖图以 `docs/architecture/cordis-plugin-dependencies.mmd` 为源，`tests/architecture/cordisArchitecture.test.ts` 核对图源、文档表格与实际装配三者一致——改插件依赖必须同步 `.mmd` 与依赖文档，否则测试失败。
 
@@ -38,16 +38,21 @@ Rust 测试分别位于 `src-tauri/` 与 `workflow-engine-rs/` 各自 crate 内�
 
 ### ACP 与 Agent 方言
 
-默认通过标准 ACP（JSON-RPC over stdio）连接 Agent。ACP 方言给选中的 Agent 增加专有消息支持。CodeAgent 也可在设置中选择 SDK 模式，共享会话数据放在 `src/contracts/agent/`。详见 [多运行方式架构](docs/architecture/agent-runtime-codeagent-sdk.md)。内置宿主为 iCode（适配器 ID 为 `chrys`，配置目录 `%APPDATA%/chrys`），ACP 启动命令为 `icode acp`。Rust 侧 `src-tauri/src/acp_process.rs` 管理 Agent 子进程，Windows 用 Job Object 管理进程树。
+默认通过标准 ACP（JSON-RPC over stdio）连接 Agent。ACP 方言给选中的 Agent 增加专有消息支持。CodeAgent 也可在设置中选择 SDK 模式，共享会话数据放在 `src/contracts/agent/`。详见 [多运行方式架构](docs/architecture/agent-runtime-codeagent-sdk.md)。内置宿主为 iCode（适配器 ID 为 `chrys`，配置目录 `%APPDATA%/chrys`），ACP 启动命令为 `icode acp`。另内置 Antigravity（`agy acp`）与 Codex（`codex app-server`，由增强层把原生协议桥接成 ACP），见 `src/plugins/agents/enhancements/` 下各自 README。Rust 侧 `src-tauri/src/acp_process.rs` 管理 Agent 子进程，Windows 用 Job Object 管理进程树。
 
-接入新 Agent 三步：先跑标准连接 → 有专有能力时在 `src/plugins/agents/enhancements/<厂商>/` 写方言（`translateNotification` / `serverRequestHandlers` / `enhanceEvent`）→ 注册适配器并做对照验证。详见 [ACP 架构与方言扩展](docs/architecture/acp-architecture.md)。
+接入新 Agent 三步：先跑标准连接（不说 ACP 的用适配器 `createTransport` 桥接）→ 有专有能力时在 `src/plugins/agents/enhancements/<厂商>/` 写方言（`translateNotification` / `serverRequestHandlers` / `enhanceEvent`）→ 注册适配器并做对照验证。详见 [ACP 架构与方言扩展](docs/architecture/acp-architecture.md)。
 
 语言边界：前端 TypeScript 在 `src/plugins/`；桌面壳与原生能力 Rust 在 `src-tauri/`；工作流引擎是独立 Rust 服务，在 `workflow-engine-rs/`，与 Desktop 经 NDJSON over stdio 通信（`src-tauri/src/workflow_service.rs`）。
 
 ## 4. 验证与门禁
 
+代码编辑与智能辅助按[实机验收与证据](docs/code-editor/acceptance.md)分层验证。按 PR、候选与发布阶段核对必测范围，附本次执行证据。
+
+工作台编辑、导航与输入框改动需保留真实交互回归。Windows Edge 分片自动运行 `tests/visual/editorWorkbench.pw.ts`。从生产工作台入口用鼠标与键盘验证点击行、输入、打开和关闭设置、切换文件及草稿内容。禁止直接写组件状态或用脚本点击代替用户动作。浏览器中的文件系统替身不能替代隔离 Tauri 窗口验收。
+
 | 命令                     | 作用                                                    |
 | ------------------------ | ------------------------------------------------------- |
+| `npm run check`          | 改动后的快速检查：类型、lint、受影响的测试同时跑        |
 | `npm run typecheck`      | TypeScript 类型检查（主项目 + node 配置）               |
 | `npm run lint`           | ESLint（含禁 `any` 的类型感知规则）                     |
 | `npm run format:check`   | Prettier 校验                                           |
@@ -56,7 +61,9 @@ Rust 测试分别位于 `src-tauri/` 与 `workflow-engine-rs/` 各自 crate 内�
 | `npm run workflow:build` | 构建工作流引擎服务二进制                                |
 | `cargo test`             | Rust 测试（`src-tauri/`、`workflow-engine-rs/` 内执行） |
 
-改什么必须跑什么：
+开发中每次改动跑 `npm run check`（`npm run check -- <提交>` 检查相对该提交的全部改动）；界面用例只跑相关的，如 `npm run test:visual -- agentRuntime`。下面的全量检查在提交前跑。
+
+提交前改什么必须跑什么：
 
 - 改前端代码 → `typecheck` + `lint` + `format:check` + `test`
 - 改插件装配或依赖 → 同步 `.mmd` 与依赖文档，跑架构测试
@@ -74,8 +81,11 @@ CI（`.github/workflows/desktop.yml`）对涉及 `desktop/**` 的 PR 并行执�
 | ---------------------- | --------------------------------------------------------------------------------------------------------- |
 | 插件架构与依赖         | `docs/architecture/cordis-plugin-architecture.md`、`cordis-plugin-dependencies.md`                        |
 | ACP 与方言             | `docs/architecture/acp-architecture.md`                                                                   |
+| 代码编辑与智能辅助     | [产品定稿、技术设计与五仓实施计划](docs/code-editor/README.md)                                           |
 | Agent 运行方式设计     | [十领域重构方案与验收记录](docs/architecture/agent-runtime-design.md)                                     |
 | CodeAgent SDK 需求     | [会话、用量与工具恢复规格](docs/需求单/002-CodeAgent-SDK-740.md)                                          |
+| CodeAgent ACP 信息流   | [工作组与工具明细规格](docs/需求单/003-CodeAgent-ACP-781.md)                                              |
+| Desktop 本地语音输入 | [双版本、独立插件和安装版验收规格](docs/需求单/006-Desktop-本地语音输入.md) |
 | 会话数据归属与升级迁移 | `docs/architecture/session-storage.md`                                                                    |
 | 工程与风格             | `docs/engineering/conventions.md`、`frontend-style.md`、`development.md`（开发入口与 ACP 宿主）           |
 | Desktop 主题与控件准入 | [主题与组件治理方案](docs/engineering/desktop-theme.md)                                                   |
@@ -87,12 +97,16 @@ CI（`.github/workflows/desktop.yml`）对涉及 `desktop/**` 的 PR 并行执�
 | 企业市场               | [AgentCenter 浏览、预检与 CodeAgent 安装](docs/features/agentcenter-marketplace.md)                       |
 | 能力优化               | [技能 RSI 验证、应用与恢复](docs/features/optimization.md)                                                |
 | 任务看板               | [待办记录、日期计划（日历 / 时间线）、交给 Agent、会话关联与 Agent 任务工具](docs/features/task-board.md) |
-| Supervisor             | [跟进项、确认后派发、排队、会话汇报与对话](docs/features/supervisor.md)                                   |
+| 自动任务               | [触发方式、事件监听与运行规则](docs/features/automatic-tasks.md)                                          |
+| Supervisor             | [固定的对话、事项、三方配合、核对证据与运行记录](docs/features/supervisor.md)                             |
 | 玻璃效果               | [材质分层、多窗口同步与回退](docs/features/glass.md)                                                      |
+| Supervisor 进度与迭代  | [做到哪一步、试用、已知问题与后续迭代](docs/super-agent/iterations.md)                                    |
 | SuperAgent 演进方向    | [定位、架构决定与分阶段路线（规划，非现状）](docs/super-agent/plan.md)                                    |
 | 发布                   | `docs/engineering/CI-CD.md`                                                                               |
 
 `docs/history/` 与 `docs/` 下的阶段性设计、验收记录是过程记录，查找现状以上表为准。
+
+Git 工作区的阶段范围与验收见 [Git 工作区规格](docs/features/git-workspace.md)。
 
 ## 6. 维护
 

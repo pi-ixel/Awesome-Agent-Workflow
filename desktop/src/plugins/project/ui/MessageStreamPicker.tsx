@@ -75,7 +75,7 @@ const answer: ConversationTurn = {
 const turns: Readonly<Record<Phase, ConversationTurn>> = {
   input,
   progress: { ...input, history: [progress], running: true },
-  work: { ...input, history: [progress, thought], running: true },
+  work: { ...input, history: [progress, { ...thought, isStreaming: true }], running: true },
   settle: settled,
   answer,
   reset: answer,
@@ -145,6 +145,8 @@ export function MessageStreamPicker({
                 mode === "conclusion" &&
                 (phase === "progress" || phase === "work" || phase === "settle")
               }
+              // 预览只展示布局：进行中的指示停在首帧，点阵球只在当前会话的消息流里播放
+              workGroupShimmerPaused={turns[phase].running === true}
               renderItem={renderPreviewItem}
             />
           </div>

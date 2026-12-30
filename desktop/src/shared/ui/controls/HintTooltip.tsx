@@ -5,48 +5,58 @@
 import { useEffect, useId, useLayoutEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { HintSurface } from "./HintSurface.tsx";
+import { positionTextHint, textHintClassName } from "./textHint.ts";
+
+import { hintImages } from "./hintImage.ts";
 
 const selector = "[data-hint]";
 const hoverDelay = 250;
-const margin = 8;
-const gap = 6;
 
 export function hintTooltipProps(label: string | undefined) {
   return { "data-hint": label };
 }
 
 function anchorOf(target: EventTarget | null): HTMLElement | null {
-  return target instanceof Element ? target.closest<HTMLElement>(selector) : null;
+  return target instanceof Element
+    ? target.closest<HTMLElement>(selector)
+    : null;
 }
 
 export function HintTooltip() {
   const id = useId();
   const surface = useRef<HTMLDivElement>(null);
-  const [tooltip, setTooltip] = useState<{ anchor: HTMLElement; label: string } | null>(null);
+  const [tooltip, setTooltip] = useState<{
+    anchor: HTMLElement;
+    label: string;
+    src?: string;
+  } | null>(null);
   useLayoutEffect(() => {
     const card = surface.current;
     if (!tooltip || !card) return;
     const { anchor, label } = tooltip;
     const rect = anchor.getBoundingClientRect();
-    const { width, height } = card.getBoundingClientRect();
-    const centered = rect.left + (rect.width - width) / 2;
-    const top = rect.top - height - gap;
-    const below = rect.bottom + gap;
-    card.style.left = `${Math.max(margin, Math.min(centered, window.innerWidth - width - margin))}px`;
-    card.style.top = `${Math.max(margin, Math.min(top >= margin ? top : below, window.innerHeight - height - margin))}px`;
+    positionTextHint(card, rect.left + rect.width / 2, rect.top, rect.bottom);
     const existing = anchor.getAttribute("aria-describedby");
     const alreadyDescribed =
       anchor.getAttribute("aria-label") === label ||
-      existing?.split(/\s+/).some(
-        (description) => document.getElementById(description)?.textContent?.trim() === label.trim(),
-      );
+      existing
+        ?.split(/\s+/)
+        .some(
+          (description) =>
+            document.getElementById(description)?.textContent?.trim() ===
+            label.trim(),
+        );
     if (alreadyDescribed) return;
-    anchor.setAttribute("aria-describedby", existing ? `${existing} ${id}` : id);
+    anchor.setAttribute(
+      "aria-describedby",
+      existing ? `${existing} ${id}` : id,
+    );
     return () => {
       const descriptions = (anchor.getAttribute("aria-describedby") ?? "")
         .split(/\s+/)
         .filter((description) => description && description !== id);
-      if (descriptions.length) anchor.setAttribute("aria-describedby", descriptions.join(" "));
+      if (descriptions.length)
+        anchor.setAttribute("aria-describedby", descriptions.join(" "));
       else anchor.removeAttribute("aria-describedby");
     };
   }, [id, tooltip]);
@@ -55,9 +65,11 @@ export function HintTooltip() {
     let anchor: HTMLElement | null = null;
     let shown = false;
     let timer: number | undefined;
+    let generation = 0;
     let observer: MutationObserver | undefined;
 
     const clear = () => {
+      generation++;
       window.clearTimeout(timer);
       timer = undefined;
       observer?.disconnect();
@@ -70,7 +82,7 @@ export function HintTooltip() {
       setTooltip(null);
     };
 
-    const show = () => {
+    const show = (loadImage?: () => Promise<string | undefined>) => {
       const target = anchor;
       const label = target?.dataset.hint;
       if (!target?.isConnected || !label?.trim()) {
@@ -80,29 +92,60 @@ export function HintTooltip() {
 
       shown = true;
       setTooltip({ anchor: target, label });
+      if (loadImage && hintImages.get(target) === loadImage) {
+        const request = generation;
+        void loadImage()
+          .then((src) => {
+            if (
+              src &&
+              generation === request &&
+              target.isConnected &&
+              hintImages.get(target) === loadImage &&
+              target.dataset.hint === label
+            )
+              setTooltip({ anchor: target, label, src });
+          })
+          .catch(() => {
+            // Keep the path visible when the image cannot be read.
+          });
+      }
 
       observer = new MutationObserver(() => {
         if (!target.isConnected || target.dataset.hint !== label) dismiss();
       });
       observer.observe(document.body, { childList: true, subtree: true });
-      observer.observe(target, { attributes: true, attributeFilter: ["data-hint"] });
+      observer.observe(target, {
+        attributes: true,
+        attributeFilter: ["data-hint"],
+      });
     };
 
-    const open = (target: HTMLElement | null, delay: number) => {
+    const open = (
+      target: HTMLElement | null,
+      delay: number,
+      loadImage?: () => Promise<string | undefined>,
+    ) => {
       if (target === anchor && (shown || delay > 0)) return;
       dismiss();
       if (!target?.dataset.hint?.trim()) return;
       anchor = target;
       if (delay === 0) show();
-      else timer = window.setTimeout(show, delay);
+      else timer = window.setTimeout(() => show(loadImage), delay);
     };
     const pointerOver = (event: PointerEvent) => {
       if (event.pointerType === "touch") return;
       const target = anchorOf(event.target);
-      if (target !== anchorOf(event.relatedTarget)) open(target, hoverDelay);
+      if (target === anchorOf(event.relatedTarget)) return;
+      const loadImage =
+        target && !event.buttons ? hintImages.get(target) : undefined;
+      open(target, loadImage ? 160 : hoverDelay, loadImage);
     };
     const leave = (event: PointerEvent | FocusEvent) => {
-      if (anchor && anchorOf(event.target) === anchor && anchorOf(event.relatedTarget) !== anchor)
+      if (
+        anchor &&
+        anchorOf(event.target) === anchor &&
+        anchorOf(event.relatedTarget) !== anchor
+      )
         dismiss();
     };
     const focus = (event: FocusEvent) => open(anchorOf(event.target), 0);
@@ -114,6 +157,7 @@ export function HintTooltip() {
     document.addEventListener("pointerout", leave, true);
     document.addEventListener("focusin", focus, true);
     document.addEventListener("focusout", leave, true);
+    document.addEventListener("pointerdown", dismiss, true);
     document.addEventListener("click", dismiss, true);
     document.addEventListener("keydown", escape, true);
     window.addEventListener("scroll", dismiss, true);
@@ -125,6 +169,7 @@ export function HintTooltip() {
       document.removeEventListener("pointerout", leave, true);
       document.removeEventListener("focusin", focus, true);
       document.removeEventListener("focusout", leave, true);
+      document.removeEventListener("pointerdown", dismiss, true);
       document.removeEventListener("click", dismiss, true);
       document.removeEventListener("keydown", escape, true);
       window.removeEventListener("scroll", dismiss, true);
@@ -139,8 +184,20 @@ export function HintTooltip() {
       open={tooltip !== null}
       ref={surface}
       id={id}
-      className="pointer-events-none fixed z-[110] w-max max-w-[min(20rem,calc(100vw_-_1rem))] whitespace-pre-wrap wrap-anywhere px-3 py-1.5 text-xs leading-snug"
+      className={textHintClassName}
     >
+      {tooltip?.src && (
+        <img
+          src={tooltip.src}
+          alt=""
+          className="mx-auto mb-1.5 block h-28 max-w-full object-contain"
+          onError={() =>
+            setTooltip((current) =>
+              current === tooltip ? { ...tooltip, src: undefined } : current,
+            )
+          }
+        />
+      )}
       {tooltip?.label}
     </HintSurface>,
     document.body,

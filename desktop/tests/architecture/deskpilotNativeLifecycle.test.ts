@@ -55,7 +55,7 @@ describe("DeskPilot 原生关闭与权限生产接线", () => {
   it("DP-P-06：审批使用实时模式且生产协调器完成接线", () => {
     expect(context).toContain("readonly getApprovalMode?: () => ApprovalMode");
     expect(coordinator).toContain(
-      "      getApprovalMode,\n      requestExtension",
+      "          getApprovalMode,\n          requestExtension",
     );
     expect(provider).toContain("context.requestPermission");
     expect(provider).not.toContain("context.approvalMode");

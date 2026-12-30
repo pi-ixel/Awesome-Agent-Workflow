@@ -17,7 +17,7 @@ for (const theme of ["dark", "warm"]) {
       .getByRole("region", { name: "会话标题" })
       .getByText("说你好 AAW");
     const task = page
-      .getByRole("region", { name: "定时任务列表" })
+      .getByRole("region", { name: "自动任务列表" })
       .getByText("说你好 AAW");
     const font = (element: HTMLElement) => {
       const style = getComputedStyle(element);

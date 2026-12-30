@@ -8,6 +8,12 @@ import type { DeskPilotHost } from "../../../src/plugins/host/adapters/deskpilot
 
 // 装配层：真实 watcher、host adapter 与插件生命周期；host/turn 均为测试替身，断层为真实桌面。
 
+const target = (sessionId: string) => ({
+  workspacePath: "workspace-a",
+  agentKey: "agent-a",
+  sessionId,
+});
+
 describe("ISS-0127 activation 前端生命周期", () => {
   it("TC-127-F01：两个会话的 ended 只释放各自 activation", async () => {
     const listeners = new Map<string, (event: { type: string }) => void>();
@@ -16,8 +22,11 @@ describe("ISS-0127 activation 前端生命周期", () => {
     const host = { releaseControl, releaseLease } as unknown as DeskPilotHost;
     const sessions = {
       watchTurns: vi.fn(
-        (sessionId: string, listener: (event: { type: string }) => void) => {
-          listeners.set(sessionId, listener);
+        (
+          target: { sessionId: string | null },
+          listener: (event: { type: string }) => void,
+        ) => {
+          if (target.sessionId) listeners.set(target.sessionId, listener);
           return () => {};
         },
       ),
@@ -25,14 +34,14 @@ describe("ISS-0127 activation 前端生命周期", () => {
     watchDeskPilotTurns(
       host,
       sessions as unknown as Context["project"]["sessions"],
-      "A",
+      target("A"),
       vi.fn(),
       "A1",
     );
     watchDeskPilotTurns(
       host,
       sessions as unknown as Context["project"]["sessions"],
-      "B",
+      target("B"),
       vi.fn(),
       "B1",
     );
@@ -56,18 +65,22 @@ describe("ISS-0127 activation 前端生命周期", () => {
     const host = { releaseControl, releaseLease } as unknown as DeskPilotHost;
     const sessions = {
       watchTurns: vi.fn(
-        (sessionId: string, listener: (event: { type: string }) => void) => {
-          const current = listeners.get(sessionId) ?? [];
+        (
+          target: { sessionId: string | null },
+          listener: (event: { type: string }) => void,
+        ) => {
+          if (!target.sessionId) return unsubscribe;
+          const current = listeners.get(target.sessionId) ?? [];
           current.push(listener);
-          listeners.set(sessionId, current);
+          listeners.set(target.sessionId, current);
           return unsubscribe;
         },
       ),
     };
     const typedSessions = sessions as unknown as Context["project"]["sessions"];
-    watchDeskPilotTurns(host, typedSessions, "A", vi.fn(), "A1");
-    watchDeskPilotTurns(host, typedSessions, "A", vi.fn(), "A1");
-    watchDeskPilotTurns(host, typedSessions, "A", vi.fn(), "A2");
+    watchDeskPilotTurns(host, typedSessions, target("A"), vi.fn(), "A1");
+    watchDeskPilotTurns(host, typedSessions, target("A"), vi.fn(), "A1");
+    watchDeskPilotTurns(host, typedSessions, target("A"), vi.fn(), "A2");
 
     expect(sessions.watchTurns).toHaveBeenCalledTimes(2);
     listeners.get("A")![0]!({ type: "ended" });
@@ -113,6 +126,7 @@ describe("ISS-0127 activation 前端生命周期", () => {
     const disposers: Array<(() => void) | undefined> = [];
     const ctx = {
       provide: vi.fn(),
+      inject: vi.fn(),
       effect: vi.fn((setup: () => (() => void) | undefined) => {
         disposers.push(setup());
       }),
@@ -143,6 +157,6 @@ describe("ISS-0127 activation 前端生命周期", () => {
     expect(takeoverActive).toHaveBeenCalledTimes(1);
     expect(takeover).not.toHaveBeenCalled();
     for (const dispose of disposers) dispose?.();
-    expect(releaseEscape).toHaveBeenCalledTimes(1);
+    await vi.waitFor(() => expect(releaseEscape).toHaveBeenCalledTimes(1));
   });
 });

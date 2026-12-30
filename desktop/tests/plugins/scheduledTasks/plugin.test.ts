@@ -3,7 +3,8 @@ import { createElement } from "react";
 import { act, render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { createTestDesktopRuntime } from "../../helpers/desktopRuntime.ts";
-import type {} from "../../../src/plugins/scheduledTasks/service.ts";
+import type { ProjectService } from "../../../src/plugins/project/service.ts";
+import type { ScheduledTasksService } from "../../../src/plugins/scheduledTasks/service.ts";
 import type { TaskData } from "../../../src/plugins/scheduledTasks/scheduler/state.ts";
 
 it.each([
@@ -43,8 +44,8 @@ it.each([
 });
 
 it.each([
-  { result: false, message: "定时任务已由另一个 AAW Desktop 窗口管理" },
-  { result: new Error("Command claim_scheduled_tasks not found"), message: "无法初始化定时任务" },
+  { result: false, message: "自动任务已由另一个 AAW Desktop 窗口管理" },
+  { result: new Error("Command claim_scheduled_tasks not found"), message: "无法初始化自动任务" },
 ])("distinguishes scheduler ownership from IPC failure: $message", async ({ result, message }) => {
   let state: (() => { error: string }) | undefined;
   const runtime = createTestDesktopRuntime({ attachPreloading: () => () => {}, close: async () => {} }, undefined, (ctx) => {
@@ -131,4 +132,33 @@ it("filters unread runs by the current Agent and acknowledges only the opened re
     await runtime.shutdown();
     restore();
   }
+});
+
+it("names a task session after its event and leads back to that run", async () => {
+  const session = { workspacePath: "D:/repo", agentKey: "chrys", sessionId: "event-chat" };
+  const data = {
+    tasks: [{ id: "task", name: "构建失败", prompt: "看看", project: "D:/repo", agent: "chrys", enabled: false, deleted: false, cursor: 1, notifications: "off", schedule: { kind: "call", name: "build" } }],
+    runs: [{ id: "run", taskId: "task", at: 1, status: "success", unread: true, session, event: { seq: 1, id: "1", title: "构建失败 #7" } }],
+  };
+  let restore = () => {};
+  let sessions: ProjectService["sessions"] | undefined;
+  let state: (() => ReturnType<ScheduledTasksService["store"]["getState"]>) | undefined;
+  const runtime = createTestDesktopRuntime({ attachPreloading: () => () => {}, close: async () => {} }, undefined, (ctx) => {
+    const read = ctx.host.storage.getItem.bind(ctx.host.storage);
+    const spy = vi.spyOn(ctx.host.storage, "getItem").mockImplementation((key) =>
+      key === "aaw-desktop/scheduled-tasks.v1" ? JSON.stringify(data) : read(key));
+    restore = () => spy.mockRestore();
+    sessions = ctx.project.sessions;
+    state = () => ctx.scheduledTasks.store.getState();
+  });
+  try {
+    const { workbench } = await runtime.ready;
+    expect(sessions!.sessionOrigin!({ ...session, sessionId: "other" })).toBeUndefined();
+    const origin = sessions!.sessionOrigin!(session)!;
+    expect(origin).toMatchObject({ title: "构建失败 #7", source: "自动任务“构建失败”" });
+    act(() => origin.back());
+    expect(state!().selected).toBe("task");
+    expect(workbench.navigation.getState().sidebarId).toBe("scheduled-tasks");
+    await waitFor(() => expect(state!().runs[0]!.unread).toBeFalsy());
+  } finally { await runtime.shutdown(); restore(); }
 });

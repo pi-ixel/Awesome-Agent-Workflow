@@ -1,6 +1,6 @@
-import type { AcpSessionEvent } from "../acpRuntime/events.ts";
+import type { SessionEvent } from "../agentRuntime/events.ts";
 
 export type ForegroundSessionListener = (
   workspacePath: string,
-  event: AcpSessionEvent,
+  event: SessionEvent,
 ) => void;

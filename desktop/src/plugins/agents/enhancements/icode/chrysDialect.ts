@@ -56,6 +56,14 @@ export function createChrysDialect(
   const toolEvidence = new Map<string, SubagentToolEvidence>();
   const lifecycle = createSubagentLifecycle();
   return {
+    // iCode 会回放已激活的子会话，并拒绝在回放时重新配置 MCP。
+    reusesToolsOnForkReplay: true,
+    supportsForkCursor: (capabilities) => {
+      const fork = asRecord(asRecord(capabilities.sessionCapabilities)?.fork);
+      return (
+        asRecord(fork?._meta)?.["io.openjiuwen.icode/forkAtCursor"] === true
+      );
+    },
     enhanceEvent: (event) => {
       if (event.type !== "tool_call" && event.type !== "tool_call_update")
         return event;

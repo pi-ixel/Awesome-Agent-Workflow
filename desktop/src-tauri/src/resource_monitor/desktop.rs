@@ -1,4 +1,5 @@
 use super::Frame;
+use super::anomaly::HandleTurns;
 use serde::{Deserialize, Serialize};
 use std::collections::{HashMap, VecDeque};
 
@@ -33,6 +34,8 @@ pub(crate) struct TurnMark {
     pub ordinal: u32,
     pub started_at: u64,
     pub ended_at: Option<u64>,
+    #[serde(default)]
+    pub handle: Option<u32>,
 }
 
 #[derive(Serialize)]
@@ -46,6 +49,8 @@ pub(super) struct TurnMemory {
     has_overlap: bool,
     #[serde(skip)]
     ordinal: u32,
+    #[serde(skip)]
+    handle: Option<u32>,
     #[serde(skip)]
     archived_peak: Option<MemoryPoint>,
 }
@@ -97,12 +102,16 @@ impl Turns {
             .and_then(|frame| frame.desktop_memory);
 
         let mut turn = match self.0.remove(&mark.session) {
-            Some(turn) if turn.started_at == mark.started_at && turn.ordinal == mark.ordinal => {
+            Some(mut turn) if turn.started_at == mark.started_at && turn.ordinal == mark.ordinal => {
+                if mark.handle.is_some() {
+                    turn.handle = mark.handle;
+                }
                 turn
             }
             _ => TurnMemory {
                 session: mark.session.clone(),
                 ordinal: mark.ordinal,
+                handle: mark.handle,
                 started_at: mark.started_at,
                 ended_at: None,
                 before,
@@ -164,6 +173,20 @@ impl Turns {
         for turn in self.0.values_mut().filter(|turn| turn.ended_at.is_none()) {
             turn.ended_at = Some(at.max(turn.started_at));
         }
+    }
+
+    /// Turn windows of every session bound to each agent handle.
+    pub fn turns_by_handle(&self) -> HashMap<u32, HandleTurns> {
+        let mut map: HashMap<u32, HandleTurns> = HashMap::new();
+        for turn in self.0.values() {
+            if let Some(handle) = turn.handle {
+                map.entry(handle)
+                    .or_default()
+                    .windows
+                    .push((turn.started_at, turn.ended_at));
+            }
+        }
+        map
     }
 }
 
@@ -248,6 +271,7 @@ mod tests {
             ordinal,
             started_at: start,
             ended_at: end,
+            handle: None,
         }
     }
 
@@ -324,9 +348,11 @@ mod tests {
         .map(|(pid, parent_pid, bytes)| ProcessSample {
             pid,
             parent_pid,
+            birth: None,
             name: String::new(),
             cpu_percent: None,
             memory_bytes: Some(bytes),
+            handle_count: None,
         })
         .collect();
         let group = GroupSample {
@@ -335,6 +361,7 @@ mod tests {
             root_pid: 1,
             cpu_percent: None,
             memory_bytes: Some(210),
+            handle_count: None,
             incomplete: false,
             processes,
         };

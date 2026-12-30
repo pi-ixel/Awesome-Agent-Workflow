@@ -4,6 +4,7 @@ import { ActionButton, ToggleSwitch } from "../../../shared/ui/controls.tsx";
 import { hintTooltipProps } from "../../../shared/ui/controls/HintTooltip.tsx";
 import { IconButton } from "../../../shared/ui/IconButton.tsx";
 import { CircleHelpIcon } from "../../../shared/ui/icons.tsx";
+import { SettingRow } from "../../../shared/ui/SettingsPageParts.tsx";
 import type { DeskPilotStatus } from "../../host/service.ts";
 import type { DeskPilotService } from "../service.ts";
 
@@ -23,7 +24,7 @@ function SettingsHelp({
         {...hintTooltipProps(description)}
         aria-label={label}
         aria-describedby={descriptionId}
-        className="inline-flex shrink-0 items-center justify-center rounded-control text-ink-mute hover:bg-surface-hover hover:text-ink"
+        className="shrink-0"
       >
         <CircleHelpIcon aria-hidden="true" className="ui-icon-14" />
       </IconButton>
@@ -107,19 +108,11 @@ export function DeskPilotSettings({
       className="flex flex-col gap-5"
       aria-label="DeskPilot 桌面自动化设置"
     >
-      <div className="flex items-center justify-between gap-4">
-        <div>
-          <div className="flex items-center gap-1.5">
-            <h2 className="text-ui-base font-medium">内置 DeskPilot</h2>
-            <SettingsHelp
-              label="Computer Use 功能说明"
-              description="Computer Use 由内置 DeskPilot 提供，让 Agent 按你的授权使用 Windows 桌面、UIA 和共管浏览器。桌面总授权、逐应用权限和阶段接管统一进入 AAW 审批体系。"
-            />
-          </div>
-          <p className="mt-1 text-ui-sm text-muted">
-            为 ACP 会话提供 Windows 桌面、UIA 和共管浏览器能力。
-          </p>
-        </div>
+      <SettingRow
+        label="内置 DeskPilot"
+        desc="为 ACP 会话提供 Windows 桌面、UIA 和共管浏览器能力。"
+        help="Computer Use 由内置 DeskPilot 提供，让 Agent 按你的授权使用 Windows 桌面、UIA 和共管浏览器。桌面总授权、逐应用权限和阶段接管统一进入 AAW 审批体系。"
+      >
         <ToggleSwitch
           checked={enabled}
           pending={pending}
@@ -131,7 +124,7 @@ export function DeskPilotSettings({
             });
           }}
         />
-      </div>
+      </SettingRow>
       <div className="rounded-control border border-border p-4">
         <h3 className="text-ui-sm font-medium">始终允许的应用</h3>
         <p className="mt-1 text-ui-sm text-muted">
@@ -198,7 +191,6 @@ export function DeskPilotSettings({
             tone="secondary"
             size="compact"
             type="button"
-            className="text-ui-sm text-ink-mute"
             disabled={pending}
             onClick={() => void run(refresh)}
           >
@@ -224,7 +216,6 @@ export function DeskPilotSettings({
                   tone="secondary"
                   size="compact"
                   type="button"
-                  className="rounded-control border border-border px-2 py-1 text-ui-xs"
                   disabled={pending}
                   onClick={() =>
                     void run(async () => {
@@ -240,7 +231,6 @@ export function DeskPilotSettings({
                   tone="secondary"
                   size="compact"
                   type="button"
-                  className="rounded-control border border-border px-2 py-1 text-ui-xs"
                   disabled={pending}
                   onClick={() => void run(() => service.revoke(sessionId))}
                 >
@@ -250,7 +240,6 @@ export function DeskPilotSettings({
                   tone="secondary"
                   size="compact"
                   type="button"
-                  className="rounded-control border border-border px-2 py-1 text-ui-xs"
                   disabled={pending}
                   onClick={() => {
                     if (confirmCleanup !== sessionId) {

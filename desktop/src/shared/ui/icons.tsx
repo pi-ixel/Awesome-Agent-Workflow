@@ -8,10 +8,52 @@
  *   的 flex items-center 承担；
  * - 纯装饰图标一律 aria-hidden（语义在按钮的 aria-label / title 上）。
  */
-import { Svg, type IconProps } from "./UiIcon.tsx";
+import { Svg, UiIcon, type IconProps } from "./UiIcon.tsx";
 import { useId } from "react";
 
 export type { IconProps } from "./UiIcon.tsx";
+
+export function CloudIcon(props: IconProps) {
+  return (
+    <Svg {...props}>
+      <path d="M7 19a7 7 0 1 1 8.7-9H17a4.5 4.5 0 1 1 0 9Z" />
+    </Svg>
+  );
+}
+
+/** 代码审查：文档和放大镜，与分支管理区分。 */
+export function FileSearchIcon(props: IconProps) {
+  return (
+    <Svg {...props}>
+      <path d="M10 21H5.5A2.5 2.5 0 0 1 3 18.5v-13A2.5 2.5 0 0 1 5.5 3H14l5 5v2M14 3v5h5M7 8h3" />
+      <circle cx="15" cy="15" r="4.25" />
+      <path d="m18 18 3 3" />
+    </Svg>
+  );
+}
+
+/** 审查列表和请求状态共用三路分叉，避免与单个 Git 分支混淆。 */
+export function GitPullRequestIcon(props: IconProps) {
+  return (
+    <Svg {...props}>
+      <path d="M4 7v1a5 5 0 0 0 5 5h6a5 5 0 0 0 5-5V7M12 7v10" />
+      <circle cx="4" cy="5" r="2" />
+      <circle cx="12" cy="5" r="2" />
+      <circle cx="20" cy="5" r="2" />
+      <circle cx="12" cy="19" r="2" />
+    </Svg>
+  );
+}
+
+export function GitBranchIcon(props: IconProps) {
+  return (
+    <Svg {...props}>
+      <path d="M6 3v12m12-6a9 9 0 0 1-9 9" />
+      <circle cx="18" cy="6" r="3" />
+      <circle cx="6" cy="18" r="3" />
+    </Svg>
+  );
+}
 
 /** ZCode's SubAgent summary uses lucide's Bot geometry. */
 export function BotIcon(props: IconProps) {
@@ -20,6 +62,16 @@ export function BotIcon(props: IconProps) {
       <path d="M12 8V4H8" />
       <rect x="4" y="8" width="16" height="12" rx="2" />
       <path d="M2 14h2m16 0h2m-13-1v2m6-2v2" />
+    </Svg>
+  );
+}
+
+/** 禁止符：放弃一件事，与关闭窗口的叉区分开。 */
+export function BanIcon(props: IconProps) {
+  return (
+    <Svg {...props}>
+      <circle cx="12" cy="12" r="9" />
+      <path d="m5.7 5.7 12.6 12.6" />
     </Svg>
   );
 }
@@ -81,12 +133,34 @@ export function ChevronUpIcon(props: IconProps) {
   );
 }
 
+/** 侧栏收起按钮，外侧箭头较深，展开时由调用方镜像。 */
+export function ChevronsLeftIcon(props: IconProps) {
+  return (
+    <Svg viewBox="0 0 14 14" strokeWidth={1.35} {...props}>
+      <path d="M5.65 4.2 3.2 7l2.45 2.8" />
+      <path d="M10.45 4.2 8 7l2.45 2.8" opacity={0.32} />
+    </Svg>
+  );
+}
+
 /** 关闭 / 移除 ✕。 */
 export function XIcon(props: IconProps) {
   return (
     <Svg {...props}>
       <path d="M18 6 6 18" />
       <path d="m6 6 12 12" />
+    </Svg>
+  );
+}
+
+/** 礼盒（年度回顾入口）。 */
+export function GiftIcon(props: IconProps) {
+  return (
+    <Svg {...props}>
+      <rect x="3" y="8" width="18" height="4" rx="1" />
+      <path d="M12 8v13" />
+      <path d="M19 12v7a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2v-7" />
+      <path d="M7.5 8a2.5 2.5 0 0 1 0-5A4.8 8 0 0 1 12 8a4.8 8 0 0 1 4.5-5 2.5 2.5 0 0 1 0 5" />
     </Svg>
   );
 }
@@ -182,6 +256,36 @@ export function CornerDownRightIcon(props: IconProps) {
     <Svg {...props}>
       <path d="M4 5v8a3 3 0 0 0 3 3h13" />
       <path d="m16 13 4 3-4 3" />
+    </Svg>
+  );
+}
+
+/** 回复（Lucide reply）。 */
+export function ReplyIcon(props: IconProps) {
+  return (
+    <Svg {...props}>
+      <path d="m9 17-5-5 5-5" />
+      <path d="M20 18v-2a4 4 0 0 0-4-4H4" />
+    </Svg>
+  );
+}
+
+/** 引用（Lucide quote）。 */
+export function QuoteIcon(props: IconProps) {
+  return (
+    <Svg {...props}>
+      <path d="M16 3a2 2 0 0 0-2 2v6a2 2 0 0 0 2 2 1 1 0 0 1 1 1v1a2 2 0 0 1-2 2 1 1 0 0 0-1 1v2a1 1 0 0 0 1 1 6 6 0 0 0 6-6V5a2 2 0 0 0-2-2z" />
+      <path d="M5 3a2 2 0 0 0-2 2v6a2 2 0 0 0 2 2 1 1 0 0 1 1 1v1a2 2 0 0 1-2 2 1 1 0 0 0-1 1v2a1 1 0 0 0 1 1 6 6 0 0 0 6-6V5a2 2 0 0 0-2-2z" />
+    </Svg>
+  );
+}
+
+/** 分支（右上实线与右下虚线箭头）。 */
+export function ForkArrowIcon(props: IconProps) {
+  return (
+    <Svg {...props}>
+      <path d="M3 12h6a5 5 0 0 0 3.5-1.5L20 3M14 3h6v6M14 21h6v-6" />
+      <path d="m12 13 8 8" strokeDasharray="1.8 3.2" />
     </Svg>
   );
 }
@@ -283,6 +387,33 @@ export function SlidersHorizontalIcon(props: IconProps) {
   );
 }
 
+/** 源码：lucide code 几何。 */
+export function CodeSlashIcon(props: IconProps) {
+  return (
+    <Svg {...props}>
+      <path d="m6 7-5 5 5 5m12-10 5 5-5 5M15 3l-6 18" />
+    </Svg>
+  );
+}
+
+export function KeyboardIcon(props: IconProps) {
+  return (
+    <Svg {...props}>
+      <rect x="2" y="5" width="20" height="14" rx="3" />
+      <path d="M6 9h.5m3.5 0h.5m3.5 0h.5m3.5 0h.5M6 12h.5m3.5 0h.5m3.5 0h.5m3.5 0h.5M8 15.5h8" />
+    </Svg>
+  );
+}
+
+export function CodeIcon(props: IconProps) {
+  return (
+    <Svg {...props}>
+      <path d="m16 18 6-6-6-6" />
+      <path d="m8 6-6 6 6 6" />
+    </Svg>
+  );
+}
+
 /** 终端（设置 · 工具路径分区标）。 */
 export function TerminalIcon(props: IconProps) {
   return (
@@ -325,6 +456,15 @@ export function ShieldAlertIcon(props: IconProps) {
   );
 }
 
+/** 事项：一件要推进到有结果的事。 */
+export function FlagIcon(props: IconProps) {
+  return (
+    <Svg {...props}>
+      <path d="M5 21v-6m0 0V4c4-2.5 6.5 2 14-.5V14c-7.5 2.5-10-2-14 1Z" />
+    </Svg>
+  );
+}
+
 /** 盾牌对勾（设置 · 会话与审批分区标）。 */
 export function ShieldCheckIcon(props: IconProps) {
   return (
@@ -336,6 +476,11 @@ export function ShieldCheckIcon(props: IconProps) {
 }
 
 /** 文件夹图标：与项目树一致的双态 Lucide 线性图形（收起合口 / 展开开口）。 */
+const folderOpenPath =
+  "m6 14 1.5-2.9A2 2 0 0 1 9.24 10H20a2 2 0 0 1 1.94 2.5l-1.54 6a2 2 0 0 1-1.95 1.5H4a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h3.9a2 2 0 0 1 1.69.9l.81 1.2a2 2 0 0 0 1.67.9H18a2 2 0 0 1 2 2v2";
+const folderClosedPath =
+  "M20 20a2 2 0 0 0 2-2V8a2 2 0 0 0-2-2h-7.9a2 2 0 0 1-1.69-.9L9.6 3.9A2 2 0 0 0 7.93 3H4a2 2 0 0 0-2 2v13c0 1.1.9 2 2 2Z";
+
 export function FolderGlyph({
   isExpanded = true,
   className = "ui-icon-14 shrink-0 text-ink-mute",
@@ -345,11 +490,60 @@ export function FolderGlyph({
 }) {
   return (
     <Svg strokeWidth={2} className={className}>
-      {isExpanded ? (
-        <path d="m6 14 1.5-2.9A2 2 0 0 1 9.24 10H20a2 2 0 0 1 1.94 2.5l-1.54 6a2 2 0 0 1-1.95 1.5H4a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h3.9a2 2 0 0 1 1.69.9l.81 1.2a2 2 0 0 0 1.67.9H18a2 2 0 0 1 2 2v2" />
-      ) : (
-        <path d="M20 20a2 2 0 0 0 2-2V8a2 2 0 0 0-2-2h-7.9a2 2 0 0 1-1.69-.9L9.6 3.9A2 2 0 0 0 7.93 3H4a2 2 0 0 0-2 2v13c0 1.1.9 2 2 2Z" />
+      {isExpanded ? <path d={folderOpenPath} /> : <path d={folderClosedPath} />}
+    </Svg>
+  );
+}
+
+/** 侧栏项目图标。前层表示开合，后层表示项目含有关联目录。 */
+export function ProjectGlyph({
+  remote,
+  multiple,
+  expanded,
+}: {
+  readonly remote: boolean;
+  readonly multiple: boolean;
+  readonly expanded: boolean;
+}) {
+  const fade =
+    "transition-opacity duration-200 ease-out motion-reduce:transition-none";
+  return (
+    <Svg strokeWidth={2} className="ui-icon-16 shrink-0 text-ink-subtle">
+      {multiple && (
+        <path
+          d={
+            remote
+              ? "M7 5V3.8A1.8 1.8 0 0 1 8.8 2H20a2 2 0 0 1 2 2v9a2 2 0 0 1-2 2"
+              : "M7 6V4a1.5 1.5 0 0 1 1.5-1.5H12l2 2h6a2 2 0 0 1 2 2v7a2 2 0 0 1-2 2"
+          }
+        />
       )}
+      <g transform={multiple ? "translate(0 4) scale(.84)" : undefined}>
+        {remote ? (
+          <>
+            <rect x="2" y="3" width="20" height="14" rx="2" />
+            <path d="M8 21h8M12 17v4" />
+            <path
+              d="m6 7 3 3-3 3m6 0h4"
+              className={fade}
+              opacity={expanded ? 1 : 0}
+            />
+          </>
+        ) : (
+          <>
+            <path
+              d={folderClosedPath}
+              className={fade}
+              opacity={expanded ? 0 : 1}
+            />
+            <path
+              d={folderOpenPath}
+              className={fade}
+              opacity={expanded ? 1 : 0}
+            />
+          </>
+        )}
+      </g>
     </Svg>
   );
 }
@@ -427,11 +621,35 @@ export function BrainIcon(props: IconProps) {
 }
 
 /** 搜索 / 读文件（Lucide search）。ZCode read 与 search 工具行同款。 */
+export function TaskListIcon(props: IconProps) {
+  return (
+    <Svg {...props}>
+      <path d="M3 6l2 2 3-4 M3 16l2 2 3-4 M12 6h9 M12 16h9" />
+    </Svg>
+  );
+}
+
+export function FileReadIcon(props: IconProps) {
+  return (
+    <Svg {...props}>
+      <path d="M5 3h9l5 5v13H5z M14 3v6h5 M9 13h6 M9 17h4" />
+    </Svg>
+  );
+}
+
 export function SearchIcon(props: IconProps) {
   return (
     <Svg {...props}>
       <circle cx="11" cy="11" r="8" />
       <path d="m21 21-4.3-4.3" />
+    </Svg>
+  );
+}
+
+export function SquarePenIcon(props: IconProps) {
+  return (
+    <Svg {...props}>
+      <path d="M12.5 4H6a3 3 0 0 0-3 3v11a3 3 0 0 0 3 3h11a3 3 0 0 0 3-3v-6.5M10.5 11.2 18.6 3a1.85 1.85 0 0 1 2.6 2.65L13 13.8l-3.9 1.1Z" />
     </Svg>
   );
 }
@@ -464,6 +682,16 @@ export function GlobeIcon(props: IconProps) {
       <circle cx="12" cy="12" r="10" />
       <path d="M12 2a14.5 14.5 0 0 0 0 20 14.5 14.5 0 0 0 0-20" />
       <path d="M2 12h20" />
+    </Svg>
+  );
+}
+
+/** 电脑显示器（Lucide monitor）。用于远程主机设置项图标。 */
+export function MonitorIcon(props: IconProps) {
+  return (
+    <Svg {...props}>
+      <rect x="2" y="3" width="20" height="14" rx="2" />
+      <path d="M8 21h8M12 17v4" />
     </Svg>
   );
 }
@@ -511,6 +739,15 @@ export function SkillIcon(props: IconProps) {
   );
 }
 
+export function ToolboxIcon(props: IconProps) {
+  return (
+    <Svg {...props}>
+      <rect x="3" y="7" width="18" height="13" rx="2" />
+      <path d="M9 7V5a1 1 0 0 1 1-1h4a1 1 0 0 1 1 1v2M3 12h18M8 11v3m8-3v3" />
+    </Svg>
+  );
+}
+
 export function WrenchIcon(props: IconProps) {
   return (
     <Svg {...props}>
@@ -530,6 +767,14 @@ export function FileIcon(props: IconProps) {
 }
 
 /** 视图筛选（Lucide list-filter）。侧栏列表头「切换视角」触发器。 */
+export function FunnelIcon(props: IconProps) {
+  return (
+    <Svg {...props}>
+      <path d="M3.5 4.5h17a.65.65 0 0 1 .49 1.08l-7 7.85v5.13l-4 1.94v-7.07L3 5.58a.65.65 0 0 1 .5-1.08Z" />
+    </Svg>
+  );
+}
+
 export function ListFilterIcon(props: IconProps) {
   return (
     <Svg {...props}>
@@ -584,6 +829,15 @@ export function SettingsIcon(props: IconProps) {
     <Svg strokeWidth={2} {...props}>
       <path d="M9.671 4.136a2.34 2.34 0 0 1 4.659 0 2.34 2.34 0 0 0 3.319 1.915 2.34 2.34 0 0 1 2.33 4.033 2.34 2.34 0 0 0 0 3.831 2.34 2.34 0 0 1-2.33 4.033 2.34 2.34 0 0 0-3.319 1.915 2.34 2.34 0 0 1-4.659 0 2.34 2.34 0 0 0-3.32-1.915 2.34 2.34 0 0 1-2.33-4.033 2.34 2.34 0 0 0 0-3.831A2.34 2.34 0 0 1 6.35 6.051a2.34 2.34 0 0 0 3.319-1.915" />
       <circle cx="12" cy="12" r="3" />
+    </Svg>
+  );
+}
+
+export function CircleInfoIcon(props: IconProps) {
+  return (
+    <Svg {...props}>
+      <circle cx="12" cy="12" r="10" />
+      <path d="M12 11v5M12 7.5h.01" />
     </Svg>
   );
 }
@@ -770,7 +1024,28 @@ export function ArrowUpIcon(props: IconProps) {
   );
 }
 
+/** 越过底线向上（Lucide arrow-up-from-line）：越过当前轮立即发送。 */
+export function ArrowUpFromLineIcon(props: IconProps) {
+  return (
+    <Svg strokeWidth={2} {...props}>
+      <path d="m18 9-6-6-6 6" />
+      <path d="M12 3v14" />
+      <path d="M5 21h14" />
+    </Svg>
+  );
+}
+
 /** 退出登录（Lucide log-out）：侧栏 footer 身份菜单的登出入口。 */
+export function LogInIcon(props: IconProps) {
+  return (
+    <Svg {...props}>
+      <path d="m10 17 5-5-5-5" />
+      <path d="M15 12H3" />
+      <path d="M15 3h4a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2h-4" />
+    </Svg>
+  );
+}
+
 export function LogOutIcon(props: IconProps) {
   return (
     <Svg {...props}>
@@ -826,6 +1101,16 @@ export function PlayIcon(props: IconProps) {
   );
 }
 
+/** 暂停（Lucide pause）。 */
+export function PauseIcon(props: IconProps) {
+  return (
+    <Svg {...props}>
+      <rect x="14" y="4" width="4" height="16" rx="1" />
+      <rect x="6" y="4" width="4" height="16" rx="1" />
+    </Svg>
+  );
+}
+
 /** 取消归档（Lucide archive-restore）：箱盖 + 向上箭头。 */
 export function ArchiveRestoreIcon(props: IconProps) {
   return (
@@ -847,6 +1132,78 @@ export function SquareIcon(props: IconProps) {
   );
 }
 
+/** 通用统计用固定装饰弧，额度入口只显示真实的剩余比例。 */
+export function CreditIcon({
+  className,
+  ratio = null,
+  usageOnly = false,
+}: {
+  readonly className?: string;
+  readonly ratio?: number | null;
+  readonly usageOnly?: boolean;
+}) {
+  const fill = ratio === null ? null : Math.max(0, Math.min(1, ratio));
+  const decorative = usageOnly && fill === null;
+  const arc = decorative ? 58 : (fill ?? 0) * 100;
+  return (
+    <UiIcon className={className} viewBox="0 0 24 24" fill="none">
+      <circle
+        cx="12"
+        cy="12"
+        r="10"
+        stroke="currentColor"
+        strokeWidth="1.8"
+        opacity={0.2}
+      />
+      {arc > 0 && (
+        <circle
+          data-credit-ring={decorative ? undefined : ""}
+          cx="12"
+          cy="12"
+          r="10"
+          pathLength="100"
+          stroke="currentColor"
+          strokeWidth="1.8"
+          strokeLinecap="round"
+          strokeDasharray={`${arc} 100`}
+          transform="rotate(-90 12 12)"
+        />
+      )}
+      <rect
+        x="8.6" y="8.6" width="6.8" height="6.8" rx="1.25"
+        transform="rotate(45 12 12)" fill="currentColor" opacity="0.42"
+      />
+    </UiIcon>
+  );
+}
+
+export function MoonIcon(props: IconProps) {
+  return (
+    <Svg {...props}>
+      <path d="M20.8 14.2A9 9 0 0 1 9.8 3.2a9 9 0 1 0 11 11Z" />
+    </Svg>
+  );
+}
+
+export function SunIcon(props: IconProps) {
+  return (
+    <Svg {...props}>
+      <circle cx="12" cy="12" r="4.5" />
+      <path d="M12 2v2m0 16v2M2 12h2m16 0h2M5 5l1.5 1.5M17.5 17.5 19 19M5 19l1.5-1.5M17.5 6.5 19 5" />
+    </Svg>
+  );
+}
+
+export function HardDriveIcon(props: IconProps) {
+  return (
+    <Svg {...props}>
+      <path d="m2 13 3-8a2 2 0 0 1 2-1h10a2 2 0 0 1 2 1l3 8" />
+      <rect x="2" y="12" width="20" height="8" rx="2" />
+      <path d="M6 16h.1M10 16h.1" />
+    </Svg>
+  );
+}
+
 export function DatabaseIcon(props: IconProps) {
   return (
     <Svg {...props}>
@@ -856,3 +1213,41 @@ export function DatabaseIcon(props: IconProps) {
     </Svg>
   );
 }
+
+/** 任务看板（Lucide square-kanban）：方框里三列高低不一的卡片。 */
+export function KanbanIcon(props: IconProps) {
+  return (
+    <Svg strokeWidth={2} {...props}>
+      <rect width="18" height="18" x="3" y="3" rx="2" />
+      <path d="M8 7v7" />
+      <path d="M12 7v4" />
+      <path d="M16 7v9" />
+    </Svg>
+  );
+}
+
+/** 日历（Lucide calendar）：任务的截止日、日期标签。 */
+export function CalendarIcon(props: IconProps) {
+  return (
+    <Svg {...props}>
+      <path d="M8 2v4" />
+      <path d="M16 2v4" />
+      <rect width="18" height="18" x="3" y="4" rx="2" />
+      <path d="M3 10h18" />
+    </Svg>
+  );
+}
+
+/** 听诊器（Lucide stethoscope）：用于「打开诊断」等排查与诊断入口，与性能波形图区分。 */
+export function StethoscopeIcon(props: IconProps) {
+  return (
+    <Svg {...props}>
+      <path d="M11 2v2" />
+      <path d="M5 2v2" />
+      <path d="M5 3H4a2 2 0 0 0-2 2v4a6 6 0 0 0 12 0V5a2 2 0 0 0-2-2h-1" />
+      <path d="M8 15a6 6 0 0 0 12 0v-3" />
+      <circle cx="20" cy="10" r="2" />
+    </Svg>
+  );
+}
+export function MicIcon(props:IconProps){return <Svg {...props}><rect x="7" y="2" width="10" height="12.5" rx="5"/><path d="M4 14a9 9 0 0 0 16 0M12 19v3"/></Svg>}

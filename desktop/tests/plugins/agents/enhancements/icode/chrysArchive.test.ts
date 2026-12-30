@@ -2,6 +2,7 @@ import { describe, expect, it, vi } from "vitest";
 import { Context } from "cordis";
 import { installDesktopFoundation } from "../../../../../src/bootstrap/foundation.ts";
 import * as connectionPlugin from "../../../../../src/plugins/acpConnection/index.ts";
+import * as agentRuntimePlugin from "../../../../../src/plugins/agentRuntime/index.ts";
 import * as agentsPlugin from "../../../../../src/plugins/agents/index.ts";
 import {
   parseChrysArchive,
@@ -32,6 +33,7 @@ describe("Chrys 压缩归档", () => {
     try {
       await installDesktopFoundation(root);
       await root.plugin(connectionPlugin);
+      await root.plugin(agentRuntimePlugin);
       const fiber = await root.plugin(agentsPlugin);
       const agents = root.agents;
       const icode = agents.resolve("chrys");

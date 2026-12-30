@@ -1,6 +1,9 @@
+import type { TaskSnapshot, TaskSummary } from "./sessionTasks.ts";
 import type { MessageDisplay } from "../../../shared/messageDisplay.ts";
 import type { TurnChangesSession } from "./changes/service.ts";
+import type { SessionFileDiff } from "../../agentRuntime/service.ts";
 import type { PromptSkillReference } from "../composer/skillReferences.ts";
+import type { EditorContext } from "./editorContext.ts";
 import type {
   TurnPerformance,
   PerformanceTotals,
@@ -8,17 +11,20 @@ import type {
 import type { TurnUsage } from "./turnUsage.ts";
 import type {
   ContentBlock,
+  MessageUsage,
   ModelInfo,
   PlanEntry,
   SessionMode,
   StopReason,
   ToolCallStatus,
   ToolKind,
-} from "../../../contracts/acp/protocol.ts";
-import type { EditPayload } from "../../acpRuntime/types.ts";
+} from "../../../contracts/agent/session.ts";
+import type { EditPayload } from "../../agentRuntime/types.ts";
+import type { ThoughtLevel } from "../../agentRuntime/service.ts";
 import type { SessionSummary } from "../sessions/indexTypes.ts";
-import type { SubagentToolPresentation } from "../../acpRuntime/types.ts";
-import type { ToolLocation } from "../../../contracts/acp/toolLocations.ts";
+import type { SubagentToolPresentation } from "../../agentRuntime/types.ts";
+import type { ToolLocation } from "../../../contracts/agent/toolLocations.ts";
+import type { RelatedProjectsView } from "../sessions/relatedProjects.ts";
 
 export type QueuedPrompt =
   | string
@@ -27,6 +33,8 @@ export type QueuedPrompt =
       readonly text: string;
       readonly attachments: readonly ContentBlock[];
       readonly skillReferences?: readonly PromptSkillReference[];
+      readonly editorContext?: EditorContext;
+      readonly editorReplayBlocked?: true;
       readonly display?: MessageDisplay;
       readonly waitsForModel?: true;
       /** 引导请求的持久化投递状态；未知状态必须由用户确认，不能自动重发。 */
@@ -52,6 +60,8 @@ export interface UserMessageItem {
   readonly imageFallbackText?: string;
   readonly performance?: TurnPerformance;
   readonly turnUsage?: TurnUsage;
+  readonly messageId?: string;
+  readonly messageUsage?: readonly MessageUsage[];
   readonly attachments?: readonly unknown[];
   readonly kind: "user";
   readonly stopped?: true;
@@ -61,6 +71,8 @@ export interface UserMessageItem {
   /** 插件替用户发的消息怎么显示（不是用户自己打的字）。 */
   readonly display?: MessageDisplay;
   readonly skillReferences?: readonly PromptSkillReference[];
+  readonly editorContext?: EditorContext;
+  readonly editorReplayBlocked?: true;
 }
 
 /** 助手消息：text 为累计的 Markdown 源文本。 */
@@ -68,10 +80,25 @@ export interface AssistantMessageItem {
   readonly attachments?: readonly unknown[];
   readonly kind: "assistant";
   readonly id: string;
+  readonly messageId?: string;
   readonly text: string;
   readonly isStreaming: boolean;
   /** 落笔时刻（ISO 8601；旧快照恢复的条目为空串，hover 时间戳不显示）。 */
   readonly createdAt: string;
+}
+
+/** null 表示可直接分支会话末尾，undefined 表示无法定位到该回复。 */
+export function replyForkPoint(
+  state: ConversationValues,
+  reply: AssistantMessageItem,
+): string | null | undefined {
+  if (!state.supportsFork || reply.isStreaming) return undefined;
+  const cursor = reply.messageId
+    ? state.forkCursors?.get(reply.messageId)
+    : undefined;
+  if (state.supportsForkCursor && cursor?.canFork) return cursor.id;
+  if (state.requiresReplyCursor) return undefined;
+  return state.items.at(-1)?.id === reply.id ? null : undefined;
 }
 
 /** 思考过程（agent_thought_chunk），默认折叠呈现。 */
@@ -88,6 +115,10 @@ export interface ThoughtItem {
 
 /** 工具调用卡片：tool_call 与后续 tool_call_update 的合并结果。 */
 export interface ToolCallItem {
+  /** 最近一次有效更新在本会话内的顺序。旧快照可能只有时间。 */
+  readonly updateOrder?: number;
+  /** 当次变更时的任务名及状态，不随任务清单后续变更。 */
+  readonly taskSummary?: TaskSummary;
   readonly locations?: readonly ToolLocation[];
   readonly toolName?: string;
   readonly subagent?: SubagentToolPresentation | null;
@@ -97,6 +128,8 @@ export interface ToolCallItem {
   readonly toolCallId: string;
   readonly title: string;
   readonly toolKind: ToolKind | null;
+  /** Explicitly stopped while this call was outstanding. */
+  readonly cancelled?: boolean;
   readonly status: ToolCallStatus | null;
   readonly rawInput: unknown;
   /** Adapter-supplied display text; null clears the fallback. Never protocol input. */
@@ -166,7 +199,13 @@ export type TurnState =
   | "failed";
 
 export interface ConversationValues {
+  readonly relatedProjects?: RelatedProjectsView;
   readonly turnChanges?: TurnChangesSession;
+  /** 会话级只读摘要，不含补丁或可恢复快照。 */
+  readonly sessionChanges?: {
+    readonly sessionId: string;
+    readonly files: readonly Omit<SessionFileDiff, "patch">[];
+  };
   readonly supportsSteer?: boolean;
   readonly directSteering?: boolean;
   readonly activeSteerIds?: readonly string[];
@@ -174,12 +213,20 @@ export interface ConversationValues {
   readonly steerPhase?: "preparing" | "saving" | "awaiting-agent" | "cancelling" | "waiting";
   readonly steerEditableId?: string;
   /** Keep the last verified preview visible while a historical replay is validated. */
-  readonly historyPreview?: { readonly items: readonly SessionItem[]; readonly performanceTotals?: PerformanceTotals };
+  readonly taskSnapshot?: TaskSnapshot;
+  readonly historyPreview?: { readonly taskSnapshot?: TaskSnapshot; readonly items: readonly SessionItem[]; readonly performanceTotals?: PerformanceTotals };
   readonly performanceTotals?: PerformanceTotals;
   readonly hasCumulativePromptUsage?: boolean;
   readonly agentKey?: string;
   readonly workingDirectory?: string;
   readonly supportsImages?: boolean;
+  readonly supportsFork?: boolean;
+  readonly supportsForkCursor?: boolean;
+  readonly requiresReplyCursor?: boolean;
+  readonly forkCursors?: ReadonlyMap<
+    string,
+    { readonly id: string; readonly canFork: boolean }
+  >;
   readonly recovery: {
     readonly state: "idle" | "reconnecting" | "failed" | "stopped";
     readonly attempt: number;
@@ -215,6 +262,7 @@ export interface ConversationValues {
   readonly modelLabel: string | null;
   /** 会话提供的可用模型清单。 */
   readonly availableModels: readonly ModelInfo[];
+  readonly modelCatalogState?: "pending" | "ready" | "failed";
   /** 当前模型 id（输入行模型切换器的选中态；未知为 null）。 */
   readonly currentModelId: string | null;
   readonly pendingModelId: string | null;
@@ -223,6 +271,8 @@ export interface ConversationValues {
   readonly modelSelectionError: string | null;
   readonly availableModes: readonly SessionMode[];
   readonly pendingModeId: string | null;
+  /** Agent 提供的推理强度（没有则为 null）。 */
+  readonly thoughtLevel: ThoughtLevel | null;
   /** 当前审批模式。 */
   readonly approvalMode: { readonly id: string; readonly name: string } | null;
   /** 是否已绑定下行通道。 */

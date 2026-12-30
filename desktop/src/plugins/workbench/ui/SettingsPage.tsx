@@ -12,7 +12,7 @@ import { useStore } from "zustand";
 import { nativeConfigurationStatus } from "../../host/service.ts";
 import { ModalShell } from "../../../shared/ui/ModalShell.tsx";
 import { translateWorkbenchSettings } from "./settingsText.ts";
-import { focusVisibleRing } from "../../../shared/ui/controls";
+import { keyboardFocusClass } from "../../../shared/ui/controls";
 import { ConfirmationDialog } from "../../../shared/ui/ConfirmationDialog.tsx";
 import {
   useWorkbenchAppearance,
@@ -22,7 +22,7 @@ import type { WorkbenchContributions } from "../types.ts";
 
 const settingsGroups = [
   { id: "basic", label: "基础设置" },
-  { id: "agent", label: "Agent能力" },
+  { id: "agent", label: "Agent 能力" },
   { id: "data", label: "数据与统计" },
 ] as const;
 
@@ -110,24 +110,16 @@ function SettingsContent({
 }) {
   const workbenchLayout = useWorkbenchLayout();
   const entries = useWorkbenchEntries("settings");
+  const hasEditor = entries.some((tab) => tab.id === "editor");
   const tabs = useMemo(
     () =>
-      [...entries].sort(
+      entries.filter((tab) => !hasEditor || tab.id !== "code-intelligence").sort(
         (left, right) => (left.order ?? 100) - (right.order ?? 100),
       ),
-    [entries],
+    [entries, hasEditor],
   );
-  const [selection, setSelection] = useState({
-    initialTab,
-    tabRequest,
-    selected: initialTab,
-  });
-  const hasNewRequest =
-    selection.initialTab !== initialTab || selection.tabRequest !== tabRequest;
-  const selectedTab = hasNewRequest ? initialTab : selection.selected;
-  if (hasNewRequest)
-    setSelection({ initialTab, tabRequest, selected: initialTab });
-  const activeEntry = tabs.find((tab) => tab.id === selectedTab) ?? tabs[0];
+  const requested = hasEditor && initialTab === "code-intelligence" ? "editor" : initialTab;
+  const activeEntry = tabs.find((tab) => tab.id === requested) ?? tabs[0];
   const activeTab = activeEntry?.id;
   const [visited, setVisited] = useState(() => new Set<string>());
   if (activeTab !== undefined && !visited.has(activeTab)) {
@@ -191,7 +183,7 @@ function SettingsContent({
           aria-label="关闭设置"
           data-hint="关闭设置"
           onClick={() => readWorkbenchUi(workbenchLayout).closeOverlay()}
-          className={`flex items-center justify-center rounded-control hover:bg-surface-hover ${focusVisibleRing}`}
+          className={`flex items-center justify-center rounded-control hover:bg-surface-hover ${keyboardFocusClass}`}
         >
           <XIcon className="ui-icon-16" strokeWidth={1.5} />
         </IconButton>
@@ -235,12 +227,12 @@ function SettingsContent({
                   aria-labelledby={`settings-group-${id}`}
                   className="flex flex-col gap-1"
                 >
-                  <p
+                  <h3
                     id={`settings-group-${id}`}
-                    className="px-3 pb-1 text-ui-caption text-ink-mute"
+                    className="flex items-center gap-2 px-3 pb-1 text-ui-sm font-semibold text-ink-mute after:h-px after:min-w-0 after:flex-1 after:bg-line"
                   >
                     {label}
-                  </p>
+                  </h3>
                   {groupTabs.map((tab) => {
                     const isActive = activeTab === tab.id;
                     return (
@@ -251,15 +243,7 @@ function SettingsContent({
                         aria-selected={isActive}
                         aria-controls={`settings-panel-${tab.id}`}
                         tabIndex={isActive ? 0 : -1}
-                        onClick={() => {
-                          setSelection({
-                            initialTab,
-                            tabRequest,
-                            selected: tab.id,
-                          });
-                          if (contentRef.current)
-                            contentRef.current.scrollTop = 0;
-                        }}
+                        onClick={() => readWorkbenchUi(workbenchLayout).openSettingsTab(tab.id)}
                         className={isActive ? "text-ink" : "text-ink-soft hover:text-ink"}
                       >
                         <tab.Icon
@@ -278,6 +262,7 @@ function SettingsContent({
         {/* 内容独立滚动；自动保存提示固定在整体右下角。 */}
         <div
           ref={contentRef}
+          data-glass-root
           inert={isResetConfirmOpen}
           className="@container/settings min-h-0 min-w-0 flex-1 overflow-auto bg-surface pb-12 text-ui-base text-ink"
         >
@@ -306,7 +291,7 @@ function SettingsContent({
         {isResetConfirmOpen && (
           <ResetConfirm
             labels={[
-              ...(appearance ? ["界面语言、主题、字号和文件树位置"] : []),
+              ...(appearance ? ["界面语言、主题、玻璃效果、字号和文件树位置"] : []),
               ...settingsReset.map(({ label }) => label),
             ]}
             onConfirm={() => {

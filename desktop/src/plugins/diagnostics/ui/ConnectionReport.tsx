@@ -1,9 +1,6 @@
 import { ActionButton } from "../../../shared/ui/controls.tsx";
 import { Disclosure } from "../../../shared/ui/Disclosure.tsx";
-import type {
-  AcpConnectionDiagnostic,
-  AcpProbeResult,
-} from "../../acpConnection/types.ts";
+import type { AcpConnectionDiagnostic, AcpProbeResult } from "../types.ts";
 import { CopyButton } from "../../../shared/ui/CopyButton.tsx";
 import { MetricStrip } from "../../../shared/ui/MetricStrip.tsx";
 import {
@@ -60,7 +57,7 @@ function RuntimeDetails({ row }: { row: RuntimeRow }) {
         )}
       </div>
       <Disclosure summary="运行详情">
-        <pre className="mt-2 max-h-64 overflow-auto whitespace-pre-wrap break-all rounded-control bg-base p-3 text-xs">
+        <pre className="mt-2 max-h-64 overflow-auto whitespace-pre-wrap break-all rounded-control bg-content-inset p-3 text-xs">
           {JSON.stringify(row, null, 2)}
         </pre>
       </Disclosure>
@@ -100,7 +97,7 @@ export function ConnectionReport({
         <ActionButton
           tone="secondary"
           type="submit"
-          className="px-3 py-1.5 text-ui-xs"
+          className="px-3 py-1.5 text-ui-sm"
           disabled={!connections.length || pendingCount > 0}
           aria-busy={pendingCount > 0}
           onClick={() => connections.forEach((item) => probe(item.id))}
@@ -178,7 +175,7 @@ export function ConnectionReport({
                 <ActionButton
                   tone="secondary"
                   type="submit"
-                  className="px-3 py-1.5 text-ui-xs shrink-0"
+                  className="px-3 py-1.5 text-ui-sm shrink-0"
                   disabled={feedback?.pending}
                   aria-busy={feedback?.pending}
                   onClick={() => probe(connection.id)}

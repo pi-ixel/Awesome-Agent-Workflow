@@ -20,6 +20,7 @@ export interface RemoteFileBackend {
   listDirectory(connectionId: string, path: string): Promise<RemoteFSListResult>;
   stat(connectionId: string, path: string): Promise<RemoteFSEntry>;
   preview(connectionId: string, path: string): Promise<RemoteFilePreviewResult>;
+  startBinaryRead?(): Promise<number>;
   listWorkspaceFiles(connectionId: string, root: string): Promise<readonly string[]>;
   writeFile?(params: {
     readonly connectionId: string;
@@ -82,12 +83,19 @@ export function createRemoteDocumentFileProvider(
     async preview(path: string): Promise<FilePreview> {
       const target = resolveTarget(backend, path);
       const result = await backend.preview(target.connectionId, target.remotePath);
+      if (result.truncated) throw new Error("远程预览不完整，请使用分段查看");
       return {
         kind: result.kind,
         content: result.content,
         mime: result.mime,
         bytes: result.bytes,
       };
+    },
+    async resolveBinarySource(path) {
+      const { connectionId, remotePath } = resolveTarget(backend, path);
+      if (!backend.startBinaryRead)
+        throw new Error("远程项目文件服务尚未就绪");
+      return { generation: await backend.startBinaryRead(), connectionId, remotePath };
     },
     async listWorkspaceFiles(root: string): Promise<readonly string[] | null> {
       const target = resolveTarget(backend, root);

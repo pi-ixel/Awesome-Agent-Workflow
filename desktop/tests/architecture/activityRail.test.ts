@@ -19,6 +19,24 @@ describe("Desktop sidebar navigation contributions", () => {
       expect(entry).not.toContain("ActivityRail");
     },
   );
+
+  it.each([
+    ["project/ui/workbench.ts", "MessageCircleIcon", "conversations"],
+    ["workflow/ui/workbench.tsx", "WorkflowIcon", "workflow"],
+    ["taskBoard/index.ts", "KanbanIcon", "task-board"],
+    ["scheduledTasks/index.ts", "ClockIcon", "scheduled-tasks"],
+    ["skills/ui/workbench.tsx", "PuzzleIcon", "plugin-management"],
+    ["git/ui/workbench.tsx", "FileSearchIcon", "code-review"],
+    ["supervisor/index.ts", "BotIcon", ""],
+  ])("%s 注册线性导航图标和对应的悬停图标", (path, name, asset) => {
+    const entry = readFileSync(`src/plugins/${path}`, "utf8");
+    expect(entry).toContain(`Icon: ${name}`);
+    expect(entry).not.toContain("activeIconSrc:");
+    if (asset) {
+      expect(entry).toContain(`shared/assets/activity-rail/${asset}.webp`);
+      expect(entry).toMatch(new RegExp(`Icon: ${name},\\s+hoverIconSrc:`));
+    }
+  });
 });
 
 it.each(["project/ui/NewTaskButtonGroup.tsx", "scheduledTasks/ui/TaskViews.tsx"])(

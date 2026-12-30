@@ -209,6 +209,7 @@ pub struct Runtime<H: Host> {
     project: String,
     owner: String,
     config: RuntimeConfig,
+    desktop_owner: Option<crate::journal::DesktopRunOwner>,
     host: Arc<H>,
     /// Who hosts node sessions (ADR 023): message relay, event buffering and
     /// session processes all live behind this seam.
@@ -279,7 +280,8 @@ impl<H: Host> Runtime<H> {
             return Err("INVALID_RUNTIME_CONFIG".into());
         }
         let snapshot = journal.load_snapshot(&id, &project)?;
-        if snapshot.execution_hash.as_deref() != Some(config.execution_hash(&id).as_str()) {
+        // 续跑不比对启动配置：同一个 Agent 的启动命令会随安装位置、探测结果变化。
+        if !resume && snapshot.execution_hash.as_deref() != Some(config.execution_hash(&id).as_str()) {
             return Err("RUNTIME_CONFIGURATION_CHANGED".into());
         }
         // ADR 023 二期-3（§9 第 4 条）：问题池 tracker 归宿主 spawn——引擎
@@ -325,6 +327,7 @@ impl<H: Host> Runtime<H> {
             project,
             owner,
             config,
+            desktop_owner: snapshot.desktop_owner,
             host,
             session_host,
             actors: BTreeMap::new(),
@@ -452,6 +455,7 @@ impl<H: Host> Runtime<H> {
                 let requirement = crate::session_host::SessionRequirement {
                     action: action.clone(),
                     cwd: self.config.cwd.clone(),
+                    desktop_owner: self.desktop_owner.clone(),
                     command: self.config.command_for(&action.actor).to_vec(),
                     model: None,
                     profile: self.config.profile.clone(),

@@ -4,6 +4,8 @@ import { describe, expect, it, vi } from "vitest";
 import { AcpConnection } from "../../src/plugins/acpConnection/channels/AcpConnection.ts";
 import { AcpConnectionPool } from "../../src/plugins/acpConnection/pool/AcpConnectionPool.ts";
 import { standardAcpPeer } from "../helpers/standardAcpPeer.ts";
+import { ACP_FORK_WAIT_MS } from "../../src/contracts/acp/protocol.ts";
+import { createChrysDialect } from "../../src/plugins/agents/enhancements/icode/chrysDialect.ts";
 
 function fixture() {
   const connections: AcpConnection[] = [];
@@ -22,6 +24,129 @@ function fixture() {
 }
 
 describe("ACP connection pool", () => {
+  it("replays an active iCode fork without reapplying its browser MCP or workspace roots", async () => {
+    const fixture = standardAcpPeer();
+    fixture.handlers.set("initialize", () => ({
+      protocolVersion: 1,
+      agentInfo: { name: "iCode" },
+      agentCapabilities: {
+        loadSession: true,
+        sessionCapabilities: { fork: {}, additionalDirectories: {} },
+      },
+    }));
+    fixture.handlers.set("session/fork", () => ({ sessionId: "child" }));
+    fixture.handlers.set("session/load", ({ params }) => {
+      if (
+        params?.sessionId === "child" &&
+        ((Array.isArray(params.mcpServers) && params.mcpServers.length) ||
+          params.additionalDirectories !== undefined)
+      )
+        throw Object.assign(
+          new Error("Close it before reloading with MCP server overlays."),
+          { code: -32602 },
+        );
+      return {};
+    });
+    const connection = new AcpConnection(fixture.client, 2);
+    const onSessionReady = vi.fn();
+    const browser = {
+      type: "http" as const,
+      name: "browser",
+      url: "http://localhost/mcp",
+      headers: [],
+    };
+    const options = { additionalDirectories: ["D:/extra"] };
+    const child = createAcpSession(connection, {
+      dialect: createChrysDialect(),
+      mcpServers: [browser],
+      onSessionReady,
+    });
+    const reopened = createAcpSession(connection, {
+      dialect: createChrysDialect(),
+      mcpServers: [browser],
+    });
+    try {
+      await child.initialize();
+      await child.forkSession("source", "D:/project", options);
+      await child.loadSession("child", "D:/project", {
+        ...options,
+        replayForkHistory: true,
+      });
+      await reopened.initialize();
+      await reopened.loadSession("saved", "D:/project", options);
+      expect(
+        fixture.received
+          .filter(
+            ({ method }) =>
+              method === "session/fork" || method === "session/load",
+          )
+          .map(({ params }) => params),
+      ).toEqual([
+        {
+          sessionId: "source",
+          cwd: "D:/project",
+          mcpServers: [browser],
+          additionalDirectories: ["D:/extra"],
+        },
+        { sessionId: "child", cwd: "D:/project", mcpServers: [] },
+        {
+          sessionId: "saved",
+          cwd: "D:/project",
+          mcpServers: [browser],
+          additionalDirectories: ["D:/extra"],
+        },
+      ]);
+      expect(onSessionReady).toHaveBeenCalledExactlyOnceWith("child");
+    } finally {
+      await connection.close();
+    }
+  });
+
+  it("releases a slow fork's admission slot while keeping its response on the child channel", async () => {
+    const peer = standardAcpPeer();
+    peer.handlers.set("initialize", () => ({
+      protocolVersion: 1,
+      agentInfo: { name: "fork-peer" },
+      agentCapabilities: { sessionCapabilities: { fork: {}, close: {} } },
+    }));
+    let respond!: (result: { sessionId: string }) => void;
+    const response = new Promise<{ sessionId: string }>((resolve) => {
+      respond = resolve;
+    });
+    peer.handlers.set("session/fork", () => response);
+    const connection = new AcpConnection(peer.client, 1);
+    const source = createAcpSession(connection);
+    const child = createAcpSession(connection);
+    try {
+      await source.initialize();
+      await source.newSession("/project");
+      await child.initialize();
+      vi.useFakeTimers();
+      const fork = child.forkSession("same-session", "/project");
+      await vi.waitFor(() =>
+        expect(
+          peer.received.some(({ method }) => method === "session/fork"),
+        ).toBe(true),
+      );
+      const prompt = source.prompt("原聊天继续使用");
+      expect(
+        peer.received.some(({ method }) => method === "session/prompt"),
+      ).toBe(false);
+      await vi.advanceTimersByTimeAsync(ACP_FORK_WAIT_MS);
+      await expect(prompt).resolves.toMatchObject({ stopReason: "end_turn" });
+      respond({ sessionId: "late-child" });
+      await expect(fork).resolves.toMatchObject({ sessionId: "late-child" });
+      await child.closeSession();
+      expect(
+        peer.received.find(({ method }) => method === "session/close")?.params,
+      ).toEqual({ sessionId: "late-child" });
+      expect(source.sessionId).toBe("same-session");
+    } finally {
+      vi.useRealTimers();
+      await connection.close();
+    }
+  });
+
   it("does not activate the target when an old process cannot be confirmed stopped", async () => {
     const active = fixture(),
       target = fixture();

@@ -1,14 +1,14 @@
-import { responseWriteObserver } from "../../../contracts/acp/responseWrite.ts";
+import { responseWriteObserver } from "../../../contracts/agent/responseWrite.ts";
 import { createStore } from "zustand";
 import {
   formDefaults,
   validateForm,
-} from "../../acpRuntime/service.ts";
+} from "../../agentRuntime/service.ts";
 import type { FormViewState, PendingForm, ProjectFormState } from "./form.ts";
 import {
   type ElicitationForm,
   type FormResponse,
-} from "../../../contracts/acp/elicitation.ts";
+} from "../../../contracts/agent/elicitation.ts";
 import { createSnapshotView } from "../../../shared/state/readonlySnapshot.ts";
 import { createLogger } from "../../../shared/logging/logger.ts";
 

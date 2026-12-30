@@ -1,13 +1,4 @@
-/**
- * 输入框草稿持久化：未发送草稿每项目一份，正式会话按 Agent × 项目 × 会话隔离，
- * 切走再切回、重启应用都能恢复；发送成功即清。
- *
- * 键：`aaw-desktop/draft/<encodeURIComponent(workspacePath)>/<sessionId|__new__>`——
- * 会话尚未建立（activeSessionId 为 null）时挂在工作区的 `__new__` 档位上，
- * 新会话首条消息发出前换会话也不丢草稿。
- *
- * 草稿直写，不做防抖。桌面端的写入状态由宿主存储统一报告。
- */
+/** 草稿按 Agent、项目和会话保存。未建立会话时使用该 Agent 在项目中的新会话档位。 */
 import { projectStorage } from "../lifecycle/persistence.ts";
 export {
   NEW_SESSION_DRAFT_SCOPE,
@@ -15,11 +6,20 @@ export {
   legacyNewDraftScopeKey,
 } from "./scope.ts";
 
+const failedDrafts = new Map<string, DraftRecord>();
+
+export function flushTextDrafts(): void {
+  for (const [key, record] of failedDrafts) {
+    if (!writeRecord(key, record)) throw new Error("聊天草稿保存失败");
+  }
+}
+
 const deletedDrafts = new Set<string>();
 
 export function removeSessionDraft(key: string): void {
   projectStorage.removeItem?.(key);
   deletedDrafts.add(key);
+  failedDrafts.delete(key);
 }
 
 const RECOVERED_DRAFT = "\0aaw-recovered-draft.v1\n";
@@ -29,7 +29,14 @@ type DraftRecord = { text: string; recoveries: readonly DraftRecovery[] };
 
 function readRecord(key: string): DraftRecord {
   try {
-    const raw = projectStorage.getItem(key) ?? "";
+    return decodeRecord(projectStorage.getItem(key) ?? "");
+  } catch {
+    return { text: "", recoveries: [] };
+  }
+}
+
+export function decodeRecord(raw: string): DraftRecord {
+  try {
     if (raw.startsWith(RECOVERED_DRAFT)) {
       const parsed = JSON.parse(raw.slice(RECOVERED_DRAFT.length)) as DraftRecord;
       if (typeof parsed.text === "string" && Array.isArray(parsed.recoveries))
@@ -61,8 +68,10 @@ function writeRecord(key: string, record: DraftRecord): boolean {
     } else {
       projectStorage.setItem(key, record.text);
     }
+    failedDrafts.delete(key);
     return true;
   } catch {
+    failedDrafts.set(key, record);
     return false;
   }
 }

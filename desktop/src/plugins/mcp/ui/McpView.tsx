@@ -18,20 +18,25 @@ import type {
   NativeMcpDraft,
   NativeMcpSnapshot,
 } from "../../../contracts/mcp/management.ts";
-import type { RuntimeSnapshot } from "../../acpRuntime/types.ts";
+import type { RuntimeSnapshot } from "../../agentRuntime/types.ts";
 import { ActionButton, ToggleSwitch } from "../../../shared/ui/controls.tsx";
 import { EdgeDrawer } from "../../../shared/ui/controls/EdgeDrawer.tsx";
 import { ConfirmationDialog } from "../../../shared/ui/ConfirmationDialog.tsx";
-import { NavigationRow } from "../../../shared/ui/NavigationRow.tsx";
-import { PageHeader } from "../../../shared/ui/PageHeader.tsx";
+import { BrandMark } from "../../../shared/ui/BrandMark.tsx";
+import { CapabilityListRow } from "../../../shared/ui/CapabilityListRow.tsx";
+import { CapabilityPage } from "../../../shared/ui/CapabilityPage.tsx";
 import { IconButton } from "../../../shared/ui/IconButton.tsx";
 import {
   PageFilterListbox,
   PageFilterSearch,
 } from "../../../shared/ui/PageFilterControls.tsx";
 import { PlugIcon, PlusIcon, TrashIcon } from "../../../shared/ui/icons.tsx";
-import type { HostService } from "../../host/service.ts";
-import { useBrowserAgentControl } from "../../browser/service.ts";
+import type { BuiltinMcp, McpMarketplaceProps } from "../service.ts";
+import {
+  inspectBuiltin,
+  matchesBuiltin,
+} from "../runtime/builtinInspection.ts";
+import { useBuiltinControls } from "./builtinControls.ts";
 import {
   duplicateNameMessage,
   type McpManagement,
@@ -39,6 +44,12 @@ import {
 import { useFeedback } from "../../../shared/ui/feedback.ts";
 import { McpEditor } from "./McpEditor.tsx";
 import { McpServiceDetails } from "./McpServiceDetails.tsx";
+import type {
+  RuntimeMcp,
+  RuntimeMcpSnapshot,
+} from "../../../contracts/mcp/runtime.ts";
+import { ProjectMcpStatus } from "./ProjectMcpStatus.tsx";
+import { serviceSummary } from "./runtimeLabels.ts";
 
 type NativeTarget = {
   source: "native";
@@ -59,10 +70,10 @@ type EntryAction =
   | { kind: "toggle"; name: string; enabled: boolean }
   | { kind: "remove"; name: string };
 
-const browserName = "AAW 内置浏览器";
+const noBuiltins: readonly BuiltinMcp[] = [];
 
-function isBrowserServer(name: string) {
-  return /^aaw-browser-[0-9a-f]{24}$/i.test(name);
+function builtinKey(entry: BuiltinMcp) {
+  return `${entry.id}:1`;
 }
 
 function errorMessage(error: unknown) {
@@ -130,6 +141,7 @@ function McpServiceRow({
   detail,
   transport,
   status,
+  isEnabled,
   selected,
   detailsId,
   toggle,
@@ -138,8 +150,9 @@ function McpServiceRow({
 }: {
   name: string;
   detail: string;
-  transport: string;
+  transport: string | null;
   status: string;
+  isEnabled: boolean;
   selected: boolean;
   detailsId: string;
   toggle: ReactNode;
@@ -147,49 +160,41 @@ function McpServiceRow({
   onSelect: (event: MouseEvent<HTMLButtonElement>) => void;
 }) {
   return (
-    <li className="min-w-0">
-      <article
-        aria-label={name}
-        className={`flex min-w-0 items-center gap-2 rounded-popover border bg-surface pr-3 ${selected ? "border-ink-faint" : "border-line"}`}
-      >
-        <NavigationRow
-          layout="compound"
-          aria-expanded={selected}
-          aria-controls={detailsId}
-          data-mcp-detail-trigger=""
-          className="items-center gap-3 px-3 py-2.5"
-          aria-label={name}
-          onClick={onSelect}
-        >
+    <CapabilityListRow
+      name={name}
+      labelDetail={transport}
+      description={detail}
+      icon={
+        transport === null ? (
+          <BrandMark
+            variant="rail"
+            alt="AAW Desktop"
+            className="ui-icon-36 shrink-0"
+          />
+        ) : (
           <span className="grid size-9 shrink-0 place-items-center rounded-control bg-skill-reference-lilac/10 text-skill-reference-lilac">
             <PlugIcon className="ui-icon-16" />
           </span>
-          <span className="min-w-0">
-            <span className="flex min-w-0 flex-wrap items-center gap-x-2">
-              <span className="truncate text-ui-base font-semibold">
-                {name}
-              </span>
-              <span className="text-ui-caption text-ink-mute">{transport}</span>
-            </span>
-            {detail && (
-              <span
-                data-hint={detail}
-                className="block overflow-hidden text-ellipsis whitespace-nowrap text-ui-caption text-ink-mute"
-              >
-                {detail}
-              </span>
-            )}
-          </span>
-        </NavigationRow>
+        )
+      }
+      isEnabled={isEnabled}
+      isSelected={selected}
+      detailsId={detailsId}
+      onSelect={onSelect}
+      summary={
         <span
           className={`hidden shrink-0 text-ui-caption @min-[60rem]:inline ${status === "连接异常" ? "text-danger-ink" : status === "已连接" || status === "检测成功" ? "text-ok-ink" : "text-ink-mute"}`}
         >
           {status}
         </span>
-        {toggle}
-        {actions}
-      </article>
-    </li>
+      }
+      actions={
+        <>
+          {toggle}
+          {actions}
+        </>
+      }
+    />
   );
 }
 
@@ -256,36 +261,47 @@ function healthKey(agentId: string, profile: string | null, target: Existing) {
 
 export function McpView({
   service,
+  marketplace,
+  marketplaceSelection,
+  marketplaceSetup,
   agentId,
   activeProfile,
-  browser,
+  builtins = noBuiltins,
   canManageNative,
   nativeTransports = [],
   canManageInjected,
   canTest,
+  managedWorkspace,
   nativeWorkspace,
   hasScopedNative = false,
   hasHostInspection = false,
   sessionId,
+  sessionCatalog,
+  projectRuntime,
+  projectStatus,
   runtime,
 }: {
   service: McpManagement | null;
   agentId: string;
   activeProfile: string | null;
-  browser: HostService["browser"];
+  builtins?: readonly BuiltinMcp[];
   canManageNative: boolean;
   nativeTransports?: readonly NativeMcpDraft["transport"][];
   canManageInjected: boolean;
   canTest: boolean;
+  managedWorkspace?: string;
   nativeWorkspace?: string;
   hasScopedNative?: boolean;
   hasHostInspection?: boolean;
   sessionId?: string;
+  sessionCatalog?: ReactNode;
+  projectRuntime?: RuntimeMcp;
+  projectStatus?: RuntimeMcpSnapshot;
   runtime?: RuntimeSnapshot;
-}) {
+} & McpMarketplaceProps) {
   const feedback = useFeedback();
   const [refresh, setRefresh] = useState(0);
-  const [search, setSearch] = useState("");
+  const [search, setSearch] = useState(marketplaceSelection ?? "");
   const [filter, setFilter] = useState("all");
   const [transportFilter, setTransportFilter] = useState("all");
   const [selection, setSelection] = useState("");
@@ -329,16 +345,16 @@ export function McpView({
     new Map<string, { head: string; observed: Set<string> }>(),
   );
   const [failure, setFailure] = useState<string | null>(null);
-  const browserControl = useBrowserAgentControl(browser);
+  const { states: builtinControls, change: changeBuiltin } =
+    useBuiltinControls(builtins);
   const inspector = service?.host.inspection;
-  const browserKey = "aaw-browser:1";
   const native = useLoad(
     () =>
       service && canManageNative
         ? service.readNative(
             agentId,
             activeProfile,
-            refresh > 0,
+            refresh > 0 || !!projectStatus?.revision,
             nativeWorkspace,
           )
         : Promise.resolve(null),
@@ -349,61 +365,104 @@ export function McpView({
       canManageNative,
       refresh,
       nativeWorkspace,
+      projectStatus?.revision,
     ],
   );
   const managed = useLoad(
     () =>
       service && canManageInjected
-        ? service.host.managedRead(agentId)
-        : Promise.resolve(null),
-    [service, agentId, canManageInjected, refresh],
-  );
-  const browserTools = useLoad(
-    () =>
-      inspector && browserControl.available
-        ? inspector.browserTools()
-        : Promise.resolve(null),
-    [inspector, browserControl.available, refresh],
-  );
-  const browserRegistration = useLoad(
-    () =>
-      sessionId && browserControl.available && browserControl.enabled
-        ? browser.mcpRegistration(sessionId)
+        ? service.host.managedRead(agentId, managedWorkspace)
         : Promise.resolve(null),
     [
-      browser,
-      browserControl.available,
-      browserControl.enabled,
-      sessionId,
-      runtime,
+      service,
+      agentId,
+      managedWorkspace,
+      canManageInjected,
       refresh,
+      marketplace?.localRevision,
     ],
+  );
+  const builtinTools = useLoad(
+    async () =>
+      new Map(
+        await Promise.all(
+          builtins.map(
+            async (entry) =>
+              [
+                entry,
+                await Promise.resolve()
+                  .then(() => entry.tools?.read())
+                  .catch(() => undefined),
+              ] as const,
+          ),
+        ),
+      ),
+    [builtins, refresh],
+  );
+  const builtinRegistrations = useLoad(
+    async () =>
+      new Map(
+        await Promise.all(
+          builtins.map(
+            async (entry) =>
+              [
+                entry,
+                sessionId &&
+                (!entry.enabled || builtinControls.get(entry)?.enabled === true)
+                  ? await Promise.resolve()
+                      .then(() => entry.registration?.(sessionId))
+                      .catch(() => null)
+                  : undefined,
+              ] as const,
+          ),
+        ),
+      ),
+    [builtins, builtinControls, sessionId, runtime, refresh],
   );
   const targets = useMemo(() => {
     const list: Existing[] = [];
     if (native?.data) {
       const { profile, snapshot } = native.data;
       list.push(
-        ...snapshot.entries.map((entry) => ({
-          source: "native" as const,
-          entry,
-          profile,
-          snapshot,
-        })),
+        ...snapshot.entries
+          .filter(
+            (entry) =>
+              !projectStatus?.entries.some(
+                (status) =>
+                  status.ownership === "managed" &&
+                  entry.name === status.name &&
+                  entry.id === `local:${entry.name}`,
+              ),
+          )
+          .map((entry) => ({
+            source: "native" as const,
+            entry,
+            profile,
+            snapshot,
+          })),
       );
     }
     if (managed?.data) {
       const snapshot = managed.data;
       list.push(
-        ...snapshot.entries.map((entry) => ({
-          source: "managed" as const,
-          entry,
-          snapshot,
-        })),
+        ...snapshot.entries
+          .filter(
+            (entry) =>
+              !projectStatus?.entries.some(
+                (status) =>
+                  status.name === entry.name &&
+                  status.ownership === "elsewhere",
+              ),
+          )
+          .map((entry) => ({
+            source: "managed" as const,
+            entry,
+            snapshot,
+          })),
       );
     }
     return list;
-  }, [native.data, managed.data]);
+  }, [native.data, managed.data, projectStatus?.entries]);
   const inspectionProfile =
     (hasScopedNative ? nativeWorkspace : undefined) ??
     native.data?.profile.id ??
@@ -443,13 +502,17 @@ export function McpView({
         },
       ];
     });
-    if (browserControl.available && browserControl.enabled !== null)
-      available.unshift({
-        key: browserKey,
-        enabled: browserControl.enabled,
-        manualOnly: false,
-        run: () => inspector.probeBrowser(),
+    for (const entry of builtins) {
+      const probe = entry.probe;
+      if (!probe) continue;
+      available.push({
+        key: builtinKey(entry),
+        enabled: builtinControls.get(entry)?.enabled === true,
+        manualOnly: !entry.enabled,
+        run: () =>
+          inspectBuiltin(probe, (target) => inspector.probeBuiltin(target)),
       });
+    }
     return available;
   }, [
     service,
@@ -460,8 +523,8 @@ export function McpView({
     nativeWorkspace,
     agentId,
     inspectionProfile,
-    browserControl.available,
-    browserControl.enabled,
+    builtins,
+    builtinControls,
   ]);
 
   const runCheck = useCallback(
@@ -472,14 +535,14 @@ export function McpView({
       setPending((current) => new Set([...current, job.key]));
       const started = Date.now();
       try {
-        const result = await service.inspectCached(job.key, fresh, () =>
+        const inspect = (): Promise<McpInspection> =>
           job.run().catch(() => ({
             ok: false,
             message: "无法完成 MCP 检测",
             checkedAt: Date.now(),
             durationMs: Date.now() - started,
-          })),
-        );
+          }));
+        const result = await service.inspectCached(job.key, fresh, inspect);
         setHealth((previous) => ({
           ...previous,
           [job.key]:
@@ -527,7 +590,8 @@ export function McpView({
     };
   }, [inspector, jobs, runCheck, canManageNative, native.isLoading]);
   const names = new Map<string, number>();
-  if (browserControl.available) names.set(browserName, 1);
+  for (const entry of builtins)
+    names.set(entry.name, (names.get(entry.name) ?? 0) + 1);
   for (const {
     entry: { name },
   } of targets)
@@ -550,15 +614,55 @@ export function McpView({
     if (health[key]) return health[key].ok ? "检测成功" : "连接异常";
     return "未检测";
   }
-  const browserRuntimeName = browserRegistration.data?.endpointName ?? "";
-  const browserStatus = summary(
-    browserRuntimeName,
-    browserKey,
-    browserControl.enabled,
-    browserRegistration.data?.handshakeComplete === true,
-  );
+  function builtinStatus(entry: BuiltinMcp) {
+    const registration = builtinRegistrations.data?.get(entry);
+    const enabled = entry.enabled
+      ? (builtinControls.get(entry)?.enabled ?? null)
+      : true;
+    const failed = Array.from(failures).find((name) =>
+      entry.registration
+        ? name === registration?.name
+        : matchesBuiltin(entry, name),
+    );
+    const status = summary(
+      failed ?? "",
+      builtinKey(entry),
+      enabled,
+      entry.registration
+        ? registration?.connected === true
+        : Array.from(runtimeServers).some((name) =>
+            matchesBuiltin(entry, name),
+          ),
+    );
+    return status === "未检测" ? "未确认" : status;
+  }
+
+  function builtinToolList(entry: BuiltinMcp) {
+    const tools = builtinTools.data?.get(entry)?.tools;
+    if (tools) return tools;
+    const reported = Object.entries(runtime?.mcpToolsByServer ?? {}).filter(
+      ([name]) => matchesBuiltin(entry, name),
+    );
+    if (reported.length === 0) return health[builtinKey(entry)]?.tools;
+    return [
+      ...new Set(
+        reported.flatMap(([name, items]) =>
+          items.map((item) => {
+            const prefix = `mcp__${name}__`;
+            return item.startsWith(prefix) ? item.slice(prefix.length) : item;
+          }),
+        ),
+      ),
+    ].map((name) => ({ name }));
+  }
   function statusOf(target: Existing) {
     const name = target.entry.name;
+    const actual = projectStatus?.entries.find((entry) => entry.name === name);
+    if (
+      actual &&
+      (target.source === "managed" || target.entry.effective !== false)
+    )
+      return serviceSummary(actual);
     const usesNative =
       target.source === "managed" &&
       (hasScopedNative
@@ -612,28 +716,36 @@ export function McpView({
       );
     })
     .sort((left, right) => left.entry.name.localeCompare(right.entry.name));
-  const showBrowser =
-    browserControl.available &&
+  const visibleBuiltins = builtins.filter((entry) =>
     shows(
       [
-        browserName,
-        ...(browserTools.data?.tools.map(({ name }) => name) ?? []),
+        entry.id,
+        entry.name,
+        entry.description,
+        entry.scope,
+        ...(builtinToolList(entry)?.map(({ name }) => name) ?? []),
       ].join(" "),
-      browserControl.enabled,
+      builtinControls.get(entry)?.enabled ?? null,
       "builtin",
-      browserStatus,
-    );
-  const count = targets.length + Number(browserControl.available);
+      builtinStatus(entry),
+    ),
+  );
+  const count = targets.length + builtins.length;
   const enabledCount =
     targets.filter(({ entry }) => entry.enabled).length +
-    Number(browserControl.enabled === true);
+    builtins.filter((entry) => builtinControls.get(entry)?.enabled === true)
+      .length;
   const errorCount =
     targets.filter((target) => statusOf(target) === "连接异常").length +
-    Number(browserStatus === "连接异常");
+    builtins.filter((entry) => builtinStatus(entry) === "连接异常").length;
   const activeToolCount = runtime?.mcpToolsByServer
     ? Object.entries(runtime.mcpToolsByServer).reduce((sum, [name, tools]) => {
         if (failures.has(name)) return sum;
-        const builtIn = name === browserRuntimeName || isBrowserServer(name);
+        const builtIn = builtins.find(
+          (entry) =>
+            matchesBuiltin(entry, name) ||
+            builtinRegistrations.data?.get(entry)?.name === name,
+        );
         const managedEntry = targets.find(
           (target) => target.source === "managed" && target.entry.name === name,
         );
@@ -641,12 +753,12 @@ export function McpView({
           (target) => target.source === "native" && target.entry.name === name,
         );
         if (
-          (builtIn && browserControl.enabled === false) ||
+          (builtIn && builtinControls.get(builtIn)?.enabled === false) ||
           (!builtIn && !hasNative && managedEntry?.entry.enabled === false)
         )
           return sum;
         const disabled = builtIn
-          ? browserTools.data?.disabledTools
+          ? builtinTools.data?.get(builtIn)?.disabledTools
           : !hasNative && managedEntry?.source === "managed"
             ? managedEntry.entry.disabledTools
             : undefined;
@@ -666,8 +778,13 @@ export function McpView({
   const current = selection
     ? targets.find((target) => targetKey(target) === selection)
     : undefined;
-  const hasBrowserDetail = selection === browserKey && browserControl.available;
-  const isDetailVisible = Boolean(hasBrowserDetail || current);
+  const currentBuiltin = builtins.find(
+    (entry) => builtinKey(entry) === selection,
+  );
+  const builtinError = builtins
+    .map((entry) => builtinControls.get(entry)?.error)
+    .find(Boolean);
+  const isDetailVisible = Boolean(currentBuiltin || current);
   const isDetailOpen = isDetailVisible && !isDetailClosing;
   function closeDetail(restoreFocus = true) {
     if (restoreFocus) detailTrigger.current?.focus({ preventScroll: true });
@@ -693,33 +810,45 @@ export function McpView({
     mutate(target, { kind: "toggle", name: target.entry.name, enabled });
   }
 
-  function browserToggle() {
+  function builtinToggle(entry: BuiltinMcp) {
+    if (!entry.enabled) return undefined;
+    const control = builtinControls.get(entry);
     return (
       <ToggleSwitch
-        label={browserName + " 启用"}
-        checked={browserControl.enabled === true}
-        pending={browserControl.pending}
-        disabled={browserControl.enabled === null}
-        onChange={browserControl.change}
+        label={entry.name + " 启用"}
+        checked={control?.enabled === true}
+        pending={control?.pending}
+        disabled={typeof control?.enabled !== "boolean"}
+        onChange={(enabled) => changeBuiltin(entry, enabled)}
       />
     );
   }
 
-  function testButton(key: string) {
+  function testButton(key: string, isBuiltin = false) {
     const job = jobs.find((candidate) => candidate.key === key);
     return (
-      job &&
-      (key !== browserKey || job.enabled) && (
+      (job || isBuiltin) && (
         <ActionButton
           tone="secondary"
           size="compact"
-          disabled={pending.has(key)}
-          onClick={() => void runCheck(job, true)}
+          disabled={!job || pending.has(key)}
+          onClick={() => {
+            if (job) void runCheck(job, true);
+          }}
         >
           测试连接
         </ActionButton>
       )
     );
+  }
+
+  const currentBuiltinHealth =
+    currentBuiltin && health[builtinKey(currentBuiltin)];
+  function builtinInspectionNote(entry: BuiltinMcp) {
+    if (!inspector) return "当前桌面环境无法检测此服务。";
+    return currentBuiltinHealth?.ok && builtinStatus(entry) !== "检测成功"
+      ? currentBuiltinHealth.message
+      : undefined;
   }
 
   function queueWrite(keys: readonly string[], action: () => Promise<void>) {
@@ -765,27 +894,38 @@ export function McpView({
     };
   }
 
+  function setBuiltinTools(
+    entry: BuiltinMcp,
+    names: readonly string[],
+    enabled: boolean,
+  ) {
+    const policy = entry.tools;
+    if (!policy) return;
+    const key = builtinKey(entry);
+    queueWrite(
+      names.map((name) => toolKey(key, name)),
+      async () => {
+        const disabledTools = await policy.setEnabled(names, enabled);
+        builtinTools.patch((data) => {
+          const current = data.get(entry);
+          return current
+            ? new Map(data).set(entry, { ...current, disabledTools })
+            : data;
+        });
+      },
+    );
+  }
+
   function setTools(
-    target: ManagedExisting | null,
+    target: ManagedExisting,
     tools: readonly string[],
     enabled: boolean,
   ) {
     if (!inspector) return;
-    const key = target ? targetKey(target) : browserKey;
+    const key = targetKey(target);
     queueWrite(
       tools.map((name) => toolKey(key, name)),
       async () => {
-        if (!target) {
-          const receipt = await inspector.setBrowserTools(tools, enabled);
-          browserTools.patch(
-            (data) =>
-              data && {
-                ...data,
-                disabledTools: receipt,
-              },
-          );
-          return;
-        }
         const { expected, accept } = revisionFor(target);
         const revision = accept(
           await inspector.setManagedTools(
@@ -796,6 +936,7 @@ export function McpView({
             enabled,
           ),
         );
+        void projectRuntime?.refresh(target.entry.name, "managed");
         managed.patch((snapshot) =>
           snapshot?.revision === expected
             ? {
@@ -836,7 +977,9 @@ export function McpView({
         if (hasScopedNative) {
           if (revision !== expected)
             feedback?.({
-              message: "原生 MCP 配置已保存，将在新会话中生效",
+              message: projectRuntime
+                ? "原生 MCP 配置已保存，正在核对项目状态"
+                : "原生 MCP 配置已保存，将在新会话中生效",
               variant: "ok",
             });
           setRefresh((value) => value + 1);
@@ -901,7 +1044,7 @@ export function McpView({
   ) {
     if (
       change.draft.name !== change.previousName &&
-      change.draft.name === browserName
+      builtins.some((entry) => entry.name === change.draft.name)
     )
       throw new Error(duplicateNameMessage);
   }
@@ -923,7 +1066,10 @@ export function McpView({
         throw new Error("原服务已移除或改名，已保留表单输入。");
       setEditing({ ...target, snapshot, entry });
     } else {
-      const snapshot = await service.host.managedRead(agentId);
+      const snapshot = await service.host.managedRead(
+        agentId,
+        managedWorkspace,
+      );
       const entry = snapshot.entries.find(
         ({ name }) => name === target.entry?.name,
       );
@@ -967,6 +1113,11 @@ export function McpView({
     setFailure(null);
     setRefresh((version) => version + 1);
   }
+  const editorTarget: Target | null =
+    editing ??
+    (marketplaceSetup && marketplace?.value === "local" && managed.data
+      ? { source: "managed", snapshot: managed.data }
+      : null);
   return (
     <div
       className="@container flex h-full min-h-0 flex-col bg-base"
@@ -974,10 +1125,11 @@ export function McpView({
         const target = event.target;
         if (
           !isDetailOpen ||
+          marketplace?.value === "market" ||
           !(target instanceof Element) ||
           !event.currentTarget.contains(target) ||
           detailDrawer.current?.contains(target) ||
-          target.closest("[data-mcp-detail-trigger]")
+          target.closest("[data-capability-detail-trigger]")
         )
           return;
         closeDetail(
@@ -988,6 +1140,7 @@ export function McpView({
         if (
           event.key !== "Escape" ||
           event.defaultPrevented ||
+          marketplace?.value === "market" ||
           !isDetailOpen ||
           editing ||
           confirmation
@@ -997,69 +1150,69 @@ export function McpView({
         closeDetail();
       }}
     >
-      <section
-        aria-label="MCP 管理"
-        className="flex min-h-0 w-full flex-1 flex-col"
+      <CapabilityPage
+        title="MCP"
+        localLabel="本地 MCP"
+        sectionLabel="MCP 管理"
+        marketplace={marketplace}
+        count={`${count} 服务 · ${enabledCount} 已启用 · ${activeToolCount === undefined ? "会话工具未知" : `${activeToolCount} 个会话工具`}${errorCount ? ` · ${errorCount} 个异常` : ""}`}
+        actions={
+          <>
+            {sessionCatalog}
+            {jobs.some((job) => job.enabled && !job.manualOnly) && (
+              <ActionButton
+                tone="secondary"
+                size="compact"
+                disabled={pending.size > 0}
+                onClick={() => {
+                  void (async () => {
+                    for (const job of jobs)
+                      if (job.enabled && !job.manualOnly)
+                        await runCheck(job, true);
+                  })();
+                }}
+              >
+                全部检测
+              </ActionButton>
+            )}
+            {canManageInjected && (
+              <ActionButton
+                tone="secondary"
+                size="compact"
+                disabled={!managed.data}
+                onClick={() => startEditor("json")}
+              >
+                导入 JSON
+              </ActionButton>
+            )}
+            {hasScopedNative && (
+              <ActionButton
+                tone="secondary"
+                size="compact"
+                disabled={!native.data}
+                onClick={() => {
+                  if (!native.data) return;
+                  setInitialEditorTab("form");
+                  setEditing({ source: "native", ...native.data });
+                }}
+              >
+                新增原生 MCP
+              </ActionButton>
+            )}
+            {canManageInjected && (
+              <ActionButton
+                tone="primary"
+                size="compact"
+                disabled={!managed.data}
+                onClick={() => startEditor("form")}
+                leadingIcon={<PlusIcon className="ui-icon-14" />}
+              >
+                新增 MCP
+              </ActionButton>
+            )}
+          </>
+        }
       >
-        <PageHeader
-          bordered
-          title="MCP"
-          count={`${count} 服务 · ${enabledCount} 已启用 · ${activeToolCount === undefined ? "会话工具未知" : `${activeToolCount} 个会话工具`}${errorCount ? ` · ${errorCount} 个异常` : ""}`}
-          actions={
-            <>
-              {jobs.some((job) => job.enabled && !job.manualOnly) && (
-                <ActionButton
-                  tone="secondary"
-                  size="compact"
-                  disabled={pending.size > 0}
-                  onClick={() => {
-                    void (async () => {
-                      for (const job of jobs)
-                        if (job.enabled && !job.manualOnly)
-                          await runCheck(job, true);
-                    })();
-                  }}
-                >
-                  全部检测
-                </ActionButton>
-              )}
-              {canManageInjected && (
-                <ActionButton
-                  tone="secondary"
-                  size="compact"
-                  disabled={!managed.data}
-                  onClick={() => startEditor("json")}
-                >
-                  导入 JSON
-                </ActionButton>
-              )}
-              {hasScopedNative && (
-                <ActionButton
-                  tone="secondary"
-                  size="compact"
-                  disabled={!native.data}
-                  onClick={() => {
-                    if (!native.data) return;
-                    setInitialEditorTab("form");
-                    setEditing({ source: "native", ...native.data });
-                  }}
-                >
-                  新增原生 MCP
-                </ActionButton>
-              )}
-              {canManageInjected && (
-                <ActionButton
-                  tone="primary"
-                  size="compact"
-                  disabled={!managed.data}
-                  onClick={() => startEditor("form")}
-                >
-                  <PlusIcon className="ui-icon-14" /> 新增 MCP
-                </ActionButton>
-              )}
-            </>
-          }
-        />
         <div
           className={`relative flex min-h-0 min-w-0 flex-1 overflow-hidden [--mcp-drawer-width:min(46%,40rem)] motion-safe:transition-[padding-right] motion-safe:duration-200 motion-safe:ease-out ${isDetailOpen ? "@min-[48rem]:pr-(--mcp-drawer-width)" : ""}`}
         >
@@ -1089,7 +1242,7 @@ export function McpView({
                 onChange={setTransportFilter}
                 options={[
                   { value: "all", label: "全部方式" },
-                  ...(browserControl.available
+                  ...(builtins.length
                     ? [{ value: "builtin", label: "内置工具" }]
                     : []),
                   ...availableTransports.map((value) => ({
@@ -1099,6 +1252,12 @@ export function McpView({
                 ]}
               />
             </div>
+            {projectRuntime && projectStatus && (
+              <ProjectMcpStatus
+                runtime={projectRuntime}
+                state={projectStatus}
+              />
+            )}
             {hasReadFailure && (
               <div
                 role="status"
@@ -1137,26 +1296,33 @@ export function McpView({
                 当前 Agent 的 MCP 配置管理暂未接入。
               </p>
             )}
-            {showBrowser && (
-              <h2 className="text-ui-caption text-ink-mute">内置工具 (1)</h2>
+            {visibleBuiltins.length > 0 && (
+              <h2 className="text-ui-caption text-ink-mute">
+                AAW 内置 ({visibleBuiltins.length})
+              </h2>
             )}
             <ul aria-label="MCP 服务" className="space-y-2">
-              {showBrowser && (
+              {visibleBuiltins.map((entry) => (
                 <McpServiceRow
-                  name={browserName}
-                  detail="内置浏览器工具"
-                  transport="AAW 内置"
-                  status={browserStatus}
-                  selected={isDetailOpen && hasBrowserDetail}
+                  key={builtinKey(entry)}
+                  name={entry.name}
+                  detail={entry.scope}
+                  transport={null}
+                  status={builtinStatus(entry)}
+                  isEnabled={
+                    !entry.enabled ||
+                    builtinControls.get(entry)?.enabled === true
+                  }
+                  selected={isDetailOpen && currentBuiltin === entry}
                   detailsId={detailsId}
                   onSelect={(event) =>
-                    selectDetail(browserKey, event.currentTarget)
+                    selectDetail(builtinKey(entry), event.currentTarget)
                   }
-                  toggle={browserToggle()}
+                  toggle={builtinToggle(entry)}
                 />
-              )}
+              ))}
               {visible.length > 0 && (
-                <li className={showBrowser ? "pt-3" : undefined}>
+                <li className={visibleBuiltins.length > 0 ? "pt-3" : undefined}>
                   <h2 className="text-ui-caption text-ink-mute">
                     外部与自定义服务 ({visible.length})
                   </h2>
@@ -1165,6 +1331,8 @@ export function McpView({
               {visible.map((target) => {
                 const { entry } = target;
                 const key = targetKey(target);
+                const canEdit =
+                  target.source !== "native" || !target.entry.readOnly;
                 return (
                   <McpServiceRow
                     key={key}
@@ -1179,12 +1347,12 @@ export function McpView({
                           : (entry.description ?? "")
                     }
                     status={statusOf(target)}
+                    isEnabled={canEdit && entry.enabled}
                     selected={isDetailOpen && current === target}
                     detailsId={detailsId}
                     onSelect={(event) => selectDetail(key, event.currentTarget)}
                     toggle={
-                      (target.source !== "native" ||
-                        !target.entry.readOnly) && (
+                      canEdit && (
                         <ToggleSwitch
                           label={entry.name + " 启用"}
                           checked={entry.enabled}
@@ -1194,8 +1362,7 @@ export function McpView({
                       )
                     }
                     actions={
-                      (target.source !== "native" ||
-                        !target.entry.readOnly) && (
+                      canEdit && (
                         <IconButton
                           iconSize="compact"
                           aria-label={entry.name + " 删除"}
@@ -1216,7 +1383,7 @@ export function McpView({
                 正在读取本地 MCP 配置…
               </p>
             )}
-            {!isLoading && !visible.length && !showBrowser && (
+            {!isLoading && !visible.length && !visibleBuiltins.length && (
               <p className="text-ui-sm text-ink-mute">
                 {search || filter !== "all" || transportFilter !== "all"
                   ? "没有匹配的 MCP 服务"
@@ -1232,44 +1399,54 @@ export function McpView({
             sliding
             drawerRef={detailDrawer}
             aria-label={
-              hasBrowserDetail
-                ? browserName + " 详情"
+              currentBuiltin
+                ? currentBuiltin.name + " 详情"
                 : current && current.entry.name + " 详情"
             }
             className="z-10 w-[min(100%,28rem)] min-w-0 flex-col overflow-auto border-l border-line bg-base @min-[48rem]:w-(--mcp-drawer-width)"
           >
-            {hasBrowserDetail ? (
+            {currentBuiltin ? (
               <McpServiceDetails
-                key={browserKey}
-                name={browserName}
+                key={builtinKey(currentBuiltin)}
+                name={currentBuiltin.name}
                 transport="AAW 内置"
-                description="内置浏览器工具，提供导航、页面读取和交互等能力。"
-                summary={browserStatus}
+                description={currentBuiltin.description}
+                summary={builtinStatus(currentBuiltin)}
                 connection={[
-                  ["控制范围", "Desktop 全局"],
-                  ["当前状态", browserStatus],
+                  ["适用场景", currentBuiltin.scope],
+                  ["当前状态", builtinStatus(currentBuiltin)],
                 ]}
-                health={health[browserKey]}
+                health={currentBuiltinHealth}
+                inspectionNote={
+                  currentBuiltin.probe && builtinInspectionNote(currentBuiltin)
+                }
                 config={{
-                  name: browserName,
-                  enabled: browserControl.enabled,
+                  id: currentBuiltin.id,
+                  name: currentBuiltin.name,
+                  enabled: builtinControls.get(currentBuiltin)?.enabled,
                   transport: "builtin",
-                  disabledTools: browserTools.data?.disabledTools,
+                  disabledTools:
+                    builtinTools.data?.get(currentBuiltin)?.disabledTools,
                 }}
-                tools={browserTools.data?.tools}
-                disabledTools={browserTools.data?.disabledTools ?? []}
-                toggle={browserToggle()}
-                actions={testButton(browserKey)}
+                tools={builtinToolList(currentBuiltin)}
+                disabledTools={
+                  builtinTools.data?.get(currentBuiltin)?.disabledTools ?? []
+                }
+                toggle={builtinToggle(currentBuiltin)}
+                actions={
+                  currentBuiltin.probe &&
+                  testButton(builtinKey(currentBuiltin), true)
+                }
                 onToggleTools={
-                  inspector
+                  currentBuiltin.tools
                     ? (tools, enabled) => {
-                        void setTools(null, tools, enabled);
+                        setBuiltinTools(currentBuiltin, tools, enabled);
                       }
                     : undefined
                 }
                 onClose={closeDetail}
                 isToolPending={(name) =>
-                  pendingWrites.has(toolKey(browserKey, name))
+                  pendingWrites.has(toolKey(builtinKey(currentBuiltin), name))
                 }
               />
             ) : (
@@ -1385,12 +1562,12 @@ export function McpView({
             )}
           </EdgeDrawer>
         </div>
-        {((failure && !confirmation) || browserControl.error) && (
+        {((failure && !confirmation) || builtinError) && (
           <div
             role="alert"
             className="flex items-center gap-2 px-6 pb-4 text-ui-sm text-danger-ink"
           >
-            <span>{failure ?? browserControl.error}</span>
+            <span>{failure ?? builtinError}</span>
             {hasWriteConflict && (
               <ActionButton tone="secondary" size="compact" onClick={retryRead}>
                 重新读取配置
@@ -1398,13 +1575,19 @@ export function McpView({
             )}
           </div>
         )}
-      </section>
-      {service && editing && (
+      </CapabilityPage>
+      {service && editorTarget && (
         <McpEditor
-          close={() => setEditing(null)}
-          initialTab={initialEditorTab}
+          close={() => {
+            setEditing(null);
+            marketplaceSetup?.onClose();
+          }}
+          initialTab={marketplaceSetup ? "form" : initialEditorTab}
+          initialSetup={marketplaceSetup?.draft}
           importer={
-            editing.source === "managed" && !editing.entry
+            editorTarget.source === "managed" &&
+            !editorTarget.entry &&
+            !marketplaceSetup
               ? {
                   preview: (definitions) =>
                     service.previewInstall(agentId, activeProfile, definitions),
@@ -1415,34 +1598,36 @@ export function McpView({
                 }
               : undefined
           }
-          reload={() => reloadEditor(editing)}
+          reload={() => reloadEditor(editorTarget)}
           editor={
-            editing.source === "native"
+            editorTarget.source === "native"
               ? {
                   source: "native",
-                  entry: editing.entry,
+                  entry: editorTarget.entry,
                   transports: nativeTransports,
                   scoped: hasScopedNative,
                   testStdio: hasHostInspection,
                   submit: async (draft) => {
                     const change = {
                       kind: "save" as const,
-                      previousName: editing.entry?.name ?? null,
+                      previousName: editorTarget.entry?.name ?? null,
                       draft,
                     };
                     checkName(change);
                     const revision = await service.nativeChange(
                       agentId,
-                      editing.profile,
-                      editing.snapshot.revision,
+                      editorTarget.profile,
+                      editorTarget.snapshot.revision,
                       change,
                     );
                     if (
                       hasScopedNative &&
-                      revision !== editing.snapshot.revision
+                      revision !== editorTarget.snapshot.revision
                     )
                       feedback?.({
-                        message: "原生 MCP 配置已保存，将在新会话中生效",
+                        message: projectRuntime
+                          ? "原生 MCP 配置已保存，正在核对项目状态"
+                          : "原生 MCP 配置已保存，将在新会话中生效",
                         variant: "ok",
                       });
                     setRefresh((version) => version + 1);
@@ -1452,30 +1637,31 @@ export function McpView({
                       ? (draft) =>
                           service.test(agentId, {
                             source: "native",
-                            profile: editing.profile,
-                            previousName: editing.entry?.name ?? null,
-                            entryId: editing.entry?.id,
-                            entryRevision: editing.entry?.connectionRevision,
+                            profile: editorTarget.profile,
+                            previousName: editorTarget.entry?.name ?? null,
+                            entryId: editorTarget.entry?.id,
+                            entryRevision:
+                              editorTarget.entry?.connectionRevision,
                             workspace: nativeWorkspace,
-                            revision: editing.snapshot.revision,
+                            revision: editorTarget.snapshot.revision,
                             draft,
                           })
                       : undefined,
                 }
               : {
                   source: "managed",
-                  entry: editing.entry,
+                  entry: editorTarget.entry,
                   submit: async (draft) => {
                     const change = {
                       kind: "save" as const,
-                      previousName: editing.entry?.name ?? null,
+                      previousName: editorTarget.entry?.name ?? null,
                       draft,
                     };
                     checkName(change);
                     await service.managedChange(
                       agentId,
                       activeProfile,
-                      editing.snapshot.revision,
+                      editorTarget.snapshot.revision,
                       change,
                     );
                     setRefresh((version) => version + 1);

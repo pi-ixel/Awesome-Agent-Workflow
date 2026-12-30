@@ -4,7 +4,7 @@
  *   下探拼出逻辑行全文再匹配（translateToString(false) 保持定长列映射）；
  * - 裁尾：尾部标点与**未配对**闭括号不算 URL 的一部分（成对的括号保留）；
  * - 悬停装饰：underline + pointerCursor；
- * - 激活时调用注入的打开操作，仅放行 HTTP 和 HTTPS。
+ * - 激活时调用注入的打开操作，仅放行 HTTP 和 HTTPS。代码位置另由当前授权的文件服务复核。
  *
  * 终端构造时的 linkHandler（allowNonHttpProtocols: false）覆盖内建检测；
  * 本 provider 覆盖折行 / 裁尾等边角，两者并存。
@@ -18,7 +18,6 @@ import type {
 } from "@xterm/xterm";
 
 import { createLogger } from "../../../shared/logging/logger.ts";
-
 
 /** http(s) URL：不吃空白与常见引号/尖括号（裁尾再处理标点与括号）。 */
 const URL_PATTERN = /https?:\/\/[^\s<>"'`]+/g;
@@ -143,7 +142,15 @@ export async function openTerminalUrl(
 }
 
 /** 给终端注册 http(s) 链接 provider；返回退订句柄（透传 xterm IDisposable）。 */
-export function registerTerminalLinks(term: Terminal, openLink: (url: string) => void): IDisposable {
+export type CodeLink = (
+  project: string,
+  reference: string,
+) => (() => void) | undefined;
+export function registerTerminalLinks(
+  term: Terminal,
+  openLink: (url: string) => void,
+  location?: (reference: string) => (() => void) | undefined,
+): IDisposable {
   const provider: ILinkProvider = {
     provideLinks: (bufferLineNumber, callback) => {
       const buffer = term.buffer.active;
@@ -196,6 +203,27 @@ export function registerTerminalLinks(term: Terminal, openLink: (url: string) =>
             openLink(text);
           },
         });
+      }
+      if (location) {
+        for (const match of fullText.matchAll(
+          /(?:^|[\s(])((?:[A-Za-z]:[\\/]|\/|\.\/)?[\w.-]+(?:[\\/][\w.-]+)*\.[a-zA-Z0-9]+:[1-9]\d{0,6}(?::[1-9]\d{0,6})?)(?=$|[\s),:])/g,
+        )) {
+          const text = match[1]!;
+          if (text.split(/[\\/]/).includes("..")) continue;
+          const startAt = match.index + match[0].length - text.length;
+          const start = offsetToCell(lineTexts, startLine, startAt),
+            end = offsetToCell(lineTexts, startLine, startAt + text.length);
+          const open = location(text);
+          if (start && end && open)
+            links.push({
+              range: toBufferRange(start, end),
+              text,
+              activate: (event) => {
+                event.preventDefault();
+                open();
+              },
+            });
+        }
       }
       callback(links.length > 0 ? links : undefined);
     },

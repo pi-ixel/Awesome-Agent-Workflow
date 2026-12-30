@@ -1,6 +1,10 @@
+import { ComposerAction, type ComposerPreview } from "../../../../contracts/composer/action.ts";
 import { NavigationRow } from "../../../../shared/ui/NavigationRow.tsx";
 import { ActionButton } from "../../../../shared/ui/controls.tsx";
 import { composerFieldClass } from "../../../../shared/ui/inputStyles.ts";
+import { DecorationErrorBoundary } from "../../../../shared/ui/ErrorBoundary.tsx";
+import { HelpHint } from "../../../../shared/ui/HelpHint.tsx";
+import "./composerDecoration.css";
 import { IconButton } from "../../../../shared/ui/IconButton.tsx";
 import { UiIcon } from "../../../../shared/ui/UiIcon.tsx";
 import { HintSurface } from "../../../../shared/ui/controls/HintSurface.tsx";
@@ -31,17 +35,20 @@ import {
   withSkillReferences,
 } from "../../composer/skillReferences.ts";
 import type { SendOptions } from "../sessionStore.ts";
+import type { EditorContext } from "../editorContext.ts";
+import { useEditorSubmission } from "./useEditorSubmission.tsx";
 import type { ProjectSlashEntry } from "../../ui/extension.ts";
 import { ImageAttachments } from "./ImageAttachments.tsx";
-import { readImageFiles, imageLimitError } from "./imageFiles.ts";
+import { imageLimitError } from "./imageFiles.ts";
 import type { ImageDrafts, ImageDraftStorage } from "../../composer/types.ts";
-import type { ContentBlock } from "../../../../contracts/acp/protocol.ts";
+import type { ContentBlock } from "../../../../contracts/agent/session.ts";
 import { isSteerOutboxEntry } from "../queuedPrompt.ts";
 import {
   decodeAnnotationMessage,
   encodeAnnotationMessage,
 } from "../../composer/annotationMessage.ts";
 import { AnnotationSummary } from "./AnnotationSummary.tsx";
+import { ComposerReplyQuotes } from "./ReplyQuotes.tsx";
 import { BrowserElementSummary } from "./BrowserElementSummary.tsx";
 import { SkillReferenceTokens } from "./SkillReferenceTokens.tsx";
 /**
@@ -49,8 +56,8 @@ import { SkillReferenceTokens } from "./SkillReferenceTokens.tsx";
  * 内部 max-w-4xl 居中，surface 植面 + 圆角 16 + 投影。
  *
  * - 上行：多行文本（透明背景无边框），Enter 发送 / Shift+Enter 换行，
- *   中文输入法组词中的 Enter 不发送；固定初始高度、随内容自动增长
- *   （上限后内部滚动），不暴露原生 resize 手柄；
+ *   中文输入法组词中的 Enter 不发送；输入区随内容增高，触顶后内部滚动，
+ *   不暴露原生 resize 手柄；
  * - ↑/↓ 输入历史：空输入或浏览态下按 ↑ 回溯已发送的 prompt（再按 ↓
  *   前进 / 回到编辑中的草稿）——终端同款手感；
  * - / 命令面板：行首 `/`（顿号 `、` 归一）弹命令面板——内置命令
@@ -67,21 +74,46 @@ import { SkillReferenceTokens } from "./SkillReferenceTokens.tsx";
  *   生成中）不在这里——它长在对话流末尾（SessionView 的 TurnStatusRow）。
  */
 import {
+  useContext,
   useEffect,
+  useEffectEvent,
   useLayoutEffect,
   useMemo,
   useRef,
   useState,
   type KeyboardEvent,
   type ReactNode,
+  type RefObject,
 } from "react";
 
 import type { ApprovalMode } from "../../types.ts";
 import { useProjectPreferences } from "../../ui/preferencesView.tsx";
 import { chatWidthClassOf } from "./chatWidth.ts";
 import { StatusChipMenu } from "./StatusChipMenu.tsx";
-import type { FileCandidates } from "./documentView.ts";
-import { InputStatusRight } from "./InputStatusBar.tsx";
+import {
+  ConversationDocumentContext,
+  type FileCandidates,
+} from "./documentView.ts";
+import { FileReferenceList } from "./FileReferenceList.tsx";
+import { importFileTransfer } from "./importFileTransfer.ts";
+import {
+  encodeFileReferenceMessage,
+  readFileReferenceDraft,
+  writeFileReferenceDraft,
+} from "../../composer/fileReferences.ts";
+import {
+  canReferencePath,
+  mergeFileReferences,
+  parseWorkspaceFileReference,
+  WORKSPACE_FILE_MIME,
+} from "../../../../shared/workspaceFileReference.ts";
+import {
+  isAbsolutePath,
+  parseRemoteProjectPath,
+  pathKey,
+  pathName,
+} from "../../../../shared/panelPaths.ts";
+import { InputStatusRight, ModelTag } from "./InputStatusBar.tsx";
 import {
   ArrowUpIcon,
   HandIcon,
@@ -103,19 +135,16 @@ import {
 import {
   clearDraft,
   clearSentDraft,
-  draftScopeKey,
-  legacyNewDraftScopeKey,
   readDraft,
   readDraftRecoveries,
   writeDraft,
 } from "../../composer/draftStore.ts";
+import { onDraftSelected } from "../../composer/runtimeDraft.ts";
+import { composerScopeKey, draftScopeKey } from "../../composer/scope.ts";
 import {
   projectDraftImageMigration,
   rememberDraftImageSource,
 } from "../../composer/projectDraftMigration.ts";
-
-/** 自动增长的高度上限（px）：ZCode 编辑器 max-h-40=160px，超过后转入内部滚动。 */
-const MAX_HEIGHT_PX = 160;
 
 /** 审批默认模式的芯片短词（完整语义在菜单项里）。 */
 const approvalModeOptions: readonly { value: ApprovalMode; label: string }[] = [
@@ -170,11 +199,33 @@ function ComposerActionHint({
   );
 }
 
+/** 项目会话输入框平时的提示文字。 */
+export const idlePlaceholder =
+  "输入消息，Enter 发送，Shift+Enter 换行，/ 命令，@ 引用";
+
 export interface ChatInputProps {
+  readonly compact?: boolean;
+  readonly hideDetails?: boolean;
+  /** 每次询问时，这里和平常的会话有什么不同；放在审批模式旁的问号里。 */
+  readonly approvalNote?: string;
+  /** 平时的提示文字。 */
+  readonly placeholder?: string;
+  /** 草稿归在谁名下；不给时跟着会话。 */
+  readonly draftOwner?: string;
   readonly queue?: ReactNode;
+  readonly composerDecoration?: (
+    input: RefObject<HTMLTextAreaElement | null>,
+    isRunning: boolean,
+  ) => ReactNode;
   /** 卡片最上面一行（如工作流节点会话的那一条），排在排队消息上面。 */
   readonly header?: ReactNode;
   readonly fileCandidates?: FileCandidates;
+  readonly fileCandidateGroups?: readonly {
+    readonly project: string;
+    readonly label: string;
+    readonly paths: readonly string[];
+  }[];
+  readonly fileCandidateProjects?: readonly string[];
   readonly skillCandidates?: SkillsService["candidates"];
   readonly resolveSlashSkills?: SkillsService["resolveSlashSkills"];
   readonly skillWorkspace?: string | null;
@@ -210,9 +261,17 @@ export interface ChatInputProps {
 }
 
 export function ChatInput({
+  compact = false,
+  hideDetails = false,
+  approvalNote,
+  placeholder = idlePlaceholder,
+  draftOwner,
   queue,
+  composerDecoration,
   header,
   fileCandidates,
+  fileCandidateGroups,
+  fileCandidateProjects,
   skillCandidates,
   resolveSlashSkills,
   skillWorkspace,
@@ -228,7 +287,20 @@ export function ChatInput({
   onSteer,
   onCancel,
 }: ChatInputProps) {
+  const [locked, setLocked] = useState(false);
+  const [preview, setPreview] = useState<ComposerPreview | null>(null);
+  const previewRef = useRef<HTMLDivElement>(null);
+  const followPreview = useRef(true);
+  useLayoutEffect(() => {
+    const view = previewRef.current;
+    if (!view) { followPreview.current = true; return; }
+    if (followPreview.current) {
+      const cursor = view.querySelector("span");
+      if (cursor) view.scrollTop = cursor.offsetTop + cursor.offsetHeight - view.clientHeight;
+    }
+  }, [preview]);
   const [draft, setDraft] = useState("");
+  const [fileDragMode, setFileDragMode] = useState<"fusion" | "native" | null>(null);
   const supportsSteer =
     useSessionValue((state) => state.supportsSteer) && !!onSteer;
   const steerAgentId = useSessionValue((state) => state.steerAgentId);
@@ -248,9 +320,10 @@ export function ChatInput({
   const [imagesByScope, setImagesByScope] = useState<ImageDrafts>({});
   const [imageSaveFailed, setImageSaveFailed] = useState(false);
   const [attachmentError, setAttachmentError] = useState<string | null>(null);
-  const [loadingImage, setLoadingImage] = useState(false);
+  const [transferKind, setTransferKind] = useState<"reference" | "attachment" | null>(null);
   const [loadedStorage, setLoadedStorage] = useState<ImageDraftStorage>();
   const imagesLoaded = !imageStorage || loadedStorage === imageStorage;
+  const importedSnapshot = useRef<ImageDrafts | undefined>(undefined);
   const imagesRef = useRef<ImageDrafts>({});
   useEffect(() => {
     if (!imageStorage) return;
@@ -280,6 +353,7 @@ export function ChatInput({
   useEffect(() => {
     if (!imageStorage || !imagesLoaded) return;
     imagesRef.current = imagesByScope;
+    if (imagesByScope === importedSnapshot.current) return;
     void imageStorage.save(imagesByScope).then(
       () => setImageSaveFailed(false),
       () => setImageSaveFailed(true),
@@ -306,10 +380,14 @@ export function ChatInput({
     [resolveSlashSkills, sessionAgent],
   );
   const usesSkillReferences = slashSkills !== undefined;
-  const { text: draftText, references: skillReferences } = useMemo(
-    () => readSkillReferences(draft),
-    [draft],
-  );
+  const {
+    text: draftText,
+    references: skillReferences,
+    files: fileReferences,
+  } = useMemo(() => {
+    const parsed = readFileReferenceDraft(draft);
+    return { ...readSkillReferences(parsed.text), files: parsed.files };
+  }, [draft]);
   const hasSkillReferences = skillReferences.length > 0 || sendTarget !== null;
   // 引用浮在首行，文本域只缩进首行，后续行仍使用完整宽度。
   useLayoutEffect(() => {
@@ -321,7 +399,7 @@ export function ChatInput({
     const observer = new ResizeObserver(measure);
     observer.observe(rail);
     return () => observer.disconnect();
-  }, [hasSkillReferences]);
+  }, [hasSkillReferences, hideDetails]);
   const activeSessionId = useSessionValue((state) => state.activeSessionId);
   // 审批默认模式（ask / auto-allow）：客户端对权限请求的缺省应答策略，
   // 即时切换（与设置页同一字段）；「自动拒绝」已下线（误触后全拒，危险）
@@ -339,8 +417,11 @@ export function ChatInput({
   const draftKey =
     activePath === null
       ? null
-      : draftScopeKey(activePath, activeSessionId, agentKey);
+      : composerScopeKey(activePath, activeSessionId, agentKey, draftOwner);
   const imageScope = draftKey ?? "unbound";
+  const draftTarget = useMemo(() => ({key:draftKey, prefix:""}), [draftKey]);
+  const previousTarget = useRef(draftTarget);
+  const draftKeyRef = useRef<string | null>(null);
   const agentInteraction = steerAgentId
     ? interactionByAgent[steerAgentId]
     : undefined;
@@ -355,31 +436,114 @@ export function ChatInput({
     imageStorage && imagesLoaded ? (imagesByScope[imageScope] ?? []) : [];
   const hasUnsupportedImages =
     images.length > 0 && !supportsImages && !sendDisabled;
-  async function addImageFiles(files: File[]) {
-    if (!supportsImages) {
-      setAttachmentError("当前 Agent 不支持图片");
-      return;
-    }
-    if (disabled || loadingImage || !imagesLoaded) return;
+  const fileContext = useContext(ConversationDocumentContext);
+  const clipboard = fileContext?.fileReferences?.fileClipboard;
+  const transferPending = useRef(false);
+  const cardRef = useRef<HTMLDivElement>(null);
+  const transferToast = (message: string) => {
+    if (fileContext?.showToast)
+      fileContext.showToast({
+        message,
+        variant: "warn",
+        dedupeKey: "composer-file-transfer",
+      });
+    else setAttachmentError(message);
+  };
+  async function addTransfer(
+    input: Pick<
+      Parameters<typeof importFileTransfer>[0],
+      "references" | "paths" | "files"
+    >,
+    asReference = false,
+  ) {
+    if (disabled || transferPending.current || !imagesLoaded) return;
     const scope = imageScope;
-    setLoadingImage(true);
+    transferPending.current = true;
+    setTransferKind(asReference ? "reference" : "attachment");
+    const imported = (async () => {
+      const result = await importFileTransfer({
+        ...input,
+        project: activePath,
+        documents: fileContext?.fileReferences,
+        images: imagesRef.current[scope] ?? [],
+        canPreviewImages: !asReference && !!imageStorage && !!supportsImages,
+      });
+      if (result.references.length) {
+        const merge = (current: string) => {
+          const draft = readFileReferenceDraft(current);
+          return writeFileReferenceDraft(
+            draft.text,
+            mergeFileReferences([...draft.files, ...result.references]),
+          );
+        };
+        if (draftKeyRef.current === draftKey) setDraft(merge);
+        else if (draftKey) writeDraft(draftKey, merge(readDraft(draftKey)));
+      }
+      if (result.images.length) {
+        const next = {
+          ...imagesRef.current,
+          [scope]: [...(imagesRef.current[scope] ?? []), ...result.images],
+        };
+        imagesRef.current = next;
+        importedSnapshot.current = next;
+        setImagesByScope(next);
+        try {
+          await imageStorage?.save(next);
+          setImageSaveFailed(false);
+        } catch {
+          setImageSaveFailed(true);
+        }
+      }
+      if (result.failures.size) {
+        const added = result.references.length + result.images.length;
+        const reasons = [...result.failures]
+          .map(([reason, count]) =>
+            added || count > 1 ? `${count} 项未添加（${reason}）` : reason,
+          )
+          .join("，");
+        transferToast(added ? `已添加 ${added} 项，${reasons}` : reasons);
+      } else setAttachmentError(null);
+    })();
+    imageStorage?.trackImport?.(imported);
     try {
-      const added = await readImageFiles(files);
-      const combined = [...(imagesRef.current[scope] ?? []), ...added];
-      const error = imageLimitError(combined);
-      if (error) throw new Error(error);
-      const next = { ...imagesRef.current, [scope]: combined };
-      imagesRef.current = next;
-      setImagesByScope(next);
-      setAttachmentError(null);
-    } catch (error) {
-      setAttachmentError(
-        error instanceof Error ? error.message : "图片读取失败",
-      );
+      await imported;
+    } catch {
+      transferToast("无法添加文件，请重试");
     } finally {
-      setLoadingImage(false);
+      transferPending.current = false;
+      setTransferKind(null);
     }
   }
+  const dropAtComposer = useEffectEvent(
+    ({
+      paths,
+      x,
+      y,
+    }: {
+      readonly paths: readonly string[];
+      readonly x: number;
+      readonly y: number;
+    }) => {
+      const card = cardRef.current;
+      if (card?.contains(document.elementFromPoint(x, y)))
+        void addTransfer({ paths });
+    },
+  );
+  useEffect(() => {
+    let active = true;
+    let stop: (() => void) | undefined;
+    void clipboard
+      ?.listenDrop(dropAtComposer)
+      .then((release) => {
+        if (active) stop = release;
+        else release();
+      })
+      .catch(() => {});
+    return () => {
+      active = false;
+      stop?.();
+    };
+  }, [clipboard]);
   const annotationDrafts = useAnnotationDraftService();
   const annotationDraft = useAnnotationDraft(annotationDrafts, draftKey);
   const annotationError = useRegisteredSnapshot(
@@ -390,14 +554,44 @@ export function ChatInput({
     draft.trim().length > 0 ||
     annotationDraft.annotations.length > 0 ||
     annotationDraft.browserElements.length > 0 ||
+    annotationDraft.quotes.length > 0 ||
     images.length > 0;
-  const draftKeyRef = useRef<string | null>(null);
+  const sendBlocked = locked || disabled || sendDisabled || steerDisabled || !hasContent || hasUnsupportedImages;
+  const editorSubmission = useEditorSubmission({
+    documents: fileContext?.fileReferences,
+    project: activePath,
+    agentKey,
+    sessionId: activeSessionId,
+    scope: draftKey,
+    files: fileReferences,
+    annotations: annotationDraft.annotations,
+    draft,
+    attachments: imagesByScope,
+    annotationDraft,
+    running,
+    hideDetails,
+    blocked: sendBlocked || transferKind !== null || !imagesLoaded || targetBusy,
+    extension: sendTarget,
+    report: setAttachmentError,
+  });
   const draftTextRef = useRef("");
   // 草稿镜像（渲染外维护）：scope 切换 effect 落旧盘时取最新草稿。
   // 声明在切换 effect 之前——同一 commit 内先镜像后切换，读到的总是新值
   useEffect(() => {
     draftTextRef.current = draft;
   }, [draft]);
+  useEffect(() => onDraftSelected(({ text, images }) => {
+    const key = draftKeyRef.current;
+    if (key && Object.hasOwn(text, key)) {
+      draftTextRef.current = readDraft(key);
+      setDraft(draftTextRef.current);
+    }
+    if (Object.keys(images).length) {
+      const next = { ...imagesRef.current, ...images };
+      imagesRef.current = importedSnapshot.current = next;
+      setImagesByScope(next);
+    }
+  }), []);
   // 写穿透：草稿一变即落盘（含预填通道送进来的文本）
   useEffect(() => {
     if (draftKeyRef.current !== null) {
@@ -484,22 +678,69 @@ export function ChatInput({
     readonly owner: FileCandidates;
     readonly project: string;
     readonly paths: readonly string[];
+    readonly projects?: readonly string[];
+    readonly groups?: ChatInputProps["fileCandidateGroups"];
   }>();
   if (files && files.owner !== fileCandidates) setFiles(undefined);
   const filesReady =
-    files?.owner === fileCandidates && files?.project === activePath;
+    files?.owner === fileCandidates &&
+    files?.project === activePath &&
+    files?.projects === fileCandidateProjects;
   const mentioning = mention !== null;
   useEffect(() => {
-    if (!mentioning || !fileCandidates || !activePath || filesReady) return;
+    if (
+      !mentioning ||
+      !fileCandidates ||
+      !activePath ||
+      filesReady ||
+      fileCandidateGroups
+    )
+      return;
     let current = true;
-    void fileCandidates.listWorkspaceFiles(activePath).then((paths) => {
-      if (current && fileCandidates.isActive())
-        setFiles({ owner: fileCandidates, project: activePath, paths });
-    });
+    if (fileCandidateProjects?.length) {
+      void Promise.all(
+        fileCandidateProjects.map(async (project) => ({
+          project,
+          label: pathName(project),
+          paths: await fileCandidates.listWorkspaceFiles(project),
+        })),
+      )
+        .then((groups) => {
+          if (current && fileCandidates.isActive())
+            setFiles({
+              owner: fileCandidates,
+              project: activePath,
+              paths: [],
+              projects: fileCandidateProjects,
+              groups,
+            });
+        })
+        .catch(() => {
+          if (current)
+            setFiles({
+              owner: fileCandidates,
+              project: activePath,
+              paths: [],
+              projects: fileCandidateProjects,
+            });
+        });
+    } else {
+      void fileCandidates.listWorkspaceFiles(activePath).then((paths) => {
+        if (current && fileCandidates.isActive())
+          setFiles({ owner: fileCandidates, project: activePath, paths });
+      });
+    }
     return () => {
       current = false;
     };
-  }, [activePath, fileCandidates, filesReady, mentioning]);
+  }, [
+    activePath,
+    fileCandidates,
+    fileCandidateGroups,
+    fileCandidateProjects,
+    filesReady,
+    mentioning,
+  ]);
 
   // 输入历史浏览（命令式索引，不进渲染态）
   const historyIndexRef = useRef<number | null>(null);
@@ -507,6 +748,8 @@ export function ChatInput({
 
   // 草稿 scope 切换（工作区 × 会话变化）：旧 scope 先落盘，新 scope 载入存稿
   useEffect(() => {
+    const formerTarget = previousTarget.current;
+    previousTarget.current = draftTarget;
     const previousKey = draftKeyRef.current;
     draftKeyRef.current = draftKey;
     // 发送对象属于这一份草稿：换了会话就不带过去；新会话刚建好（草稿从「新会话」
@@ -516,31 +759,27 @@ export function ChatInput({
     if (draftKey === null) {
       return;
     }
-    const legacyScope =
-      activePath && activeSessionId === null && agentKey
-        ? legacyNewDraftScopeKey(activePath, agentKey)
-        : null;
-    if (legacyScope && annotationDrafts) {
-      // 热更新仍持有旧 scope 的当前输入优先，避免迁移时重复拼接。
-      if (previousKey === legacyScope)
-        writeDraft(draftKey, draftTextRef.current);
-      annotationDrafts.prepareLegacyDraft(draftKey, legacyScope);
-    }
     if (previousKey === draftKey) {
       if (!draftTextRef.current && readDraft(draftKey))
         setDraft(readDraft(draftKey));
       return;
     }
+    // 以前跟着会话存的那份，第一次打开时搬到它名下。
+    if (draftOwner !== undefined && activePath !== null)
+      annotationDrafts?.prepareLegacyDraft(
+        draftKey,
+        draftScopeKey(activePath, activeSessionId, agentKey),
+      );
     if (
       previousKey !== null &&
       annotationDrafts?.consumeMigration(previousKey, draftKey)
     ) {
-      const nextText =
-        previousKey === legacyScope
-          ? readDraft(draftKey)
-          : [readDraft(draftKey), draftTextRef.current]
-              .filter(Boolean)
-              .join("\n\n");
+      formerTarget.key = draftKey;
+      const existing = readDraft(draftKey);
+      formerTarget.prefix = existing ? existing + (draftTextRef.current ? "\n\n" : "") : "";
+      const nextText = [existing, draftTextRef.current]
+        .filter(Boolean)
+        .join("\n\n");
       writeDraft(draftKey, nextText);
       clearDraft(previousKey);
       if (activeSessionId !== null)
@@ -553,7 +792,7 @@ export function ChatInput({
     if (draftKey.endsWith("/__new__"))
       annotationDrafts?.consumeMigration(draftKey, "");
     historyIndexRef.current = null;
-  }, [draftKey, activePath, activeSessionId, agentKey, annotationDrafts]);
+  }, [draftKey, draftOwner, activePath, activeSessionId, agentKey, annotationDrafts, draftTarget]);
 
   useEffect(() => {
     if (!annotationDrafts || !imageStorage || !imagesLoaded || !draftKey)
@@ -580,6 +819,8 @@ export function ChatInput({
   // Project 的预填通道：外部送来的文本落进草稿并聚焦
   useEffect(() => {
     return composer?.subscribePrefill((text, attachments, options) => {
+      // 被别的页面盖住（隐藏）的输入框不接，归正在显示的那个
+      if (textareaRef.current?.readOnly || textareaRef.current?.closest("[hidden]")) return false;
       const attachmentScope = draftKeyRef.current ?? "unbound";
       const target = options?.target
         ? extensionEntriesRef.current?.find((entry) => entry.id === options.target && entry.submit)
@@ -591,6 +832,8 @@ export function ChatInput({
           !imagesLoaded ||
           (imagesRef.current[attachmentScope]?.length ?? 0) > 0 ||
           (annotationDrafts?.getState().drafts[attachmentScope]?.annotations
+            .length ?? 0) > 0 ||
+          (annotationDrafts?.getState().drafts[attachmentScope]?.quotes
             .length ?? 0) > 0)
       )
         return false;
@@ -610,7 +853,13 @@ export function ChatInput({
       }
       const parsed = decodeAnnotationMessage(text);
       const scope = draftKeyRef.current;
-      if (parsed && scope) {
+      if (
+        parsed &&
+        scope &&
+        (parsed.annotations.length ||
+          parsed.browserElements.length ||
+          parsed.quotes.length)
+      ) {
         const store = annotationDrafts;
         if (!store) return false;
         store.ensure(scope);
@@ -638,6 +887,17 @@ export function ChatInput({
           ])
         )
           return false;
+        const existingQuotes = draft?.quotes ?? [];
+        if (
+          !store.putQuotes(scope, [
+            ...existingQuotes,
+            ...parsed.quotes.filter(
+              (quote) =>
+                !existingQuotes.some((existing) => existing.id === quote.id),
+            ),
+          ])
+        )
+          return false;
       }
       if (imagesToAdd.length) {
         const next = { ...imagesRef.current, [attachmentScope]: combined };
@@ -649,7 +909,12 @@ export function ChatInput({
         setAttachmentError(null);
       }
       setDraft((current) =>
-        [current, parsed?.text ?? text].filter(Boolean).join("\n\n"),
+        [
+          current,
+          writeFileReferenceDraft(parsed?.text ?? text, parsed?.files ?? []),
+        ]
+          .filter(Boolean)
+          .join("\n\n"),
       );
       requestAnimationFrame(() => {
         const element = textareaRef.current;
@@ -686,23 +951,36 @@ export function ChatInput({
     removeQueuedPromptById,
   ]);
 
-  // 自动增长：先瞬时归零再按 scrollHeight 撑开，钳制在 MAX_HEIGHT_PX 内
-  useEffect(() => {
-    const element = textareaRef.current;
-    if (element === null) {
-      return;
-    }
-    element.style.height = "0px";
-    element.style.height = `${Math.min(element.scrollHeight, MAX_HEIGHT_PX)}px`;
-    if (skillRailRef.current) {
-      skillRailRef.current.style.visibility =
-        element.scrollTop > 0 ? "hidden" : "";
-    }
-  }, [draftText, hasSkillReferences, skillRailWidth]);
-
   const mentionOptions = useMemo(() => {
     if (mention === null) {
       return [];
+    }
+    const groups =
+      fileCandidateGroups ?? (filesReady ? files?.groups : undefined);
+    if (groups) {
+      const labelCounts = new Map<string, number>();
+      for (const { label } of groups)
+        labelCounts.set(label, (labelCounts.get(label) ?? 0) + 1);
+      return [
+        ...groups.flatMap(({ project, label, paths }) =>
+          filterMentionOptions(paths, [], mention.query).map((option) => ({
+            ...option,
+            project,
+            group:
+              labelCounts.get(label) === 1 ? label : `${label} · ${project}`,
+            insert:
+              project === activePath
+                ? option.insert
+                : `@${(parseRemoteProjectPath(project)?.remotePath ?? project).replace(/[\\/]+$/, "")}/${option.label} `,
+          })),
+        ),
+        ...filterMentionOptions(
+          [],
+          skillNames,
+          mention.query,
+          skillInvocations,
+        ),
+      ];
     }
     return filterMentionOptions(
       filesReady ? (files?.paths ?? []) : [],
@@ -710,7 +988,15 @@ export function ChatInput({
       mention.query,
       skillInvocations,
     );
-  }, [mention, files, filesReady, skillNames, skillInvocations]);
+  }, [
+    activePath,
+    mention,
+    files,
+    filesReady,
+    fileCandidateGroups,
+    skillNames,
+    skillInvocations,
+  ]);
 
   const slashOptions = useMemo(
     () =>
@@ -785,11 +1071,13 @@ export function ChatInput({
   const mentionRows = useMemo(
     () =>
       mentionOptions.map((option, index) => ({
-        key: `${option.kind}:${option.label}`,
+        key: `${option.kind}:${option.project ?? ""}:${option.label}`,
         header:
-          index === 0 || mentionOptions[index - 1]?.kind !== option.kind
+          index === 0 ||
+          mentionOptions[index - 1]?.kind !== option.kind ||
+          mentionOptions[index - 1]?.project !== option.project
             ? option.kind === "file"
-              ? "文件"
+              ? (option.group ?? "文件")
               : "Skills"
             : null,
         option,
@@ -834,7 +1122,12 @@ export function ChatInput({
         ? [...skillReferences, reference]
         : skillReferences;
     slashCaretRef.current = result.caret;
-    setDraft(withSkillReferences(result.text, references));
+    setDraft(
+      writeFileReferenceDraft(
+        withSkillReferences(result.text, references),
+        fileReferences,
+      ),
+    );
     setSlash(null);
     if (item.kind === "action" && !item.submit) {
       if (item.actionId) runSlashAction(item.actionId);
@@ -859,7 +1152,12 @@ export function ChatInput({
       nextText = `${draftText.slice(0, atIndex)}${insert}${draftText.slice(caret)}`;
       caretAfter = atIndex + insert.length;
     }
-    setDraft(withSkillReferences(nextText, skillReferences));
+    setDraft(
+      writeFileReferenceDraft(
+        withSkillReferences(nextText, skillReferences),
+        fileReferences,
+      ),
+    );
     setMention(null);
     requestAnimationFrame(() => {
       const node = textareaRef.current;
@@ -877,8 +1175,10 @@ export function ChatInput({
   const submitToTarget = (target: SlashItem): void => {
     const text = draftText.trim();
     if (!target.submit || targetBusy || disabled || text === "") return;
-    if (images.length) {
-      setAttachmentError(`「${target.label}」不接收图片，可以用 @ 引用文件`);
+    if (images.length || fileReferences.length) {
+      setAttachmentError(
+        `「${target.label}」只接收文字，可以用 @ 在正文中引用文件`,
+      );
       return;
     }
     if (activePath === null || agentKey === undefined || activeSessionId === null) {
@@ -907,8 +1207,22 @@ export function ChatInput({
       .finally(() => setTargetBusy(false));
   };
 
-  const submit = (): void => {
-    if (steerDisabled) return;
+  // 排队模式下 Ctrl/⌘+Enter 只把当前这一条改为立即发送（停止当前轮后优先发出）；
+  // 引导流程接不了手时，照常加入队列。
+  const sendNowReady =
+    running &&
+    !steering &&
+    supportsSteer === true &&
+    !handoff &&
+    !steerPhase &&
+    !activeSteerIds?.length &&
+    !awaitingUser &&
+    turnState === "running";
+  const submit = (sendNow = false): void => {
+    editorSubmission.submit((context) => dispatchInput(sendNow, context));
+  };
+  const dispatchInput = (sendNow: boolean, editorContext?: EditorContext): void => {
+    if (locked || steerDisabled) return;
     if (sendTarget) {
       submitToTarget(sendTarget);
       return;
@@ -918,7 +1232,7 @@ export function ChatInput({
       !hasContent ||
       disabled ||
       sendDisabled ||
-      loadingImage ||
+      transferKind !== null ||
       !imagesLoaded
     ) {
       return;
@@ -935,16 +1249,31 @@ export function ChatInput({
       );
       return;
     }
-    const prompt = encodeAnnotationMessage(
-      message.text,
-      annotationDraft.annotations,
-      annotationDraft.browserElements,
+    if (
+      fileReferences.some(
+        (file) => !activePath || !canReferencePath(activePath, file.path),
+      )
+    ) {
+      transferToast("存在当前会话无法访问的文件引用，请先移除");
+      return;
+    }
+    const prompt = encodeFileReferenceMessage(
+      encodeAnnotationMessage(
+        message.text,
+        annotationDraft.annotations,
+        annotationDraft.browserElements,
+        annotationDraft.quotes,
+      ),
+      fileReferences,
     );
     const submittedScope = draftKeyRef.current;
     if (
+      annotationDrafts &&
       (annotationDraft.annotations.length ||
-        annotationDraft.browserElements.length) &&
-      (!submittedScope || !annotationDrafts?.submit(submittedScope, prompt))
+        annotationDraft.browserElements.length ||
+        annotationDraft.quotes.length ||
+        fileReferences.length) &&
+      (!submittedScope || !annotationDrafts.submit(submittedScope, prompt))
     )
       return;
     const rejected = () => {
@@ -952,14 +1281,27 @@ export function ChatInput({
     };
     let accepted: boolean | void;
     try {
-      const dispatch = running ? (steering ? onSteer : onEnqueue) : onSend;
+      const dispatch = running
+        ? (sendNow && sendNowReady) || steering
+          ? onSteer
+          : onEnqueue
+        : onSend;
       const attachments = images.length
         ? images.map((image) => image.block)
         : undefined;
+      // 立即发送和按钮入口一样，作为独立的一轮发出，不标「补充」。
+      const sendNowOption =
+        running && sendNow && sendNowReady
+          ? { sendNow: true as const }
+          : undefined;
       const send = () =>
-        message.skillReferences.length
+        message.skillReferences.length || sendNowOption || editorContext
           ? dispatch(prompt, attachments, {
-              skillReferences: message.skillReferences,
+              ...(editorContext ? { editorContext } : {}),
+              ...(message.skillReferences.length
+                ? { skillReferences: message.skillReferences }
+                : {}),
+              ...sendNowOption,
             })
           : attachments
             ? dispatch(prompt, attachments)
@@ -978,10 +1320,14 @@ export function ChatInput({
       return;
     }
     const sentSessionId = foregroundSession?.getState().activeSessionId ?? null;
+    editorSubmission.accepted();
     promptHistory?.setScope(activePath, sentSessionId ?? "__new__", agentKey);
     if (sentSessionId !== null || activePath === null) {
       promptHistory?.record(
-        promptWithEditableSkills(message.text, message.skillReferences),
+        writeFileReferenceDraft(
+          promptWithEditableSkills(message.text, message.skillReferences),
+          fileReferences,
+        ),
       );
     }
     historyIndexRef.current = null;
@@ -1008,7 +1354,12 @@ export function ChatInput({
       skillReferences.length
     ) {
       event.preventDefault();
-      setDraft(withSkillReferences(draftText, skillReferences.slice(0, -1)));
+      setDraft(
+        writeFileReferenceDraft(
+          withSkillReferences(draftText, skillReferences.slice(0, -1)),
+          fileReferences,
+        ),
+      );
       return;
     }
     if (
@@ -1115,12 +1466,16 @@ export function ChatInput({
               ? []
               : (foregroundSession?.getState().items ?? [])
                   .filter((item) => item.kind === "user")
-                  .map((item) =>
-                    promptWithEditableSkills(
-                      decodeAnnotationMessage(item.text)?.text ?? item.text,
-                      item.skillReferences,
-                    ),
-                  ),
+                  .map((item) => {
+                    const parsed = decodeAnnotationMessage(item.text);
+                    return writeFileReferenceDraft(
+                      promptWithEditableSkills(
+                        parsed?.text ?? item.text,
+                        item.skillReferences,
+                      ),
+                      parsed?.files ?? [],
+                    );
+                  }),
           ) ?? []);
     if (
       event.key === "ArrowUp" &&
@@ -1154,11 +1509,16 @@ export function ChatInput({
       return;
     }
     event.preventDefault();
-    submit();
+    submit(event.ctrlKey || event.metaKey);
   };
 
   const handleChange = (value: string, caret: number): void => {
-    setDraft(withSkillReferences(value, skillReferences));
+    setDraft(
+      writeFileReferenceDraft(
+        withSkillReferences(value, skillReferences),
+        fileReferences,
+      ),
+    );
     const before = value.slice(0, caret);
     // 行首 / 命令面板（顿号归一）；与 @ 提及互斥
     const slashTrigger = detectSlashTrigger(before);
@@ -1194,8 +1554,23 @@ export function ChatInput({
     /* 悬浮留白：不贴边贴底（ZCode dock px-4 pb-4：左右 16px、底部 16px）；
        relative 承载提及面板（弹在整卡上方，盖住消息流底部而不被卡片的
        overflow-hidden 裁掉） */
-    <div className="relative shrink-0" style={{ padding: "0 16px 16px" }}>
-      {slash !== null ? (
+    <div
+      data-chat-input=""
+      className="relative shrink-0"
+      style={compact ? undefined : { padding: "0 16px 16px" }}
+    >
+      {!compact && composerDecoration && (
+        <div
+          className={`composer-decoration pointer-events-none absolute inset-x-4 top-0 mx-auto transition-[max-width] duration-150 ease-out ${widthClass}`}
+        >
+          <div className="composer-decoration-slot">
+            <DecorationErrorBoundary>
+              {composerDecoration(textareaRef, running)}
+            </DecorationErrorBoundary>
+          </div>
+        </div>
+      )}
+      {!hideDetails && slash !== null ? (
         <div className="absolute inset-x-4 bottom-full mb-1 z-30">
           <div
             role="listbox"
@@ -1265,7 +1640,7 @@ export function ChatInput({
           </div>
         </div>
       ) : null}
-      {mention !== null ? (
+      {!hideDetails && mention !== null ? (
         <div className="absolute inset-x-4 bottom-full mb-1 z-30">
           <div
             role="listbox"
@@ -1274,7 +1649,10 @@ export function ChatInput({
           >
             {mentionOptions.length === 0 ? (
               <p className="px-4 py-3 text-ui-base text-ink-subtlest">
-                {filesReady || !fileCandidates || !activePath
+                {filesReady ||
+                fileCandidateGroups ||
+                !fileCandidates ||
+                !activePath
                   ? "没有匹配的文件或 skill"
                   : "正在读取文件列表…"}
               </p>
@@ -1315,27 +1693,121 @@ export function ChatInput({
         </div>
       ) : null}
       <div
+        ref={cardRef}
+        data-workspace-file-drop={!locked && !disabled && imagesLoaded && transferKind === null ? draftKey ?? "" : undefined}
+        data-file-drag-over={!disabled && fileDragMode ? (fileDragMode === "fusion" ? "" : "native") : undefined}
         onPaste={(event) => {
+          if (locked) {event.preventDefault();return;}
+          if (disabled) return;
           const files = Array.from(event.clipboardData.files);
-          if (!files.length) return;
+          const text = event.clipboardData.getData?.("text/plain") ?? "";
+          const couldBePath =
+            text && !/[\r\n]/.test(text) && isAbsolutePath(text);
+          const hasFiles =
+            files.length > 0 || event.clipboardData.types?.includes("Files");
+          if (!hasFiles && !(clipboard && (!text || couldBePath))) return;
           event.preventDefault();
-          void addImageFiles(files);
+          const scope = draftKeyRef.current;
+          const target = textareaRef.current;
+          void (async () => {
+            let data;
+            try {
+              data = await clipboard?.read();
+            } catch {
+              if (!files.length && !text)
+                transferToast("剪贴板暂不可用，请重试");
+            }
+            if (scope !== draftKeyRef.current) return;
+            const reference = data?.reference
+              ? parseWorkspaceFileReference(data.reference)
+              : null;
+            if (reference || data?.paths.length || hasFiles) {
+              await addTransfer({
+                references: reference ? [reference] : [],
+                paths: data?.paths,
+                files: reference || data?.paths.length ? [] : files,
+              });
+              return;
+            }
+            if (target && text && target === document.activeElement)
+              document.execCommand("insertText", false, text);
+          })();
         }}
         onDragOver={(event) => {
-          if (event.dataTransfer.types.includes("Files")) {
+          if (
+            !disabled &&
+            event.dataTransfer.types.some(
+              (type) => type === "Files" || type === WORKSPACE_FILE_MIME || type === "application/x-aaw-editor-quote",
+            )
+          ) {
             event.preventDefault();
-            event.dataTransfer.dropEffect = supportsImages ? "copy" : "none";
+            event.dataTransfer.dropEffect = "copy";
+            if (event.dataTransfer.types.includes(WORKSPACE_FILE_MIME))
+              setFileDragMode(event.currentTarget.hasAttribute("data-file-fusion") ? "fusion" : "native");
           }
         }}
-        onDrop={(event) => {
-          if (!event.dataTransfer.files.length) return;
-          event.preventDefault();
-          void addImageFiles(Array.from(event.dataTransfer.files));
+        onDragLeave={(event) => {
+          if (!(event.relatedTarget instanceof Node) ||
+              !event.currentTarget.contains(event.relatedTarget))
+            setFileDragMode(null);
         }}
-        className={`composer-card @container/composer mx-auto w-full overflow-hidden rounded-panel bg-surface transition-[max-width] duration-150 ease-out [--composer-inline-inset:calc(var(--spacing)*4.5_+_var(--ui-icon-unit)*2)] ${widthClass}`}
+        onDrop={(event) => {
+          if (locked) {event.preventDefault();return;}
+          setFileDragMode(null);
+          if (event.dataTransfer.types?.includes("application/x-aaw-editor-quote")) {
+            event.preventDefault();
+            event.stopPropagation();
+            if (!disabled && !editorSubmission.drop(event.dataTransfer.getData("application/x-aaw-editor-quote")))
+              setAttachmentError("无法引用该选区，请检查当前会话、文件权限与忽略规则");
+            return;
+          }
+          if (disabled) return;
+          const files = Array.from(event.dataTransfer.files);
+          const reference = parseWorkspaceFileReference(
+            event.dataTransfer.getData?.(WORKSPACE_FILE_MIME) ?? "",
+          );
+          if (!reference && !files.length) return;
+          event.preventDefault();
+          void addTransfer({ references: reference ? [reference] : [], files }, !!reference);
+        }}
+        className={
+          compact
+            ? "composer-compact relative [--composer-inline-inset:13px]"
+            : `composer-card relative @container/composer mx-auto w-full overflow-hidden rounded-composer bg-surface transition-[max-width] duration-150 ease-out [--composer-inline-inset:13px] ${widthClass}`
+        }
       >
-        {header}
-        {queue}
+        <div className="min-h-0 overflow-y-auto">
+          <div className={hideDetails ? "hidden" : "contents"}>
+            {header}
+            {queue}
+          </div>
+          <div className="contents" inert={locked}>
+        <div className={compact ? "contents" : "composer-reference-slot"} data-open={fileReferences.length > 0}>
+          {fileReferences.length > 0 && (
+            <div
+              data-file-references=""
+              className={compact ? "min-w-0" : "min-h-0 overflow-clip"}
+            >
+              <div className={compact ? "contents" : "px-3 pt-2"}>
+                <FileReferenceList
+                  files={fileReferences}
+                  project={activePath}
+                  remove={(item) =>
+                    setDraft((current) => {
+                      const parsed = readFileReferenceDraft(current);
+                      return writeFileReferenceDraft(
+                        parsed.text,
+                        parsed.files.filter(
+                          (file) => pathKey(file.path) !== pathKey(item.path),
+                        ),
+                      );
+                    })
+                  }
+                />
+              </div>
+            </div>
+          )}
+        </div>
         {imageSaveFailed && (
           <div role="alert">
             图片草稿未保存，关闭后可能丢失。{" "}
@@ -1358,6 +1830,17 @@ export function ChatInput({
           <p role="alert" className="px-3 pt-2 text-ui-caption text-danger-ink">
             {annotationError}
           </p>
+        )}
+        {draftKey && annotationDrafts && (
+          <ComposerReplyQuotes
+            key={`quotes-${draftKey}`}
+            quotes={annotationDraft.quotes}
+            onChange={(quotes) =>
+              annotationDrafts.putQuotes(draftKey, quotes)
+                ? null
+                : (annotationDrafts.getState().error ?? "引用未保存")
+            }
+          />
         )}
         <AnnotationSummary
           key={draftKey}
@@ -1405,7 +1888,7 @@ export function ChatInput({
               key={id}
               className="flex items-center justify-between gap-2 px-3 py-1 text-ui-caption text-ink-mute"
             >
-              <span>上次批注消息未确认完成，请先查看会话，避免重复执行</span>
+              <span>上次引用消息未确认完成，请先查看会话，避免重复执行</span>
               {entry.state === "uncertain" && (
                 <ActionButton
                   tone="ghost"
@@ -1433,6 +1916,7 @@ export function ChatInput({
           </div>
         ) : null}
         <ImageAttachments
+          compact={compact}
           images={images}
           onRemove={(index) =>
             setImagesByScope((current) => ({
@@ -1443,10 +1927,8 @@ export function ChatInput({
             }))
           }
         />
-        {loadingImage && (
-          <p className="px-3 pt-2 text-ui-caption text-ink-mute">
-            正在添加图片…
-          </p>
+        {transferKind === "attachment" && (
+          <p className="px-3 pt-2 text-ui-caption text-ink-mute">正在添加…</p>
         )}
         {(attachmentError || hasUnsupportedImages) && (
           <p role="alert" className="px-3 pt-2 text-ui-caption text-danger-ink">
@@ -1454,74 +1936,88 @@ export function ChatInput({
               "当前 Agent 不支持图片，请移除图片或切换到支持图片的 Agent"}
           </p>
         )}
+          </div>
+          {editorSubmission.controls}
+        </div>
         {/* 左侧内距对齐审批按钮的盾牌描边，包含按钮内距和 SVG 留白。 */}
         <div
-          className={`px-[var(--composer-inline-inset)] pb-0 pt-3 ${
-            usesSkillReferences || hasSkillReferences ? "relative flex" : ""
-          }`}
+          data-composer-core=""
+          className="composer-editor relative flex min-w-0 ps-[var(--composer-inline-inset)] pe-0.5 pt-3 [--composer-line-height:max(20px,calc(var(--ui-font-size)*1.35))]"
         >
-          <SkillReferenceTokens
+          {!hideDetails && <SkillReferenceTokens
             references={skillReferences}
             railRef={skillRailRef}
             target={sendTarget}
-          />
+          />}
+          {locked && preview && (
+            <div data-composer-preview="" ref={previewRef}
+              className={composerFieldClass + " relative min-h-10 max-h-60 w-full overflow-y-auto whitespace-pre-wrap wrap-anywhere leading-[var(--composer-line-height)]"}
+              style={hasSkillReferences && skillRailWidth > 0 ? {textIndent: "calc("+skillRailWidth+"px + var(--spacing) * 2)"} : undefined}
+              onScroll={({currentTarget:v})=>{followPreview.current=v.scrollHeight-v.scrollTop-v.clientHeight<24;}}
+            >{preview.before}<span className="text-ink-mute">{preview.temporary}</span>{preview.after}</div>
+          )}
           <textarea
             ref={textareaRef}
+            hidden={locked && !!preview}
             value={draftText}
+            readOnly={locked}
             onChange={(event) => {
+              if (locked) return;
               handleChange(
                 event.target.value,
                 event.target.selectionStart ?? 0,
               );
             }}
-            onKeyDown={handleKeyDown}
+            onKeyDown={locked ? undefined : handleKeyDown}
             onScroll={(event) => {
+              // Edge 用 Ctrl+Home 回到首行后可能仍保留 1px 滚动偏移。
+              const scrolled = event.currentTarget.scrollTop > 1;
+              event.currentTarget.toggleAttribute("data-scrolled", scrolled);
               if (skillRailRef.current) {
-                skillRailRef.current.style.visibility =
-                  event.currentTarget.scrollTop > 0 ? "hidden" : "";
+                skillRailRef.current.style.visibility = scrolled ? "hidden" : "";
               }
             }}
             aria-label="消息输入框"
             aria-autocomplete="list"
-            aria-expanded={mention !== null}
+            aria-expanded={!hideDetails && mention !== null}
             disabled={disabled}
             placeholder={
-              sendTarget?.placeholder ? sendTarget.placeholder : isAgentRunning
+              compact ? "输入消息…" : sendTarget?.placeholder ? sendTarget.placeholder : isAgentRunning
                 ? steering
                   ? "输入补充内容…"
                   : "agent 正在处理，输入内容 Enter 加入队列…"
-                : "输入消息，Enter 发送，Shift+Enter 换行，/ 命令，@ 引用"
+                : placeholder
             }
             rows={1}
             style={
-              hasSkillReferences && skillRailWidth > 0
+              !hideDetails && hasSkillReferences && skillRailWidth > 0
                 ? {
                     textIndent: `calc(${skillRailWidth}px + var(--spacing) * 2)`,
                   }
                 : undefined
             }
-            className={`${composerFieldClass} max-h-40 min-h-[2.5rem] resize-none overflow-y-auto rounded-control leading-5 disabled:cursor-not-allowed disabled:opacity-60 ${usesSkillReferences || hasSkillReferences ? "min-w-0 flex-1" : "w-full"}`}
+            className={`${composerFieldClass} min-h-10 w-full resize-none overflow-y-auto rounded-control leading-[var(--composer-line-height)] placeholder:relative placeholder:start-[3px] placeholder:top-0.5 disabled:cursor-not-allowed disabled:opacity-60`}
           />
         </div>
-        {/* 下行：左=AAW 审批策略；右=模型 + 上下文圆环 + 发送/停止
-            （ZCode 式：无分隔横线；工具栏行 items-end + 壳 p-3：与编辑器间距 12px、
-            底距 12px，ChatPromptEditor.tsx:440-443） */}
-        <div className="mt-3 flex items-end gap-1.5 ps-3 pe-[var(--composer-inline-inset)] pb-3">
+        {/* 底栏单独占一行，正文滚动时操作按钮保持在卡片底部。 */}
+        <div data-composer-core="" className="mt-3 flex items-end justify-end gap-1.5 px-[9px] pb-[9px]">
+          {!compact && <>
           <StatusChipMenu
             title={`审批默认模式：客户端对权限请求的缺省应答（当前「${policyLabelOf(approvalPolicy)}」）`}
             menuLabel="审批默认模式"
             warning={approvalPolicy === "auto-allow"}
+            // 很窄时只留图标，把地方让给模型名；悬停提示里有当前模式。
             label={
-              <>
-                <span aria-hidden="true">
-                  {approvalPolicy === "auto-allow" ? (
-                    <ShieldAlertIcon className="ui-icon-16" />
-                  ) : (
-                    <HandIcon className="ui-icon-16" strokeWidth={2} />
-                  )}
-                </span>
+              <span className="hidden @[420px]/composer:inline">
                 {policyLabelOf(approvalPolicy)}
-              </>
+              </span>
+            }
+            leadingIcon={
+              approvalPolicy === "auto-allow" ? (
+                <ShieldAlertIcon className="ui-icon-16" />
+              ) : (
+                <HandIcon className="ui-icon-16" strokeWidth={2} />
+              )
             }
             entries={approvalModeOptions.map((option) => {
               const warning = option.value === "auto-allow";
@@ -1529,7 +2025,7 @@ export function ChatInput({
                 id: option.value,
                 label: warning ? "自动放行" : "每次询问",
                 description: warning
-                  ? "自动批准可放行的请求，其余仍询问。"
+                  ? "自动批准可放行的请求，其余仍询问。工具可能访问项目外文件。"
                   : "收到权限请求时，由你确认。",
                 icon: warning ? <ShieldAlertIcon /> : <HandIcon strokeWidth={2} />,
                 warning,
@@ -1539,10 +2035,49 @@ export function ChatInput({
               };
             })}
           />
+          {approvalNote && approvalPolicy === "ask" && (
+            <span className="flex self-center">
+              <HelpHint label={policyLabelOf(approvalPolicy)} description={approvalNote} />
+            </span>
+          )}
           <span aria-hidden={true} className="flex-1" />
-          <InputStatusRight />
+          </>}
+          <div className="contents" inert={locked}>
+            {compact ? <ModelTag /> : <InputStatusRight />}
+          </div>
           {/* 按钮形态（评审确认）：运行中「有草稿=发送（入队），无草稿=停止」；
               空闲时恒为发送。Esc 仍可全局停止（SessionView）。 */}
+          {ComposerAction && (
+            <ComposerAction key={imageScope} field={{
+              get input(){return textareaRef.current},
+              draft:imageScope, project:activePath??undefined, text:draftText, disabled:!!disabled,
+              lock:setLocked, preview:setPreview,
+              checkpoint:(value)=> {
+                const next=writeFileReferenceDraft(withSkillReferences(value,skillReferences),fileReferences);
+                draftTextRef.current=next;
+                setDraft(next);
+              },
+              background:(value,expected)=>{
+                const target=draftTarget.key;
+                if (!target) return;
+                const serialize=(text:string)=>writeFileReferenceDraft(withSkillReferences(text,skillReferences),fileReferences);
+                const prior=draftTarget.prefix+serialize(expected);
+                if(readDraft(target)!==prior) return;
+                const next=(draftTarget.prefix && !prior.endsWith("\n\n") && !expected ? draftTarget.prefix+"\n\n" : draftTarget.prefix)+serialize(value);
+                if(draftKeyRef.current===target){
+                  if(draftTextRef.current!==prior)return;
+                  setDraft(next);
+                }
+                writeDraft(target,next);
+              },
+              commit:(value,caret)=>{
+                setDraft(writeFileReferenceDraft(withSkillReferences(value,skillReferences),fileReferences));
+                requestAnimationFrame(()=>{if(draftKeyRef.current===draftKey && textareaRef.current?.value===value && !textareaRef.current.readOnly){
+                  textareaRef.current?.focus();textareaRef.current?.setSelectionRange(caret,caret)
+                }})
+              }
+            }}/>
+          )}
           {running && !hasContent ? (
             /* 停止：ZCode variant=secondary 次级钮（raised 即 zai secondary
                #363636 同档），非圆形危险钮；Esc 提示挂在自绘 tooltip 上 */
@@ -1557,7 +2092,7 @@ export function ChatInput({
               <IconButton
                 type="button"
                 onClick={onCancel}
-                disabled={!steering && turnState === "cancelling"}
+                disabled={locked || (!steering && turnState === "cancelling")}
                 aria-label={
                   !steering && turnState === "cancelling" ? "正在取消" : "停止"
                 }
@@ -1577,16 +2112,11 @@ export function ChatInput({
               <IconButton
                 type="button"
                 ref={sendButtonRef}
-                onClick={submit}
-                disabled={
-                  disabled ||
-                  sendDisabled ||
-                  steerDisabled ||
-                  !hasContent ||
-                  hasUnsupportedImages
-                }
+                onClick={() => submit()}
+                disabled={sendBlocked || transferKind !== null || editorSubmission.busy}
+                aria-busy={transferKind !== null || editorSubmission.busy || undefined}
                 aria-label={running && !steering ? "加入队列" : "发送"}
-                className={`flex shrink-0 items-center justify-center transition-colors disabled:pointer-events-none disabled:opacity-50 ${onSendWithMotion && !running && !sendTarget ? "rounded-pill bg-conversation-send text-conversation-send-ink" : "rounded-control bg-brand text-foreground-inverse hover:bg-brand/80"}`}
+                className={`flex shrink-0 items-center justify-center transition-colors disabled:pointer-events-none ${transferKind === "reference" && !sendBlocked ? "disabled:opacity-100!" : "disabled:opacity-50"} ${onSendWithMotion && !running && !sendTarget ? "rounded-pill bg-conversation-send text-conversation-send-ink" : "rounded-control bg-brand text-foreground-inverse hover:bg-brand/80"}`}
               >
                 <ArrowUpIcon className="ui-icon-16" />
               </IconButton>

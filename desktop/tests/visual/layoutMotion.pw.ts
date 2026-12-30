@@ -173,16 +173,32 @@ test("新标签页入口在窄栏换肤时保留焦点和完整标签，仍可�
       .locator("svg")
       .evaluate((el) => parseFloat(getComputedStyle(el).width));
     expect(icon).toBeCloseTo((24 * px) / 14, 1);
+    expect(await panel.evaluate((el) => el.clientWidth)).toBeGreaterThan(0);
     for (const locator of [file, title, description, panel])
       expect(
         await locator.evaluate((el) => el.scrollWidth <= el.clientWidth),
       ).toBe(true);
   }
   await file.press("Enter");
-  await expect(panel.getByRole("tab", { name: /^文件/ })).toHaveAttribute(
-    "aria-selected",
-    "true",
-  );
+  const fileTab = panel.getByRole("tab", { name: /^文件/ });
+  await expect(fileTab).toHaveAttribute("aria-selected", "true");
+  await expect(fileTab).toHaveCSS("background-color", "rgb(241, 241, 244)");
+  const glass = page.getByRole("switch", { name: "玻璃效果", exact: true });
+  for (const glassEnabled of [false, true]) {
+    if ((await glass.isChecked()) !== glassEnabled) await glass.press("Space");
+    for (const [theme, fill] of [
+      ["暖白", "rgb(241, 241, 244)"],
+      ["暗夜", "rgba(255, 255, 255, 0.1)"],
+    ] as const) {
+      await page.getByRole("button", { name: theme, exact: true }).click();
+      await expect(fileTab).toHaveCSS("background-color", fill);
+      const tabFill = await color(fileTab, "background-color");
+      const background = blend(tabFill, await color(fileTab, "--color-base"));
+      expect(
+        ratio(await color(fileTab, "color"), background),
+      ).toBeGreaterThanOrEqual(4.5);
+    }
+  }
   await expect(
     panel.getByRole("treeitem", { name: "README.md" }),
   ).toBeVisible();
@@ -496,7 +512,29 @@ test("大纲跳转、目录展开和标题焦点在切换主题及字号后保�
   }
 });
 
-test("Markdown 源码编辑器随主题和字号原位更新，草稿、选区和焦点保留", async ({
+test("Markdown 统计固定在预览底部，正文滚动时总数保持可见", async ({
+  page,
+}) => {
+  await page.setViewportSize({ width: 1560, height: 740 });
+  await page.goto("/tests/visual/layoutMotionFixture.html?markdown-statistics");
+  await page.getByRole("button", { name: "打开文件栏" }).click();
+  await page.getByRole("treeitem", { name: "README.md" }).click();
+  const stats = page.getByText("97 行 · 102 字", { exact: true });
+  const body = page.getByRole("region", { name: "Markdown 正文" });
+  await expect(stats).toBeVisible();
+  const before = await stats.boundingBox();
+  await body.evaluate((element) => {
+    element.scrollTop = element.scrollHeight;
+  });
+  await expect
+    .poll(() => body.evaluate((element) => element.scrollTop))
+    .toBeGreaterThan(100);
+  expect(await stats.boundingBox()).toEqual(before);
+  await page.setViewportSize({ width: 1180, height: 740 });
+  await expect(stats).toBeVisible();
+});
+
+test("Markdown 源码编辑器切换主题和界面字号时保留独立字号，草稿、选区和焦点保留", async ({
   page,
   context,
 }) => {
@@ -529,7 +567,7 @@ test("Markdown 源码编辑器随主题和字号原位更新，草稿、选区�
     await page.getByRole("button", { name: theme, exact: true }).click();
     await font.fill(String(px));
     await font.press("Enter");
-    await expect(editor).toHaveCSS("font-size", px + "px");
+    await expect(editor).toHaveCSS("font-size", "14px");
     await expect(editor).toBeFocused();
     await expect(editor).toContainText("草稿");
     expect(await editor.evaluate(() => window.getSelection()?.toString())).toBe(
@@ -547,30 +585,44 @@ test("Markdown 源码编辑器随主题和字号原位更新，草稿、选区�
   }
 });
 
-async function widthTransition(locator: Locator, trigger: () => Promise<void>) {
-  const before = await locator.evaluate(
-    (node) => node.getBoundingClientRect().width,
+/**
+ * 点击按钮后宽度应以动画过渡，而不是一步跳到终点。点击与取样在页面内一次完成：
+ * 跨进程往返的延迟在慢机器上可能超过动画时长，逐帧取样会错过中间帧。
+ * 过渡开始后把正在运行的动画暂停在各自一半处取样，再播完量终点。
+ */
+async function widthTransition(locator: Locator, button: Locator) {
+  const target = await locator.elementHandle();
+  const control = await button.elementHandle();
+  const { before, during, after } = await locator.page().evaluate(
+    async ([node, trigger]) => {
+      const width = () => node.getBoundingClientRect().width;
+      const frame = () =>
+        new Promise<void>((resolve) => requestAnimationFrame(() => resolve()));
+      const before = width();
+      (trigger as HTMLElement).click();
+      await frame();
+      const running = document
+        .getAnimations()
+        .filter((animation) =>
+          animation.playState === "running" &&
+          Number.isFinite(animation.effect?.getComputedTiming().endTime),
+        );
+      for (const animation of running) {
+        const timing = animation.effect!.getComputedTiming();
+        animation.pause();
+        animation.currentTime =
+          Number(timing.delay ?? 0) + Number(timing.duration ?? 0) / 2;
+      }
+      const during = width();
+      for (const animation of running) animation.finish();
+      await frame();
+      return { before, during, after: width() };
+    },
+    [target, control] as const,
   );
-  await trigger();
-  const widths = await locator.evaluate(async (node) => {
-    const values: number[] = [];
-    for (let frame = 0; frame < 18; frame++) {
-      await new Promise<void>((resolve) =>
-        requestAnimationFrame(() => resolve()),
-      );
-      values.push(node.getBoundingClientRect().width);
-    }
-    return values;
-  });
-  const after = widths.at(-1)!;
   expect(Math.abs(before - after)).toBeGreaterThan(50);
-  expect(
-    widths.some(
-      (width) =>
-        width > Math.min(before, after) + 10 &&
-        width < Math.max(before, after) - 10,
-    ),
-  ).toBe(true);
+  expect(during).toBeGreaterThan(Math.min(before, after) + 10);
+  expect(during).toBeLessThan(Math.max(before, after) - 10);
 }
 
 test("layout edges move continuously, with the chat draft preserved through complete view", async ({
@@ -597,27 +649,19 @@ test("layout edges move continuously, with the chat draft preserved through comp
   expect(statusFades).toBe(true);
   await expect(page.locator(".session-status-panel")).toBeVisible();
   await expect(page.locator(".session-status-panel")).toHaveCSS("opacity", "1");
-  await widthTransition(main, () => nav.click());
+  await widthTransition(main, nav);
   const reservation = page.locator(".workbench-right-reservation");
   await open.click();
   await expect(page.locator("[data-panel-slide]")).toHaveCount(0);
   const preview = page.getByLabel("预览区");
-  await widthTransition(preview, () =>
-    page.getByRole("button", { name: "收起目录" }).click(),
-  );
-  await widthTransition(preview, () =>
-    page.getByRole("button", { name: "展开目录" }).click(),
-  );
-  await widthTransition(reservation, () =>
-    page.getByRole("button", { name: "进入完整视图" }).click(),
-  );
+  await widthTransition(preview, page.getByRole("button", { name: "收起目录" }));
+  await widthTransition(preview, page.getByRole("button", { name: "展开目录" }));
+  await widthTransition(reservation, page.getByRole("button", { name: "进入完整视图" }));
   await expect(page.getByTestId("full-view-host")).toHaveAttribute(
     "data-side-pane-full-view-host",
     "floating",
   );
-  await widthTransition(reservation, () =>
-    page.getByRole("button", { name: "退出完整视图" }).click(),
-  );
+  await widthTransition(reservation, page.getByRole("button", { name: "退出全屏视图" }));
   await expect(page.getByRole("textbox", { name: "草稿" })).toHaveValue(
     "保留草稿",
   );
@@ -625,6 +669,309 @@ test("layout edges move continuously, with the chat draft preserved through comp
   await expect(
     page.getByRole("complementary", { name: "项目右侧工具栏" }),
   ).toBeHidden();
+});
+
+test("全屏浮窗居中、自由拖动并原位展开，最小化恢复和外部点击保留草稿", async ({ page }) => {
+  await page.emulateMedia({ reducedMotion: "reduce" });
+  await page.setViewportSize({ width: 1440, height: 820 });
+  await page.goto("/tests/visual/layoutMotionFixture.html?floating-chat");
+  await page.getByRole("button", { name: "打开文件栏" }).click();
+  await page.getByRole("button", { name: "进入完整视图" }).click();
+  const host = page.getByTestId("full-view-host");
+  const slot = page.locator("[data-side-pane-content-slot]");
+  const header = page.getByTestId("full-view-header");
+  const draft = page.getByRole("textbox", { name: "草稿" });
+  const minimize = page.getByRole("button", { name: "最小化聊天" });
+  const midpoint = (box: { x: number; width: number }) => box.x + box.width / 2;
+  const bottom = (box: { y: number; height: number }) => box.y + box.height;
+  const expectCentered = async () => {
+    await expect(host).toHaveAttribute("data-floating", "collapsed");
+    await expect.poll(async () => Math.abs(midpoint((await host.boundingBox())!) - midpoint((await slot.boundingBox())!))).toBeLessThan(1);
+  };
+  await expectCentered();
+  await expect(header).toBeHidden();
+  await draft.hover();
+  await expect(header).toBeVisible();
+  await header.hover();
+  await expect(minimize).toBeVisible();
+  await page.mouse.move(2, 2);
+  await expect(header).toBeHidden();
+  await draft.hover();
+  await expect(header).toContainText("验收会话");
+  await expect(header.getByRole("status", { name: "处理中" })).toBeVisible();
+  await expect(page.locator(".session-status-mini")).toHaveCount(0);
+  const initial = (await host.boundingBox())!;
+  const grip = (await header.boundingBox())!;
+  await page.mouse.move(grip.x + 130, grip.y + 18);
+  await page.mouse.down();
+  await page.mouse.move(grip.x + 217, grip.y - 25, { steps: 5 });
+  await page.mouse.up();
+  const moved = (await host.boundingBox())!;
+  expect(moved.x - initial.x).toBeCloseTo(87, 0);
+  expect(moved.y - initial.y).toBeCloseTo(-43, 0);
+  await draft.click();
+  await expect(host).toHaveAttribute("data-floating", "expanded");
+  await page.mouse.move(2, 2);
+  await draft.press("Control+a");
+  await page.keyboard.insertText("输入框节点保持原位");
+  await expect(minimize).toBeVisible();
+  await expect(host).toHaveAttribute("data-floating", "expanded");
+  const expanded = (await host.boundingBox())!;
+  expect(bottom(expanded)).toBeCloseTo(bottom(moved), 0);
+  expect(expanded.y).toBeLessThan(moved.y);
+  await minimize.click();
+  const bubble = page.getByRole("button", { name: "恢复聊天" });
+  await expect(bubble).toBeFocused();
+  const minimized = (await bubble.boundingBox())!;
+  const area = (await slot.boundingBox())!;
+  expect(area.x + area.width - minimized.x - minimized.width).toBeCloseTo(16, 0);
+  expect(bottom(area) - bottom(minimized)).toBeCloseTo(16, 0);
+  await bubble.press("Enter");
+  await expect(host).toHaveAttribute("data-floating", "expanded");
+  await expect(minimize).toBeFocused();
+  expect((await host.boundingBox())!.x).toBeCloseTo(expanded.x, 0);
+  await expect(draft).toHaveValue("输入框节点保持原位");
+
+  await page.getByRole("button", { name: "切换会话", exact: true }).click();
+  await expectCentered();
+  await draft.hover();
+  await expect(header).toContainText("第二个会话");
+  await draft.click();
+  await page.getByRole("button", { name: "聊天菜单" }).click();
+  await page.getByRole("button", { name: "使用菜单选项" }).click();
+  await expect(host).toHaveAttribute("data-floating", "expanded");
+  await page.mouse.click(area.x + 6, area.y + 20);
+  await expect(host).toHaveAttribute("data-floating", "collapsed");
+  await expect(header).toBeHidden();
+  await draft.press("End");
+  await expect(host).toHaveAttribute("data-floating", "collapsed");
+  await expect(header).toBeHidden();
+  await page.getByRole("button", { name: "退出全屏视图" }).click();
+  await expect(page.locator(".session-status-mini")).toBeVisible();
+  await expect(draft).toHaveValue("输入框节点保持原位");
+});
+
+test("全屏浮窗正文滚动条贴近右边框，发送按钮留在下方，展开保留草稿", async ({ page }) => {
+  await page.emulateMedia({ reducedMotion: "reduce" });
+  await page.setViewportSize({ width: 1440, height: 820 });
+  await page.goto("/tests/visual/sessionStatusOverlayFixture.html?right-panel&floating-chat");
+
+  const host = page.getByTestId("full-view-host");
+  const composer = host.locator("[data-chat-input]");
+  const input = composer.getByRole("textbox", { name: "消息输入框" });
+  const send = composer.getByRole("button", { name: "发送" });
+  await expect(host).toHaveAttribute("data-floating", "collapsed");
+  await expect(input).toHaveAttribute("placeholder", "输入消息…");
+  const checkLayout = async () => {
+    const field = (await input.boundingBox())!;
+    const button = (await send.boundingBox())!;
+    const box = (await host.boundingBox())!;
+    const rightInset = box.x + box.width - (field.x + field.width);
+    expect(rightInset).toBeGreaterThanOrEqual(1);
+    expect(rightInset).toBeLessThanOrEqual(3);
+    expect(field.y + field.height).toBeLessThan(button.y);
+    await expect(send).toBeInViewport({ ratio: 1 });
+  };
+  await checkLayout();
+  await input.click();
+  await expect(host).toHaveAttribute("data-floating", "expanded");
+  const draft = "浮窗草稿\n".repeat(50);
+  await page.keyboard.insertText(draft);
+  await input.press("Control+End");
+  await expect.poll(() => input.evaluate(el => el.scrollTop)).toBeGreaterThan(0);
+  await checkLayout();
+  await page.mouse.click(4, 200);
+  await expect(host).toHaveAttribute("data-floating", "collapsed");
+  await checkLayout();
+  await expect(host.getByRole("button", { name: /内容宽度/ })).toHaveCount(0);
+
+  const exit = page.getByRole("button", { name: "退出全屏视图" });
+  await expect(exit).toHaveText("退出全屏视图");
+  await exit.click();
+  await expect(input).toHaveValue(draft);
+  await expect(host.getByRole("button", { name: /内容宽度/ })).toBeVisible();
+});
+
+test("全屏浮窗在底栏切换模型，收起和展开时都保持当前状态", async ({ page }) => {
+  await page.emulateMedia({ reducedMotion: "reduce" });
+  await page.goto("/tests/visual/sessionStatusOverlayFixture.html?right-panel&floating-chat&composer-selection");
+  const host = page.getByTestId("full-view-host");
+  const model = host.getByRole("button", { name: "模型选择" });
+  const input = host.getByRole("textbox", { name: "消息输入框" });
+  const menu = page.getByRole("dialog", { name: "模型选择" });
+  await expect(model).toHaveText("快速模型");
+  expect((await model.boundingBox())!.y).toBeGreaterThan(await input.evaluate(el => el.getBoundingClientRect().bottom));
+  await model.click();
+  await menu.getByRole("option", { name: "审核模型" }).click();
+  await expect(model).toHaveText("审核模型");
+  await expect(host).toHaveAttribute("data-floating", "collapsed");
+  await input.click();
+  await page.keyboard.insertText("保留草稿");
+  await model.click();
+  await menu.getByRole("option", { name: "快速模型" }).click();
+  await expect(model).toHaveText("快速模型");
+  await expect(host).toHaveAttribute("data-floating", "expanded");
+  await expect(input).toHaveValue("保留草稿");
+});
+
+test("全屏浮窗的语音输入位于模型和发送之间，确认后回填当前草稿", async ({ page }) => {
+  await page.emulateMedia({ reducedMotion: "reduce" });
+  await page.goto("/tests/visual/sessionStatusOverlayFixture.html?right-panel&floating-chat&composer-selection&voice-input");
+  const host = page.getByTestId("full-view-host");
+  const input = host.getByRole("textbox", { name: "消息输入框" });
+  const mic = host.getByRole("button", { name: "语音输入" });
+  const model = host.getByRole("button", { name: "模型选择" });
+  const send = host.getByRole("button", { name: "发送", exact: true });
+  await expect(mic).toBeInViewport({ ratio: 1 });
+  const button = (await mic.boundingBox())!;
+  expect(await model.evaluate(el => el.getBoundingClientRect().right)).toBeLessThanOrEqual(button.x);
+  expect(button.x + button.width).toBeLessThanOrEqual((await send.boundingBox())!.x);
+  await mic.click();
+  await expect(host.getByText("听写预览")).toBeVisible();
+  await expect(host.locator(".voice-fog")).toBeVisible();
+  await expect(host).toHaveAttribute("data-floating", "collapsed");
+  await host.getByRole("button", { name: "确认听写" }).click();
+  await expect(input).toHaveValue("听写内容");
+  await expect(host.locator(".voice-fog")).toBeHidden();
+  await input.click();
+  await expect(host).toHaveAttribute("data-floating", "expanded");
+  await expect(mic).toBeEnabled();
+  await expect(send).toBeEnabled();
+});
+
+test("全屏浮窗收起长稿时，上边框和两侧圆角不被正文遮住", async ({ page }) => {
+  await page.emulateMedia({ reducedMotion: "reduce" });
+  await page.goto("/tests/visual/sessionStatusOverlayFixture.html?right-panel&floating-chat");
+  const host = page.getByTestId("full-view-host");
+  const input = host.getByRole("textbox", { name: "消息输入框" });
+  await input.click();
+  await page.keyboard.insertText("保留上边框和圆角\n".repeat(50));
+  await page.mouse.click(4, 200);
+  await expect(host).toHaveAttribute("data-floating", "collapsed");
+  await expect(host).toHaveCSS("height", "336px");
+  const drawer = host.getByTestId("full-view-drawer");
+  const uncovered = await drawer.evaluate(el => {
+    const { left, right, top } = el.getBoundingClientRect();
+    const at = (x: number, y: number) => document.elementFromPoint(x, y);
+    return {
+      border: at((left + right) / 2, top) === el,
+      left: at(left + 2, top + 2) === el.parentElement,
+      right: at(right - 2, top + 2) === el.parentElement,
+    };
+  });
+  expect(uncovered).toEqual({ border: true, left: true, right: true });
+});
+
+test("全屏浮窗收起和展开保留长草稿的高度、选区与滚动位置", async ({ page }) => {
+  await page.emulateMedia({ reducedMotion: "reduce" });
+  await page.setViewportSize({ width: 1280, height: 800 });
+  await page.goto("/tests/visual/sessionStatusOverlayFixture.html?right-panel&floating-chat");
+  const host = page.getByTestId("full-view-host");
+  const header = host.getByTestId("full-view-header");
+  const input = host.getByRole("textbox", { name: "消息输入框" });
+  const card = host.locator("[data-chat-input]");
+  const bottom = () => input.evaluate(el => el.getBoundingClientRect().bottom);
+  await page.getByRole("button", { name: "退出全屏视图" }).click();
+  await expect(host).toHaveAttribute("data-side-pane-full-view-host", "normal");
+  await input.click();
+  const draft = "长草稿内容\n".repeat(50);
+  await page.keyboard.insertText(draft);
+  await page.getByRole("button", { name: "进入完整视图" }).click();
+  await expect(host).toHaveAttribute("data-floating", "collapsed");
+  await expect(card).toHaveCSS("height", "336px");
+  await expect(header).toBeHidden();
+  const edge = await bottom();
+  await input.hover();
+  await expect(header).toHaveCSS("height", "46px");
+  await input.click();
+  await expect(host).toHaveCSS("height", "636px");
+  expect(await bottom()).toBeCloseTo(edge, 0);
+  await input.press("Control+End");
+  await input.press("Shift+ArrowUp");
+  const selection = () => input.evaluate((el: HTMLTextAreaElement) => ({
+    start: el.selectionStart, end: el.selectionEnd, scroll: el.scrollTop,
+  }));
+  await expect.poll(async () => (await selection()).scroll).toBeGreaterThan(0);
+  const before = await selection();
+  expect(before.start).toBeLessThan(before.end);
+  await page.mouse.move(4, 200);
+  await expect(input).toBeFocused();
+  await expect(host).toHaveAttribute("data-floating", "expanded");
+  await page.mouse.click(4, 200);
+  await expect(host).toHaveAttribute("data-floating", "collapsed");
+  await expect(card).toHaveCSS("height", "336px");
+  await expect(input).toHaveValue(draft);
+  expect(await selection()).toEqual(before);
+  expect(await bottom()).toBeCloseTo(edge, 0);
+});
+
+test("小浮窗优先保留消息阅读空间，极小时仍可编辑和发送", async ({ page }) => {
+  await page.emulateMedia({ reducedMotion: "reduce" });
+  await page.setViewportSize({ width: 1100, height: 500 });
+  await page.goto("/tests/visual/sessionStatusOverlayFixture.html?right-panel&floating-chat");
+  const host = page.getByTestId("full-view-host");
+  const input = host.getByRole("textbox", { name: "消息输入框" });
+  const send = host.getByRole("button", { name: "发送", exact: true });
+  await input.click();
+  await page.keyboard.insertText("内容\n".repeat(50));
+  const messages = host.locator("[data-session-messages]");
+  await expect.poll(async () => (await messages.boundingBox())!.height).toBeGreaterThanOrEqual(160);
+  for (const height of [500, 300, 800]) {
+    await page.setViewportSize({ width: 1100, height });
+    await expect(send).toBeInViewport({ ratio: 1 });
+    await expect(input).toBeInViewport({ ratio: 1 });
+    await expect(input).toBeEditable();
+  }
+  await expect(host.locator("[data-chat-input]")).toHaveCSS("height", "336px");
+});
+
+test("全屏浮窗只向上改变高度，展开和收起时输入栏位置固定", async ({ page }) => {
+  await page.emulateMedia({ reducedMotion: "no-preference" });
+  await page.setViewportSize({ width: 1440, height: 820 });
+  await page.goto("/tests/visual/sessionStatusOverlayFixture.html?right-panel&floating-chat");
+  const host = page.getByTestId("full-view-host");
+  await expect(host).toHaveAttribute("data-floating", "collapsed");
+  await expect(host.getByRole("textbox", { name: "消息输入框" })).toBeVisible();
+
+  for (const expanded of [true, false]) {
+    const samples = await host.evaluate(async (element, expand) => {
+      const input = element.querySelector("textarea")!;
+      const frame = () => new Promise<void>((resolve) => requestAnimationFrame(() => resolve()));
+      const read = () => {
+        const box = element.getBoundingClientRect();
+        const field = input.getBoundingClientRect();
+        return { height: box.height, bottom: box.bottom, x: field.x, y: field.y, width: field.width };
+      };
+      const before = read();
+      if (expand) input.click();
+      else document.body.dispatchEvent(new PointerEvent("pointerdown", { bubbles: true }));
+
+      let animation: Animation | undefined;
+      for (let index = 0; index < 20 && !animation; index++) {
+        await frame();
+        animation = element.getAnimations().find((candidate) =>
+          candidate.effect instanceof KeyframeEffect &&
+            candidate.effect.getKeyframes().some((key) => "height" in key),
+        );
+      }
+      if (!animation) throw new Error("浮窗高度没有开始过渡");
+      animation.pause();
+      animation.currentTime = Number(animation.effect!.getComputedTiming().duration) / 2;
+      const halfway = read();
+      animation.finish();
+      await frame();
+      return { before, halfway, after: read() };
+    }, expanded);
+
+    const { before, halfway, after } = samples;
+    expect(expanded ? after.height - before.height : before.height - after.height).toBeGreaterThan(60);
+    expect(halfway.height).toBeGreaterThan(Math.min(before.height, after.height) + 5);
+    expect(halfway.height).toBeLessThan(Math.max(before.height, after.height) - 5);
+    for (const key of ["bottom", "x", "y", "width"] as const) {
+      expect(halfway[key]).toBeCloseTo(before[key], 0);
+      expect(after[key]).toBeCloseTo(before[key], 0);
+    }
+  }
 });
 
 test("narrow panel uses a slide without reserving width, and reduced motion switches immediately", async ({
@@ -703,10 +1050,8 @@ test("the gear focuses the shared tree placement preference and both folder view
   await expect(
     preview.getByRole("heading", { name: "文件视图示例" }),
   ).toBeVisible();
-  await widthTransition(preview, () => collapse.click());
-  await widthTransition(preview, () =>
-    page.getByRole("button", { name: "展开目录" }).click(),
-  );
+  await widthTransition(preview, collapse);
+  await widthTransition(preview, page.getByRole("button", { name: "展开目录" }));
 
   await page.getByRole("button", { name: "打开目录标签" }).click();
   await expect(tree.getByRole("treeitem", { name: "README.md" })).toBeVisible();
@@ -870,7 +1215,14 @@ test("file find floats above the document and keeps the query when switching to 
   await page.getByRole("button", { name: "打开文件栏" }).click();
   await page.getByRole("treeitem", { name: "README.md" }).click();
   const title = page.getByRole("heading", { name: "文件视图示例" });
-  const originalBox = await title.boundingBox();
+  await expect(title).toBeVisible();
+  let originalBox: Awaited<ReturnType<typeof title.boundingBox>> = null;
+  await expect
+    .poll(async () => {
+      originalBox = await title.boundingBox();
+      return originalBox;
+    })
+    .not.toBeNull();
   await page.getByRole("button", { name: "搜索文件" }).click();
   const find = page.getByRole("dialog", { name: "文件查找" });
   const query = find.getByRole("textbox", { name: "搜索当前文件" });
@@ -878,7 +1230,7 @@ test("file find floats above the document and keeps the query when switching to 
   await expect(query).toBeFocused();
   await expect(query).toHaveCSS("box-shadow", "none");
   await expect(query).toHaveCSS("outline-style", "none");
-  expect(await title.boundingBox()).toEqual(originalBox);
+  await expect.poll(() => title.boundingBox()).toEqual(originalBox);
   await query.fill("alpha");
   await expect(count).toHaveText("1/3");
   await query.press("Enter");
@@ -890,8 +1242,16 @@ test("file find floats above the document and keeps the query when switching to 
   await expect(count).toHaveText(/\/3$/);
   await expect(editor.locator(".cm-searchMatch")).toHaveCount(3);
   await expect(find.getByRole("textbox", { name: "替换为" })).toBeHidden();
-  await find.getByRole("button", { name: "更多查找选项" }).click();
-  await page.getByRole("menuitemcheckbox", { name: "区分大小写" }).click();
+  const menu = find.getByRole("button", { name: "更多查找选项" });
+  const direct = find.getByRole("button", { name: "区分大小写" });
+  if (await direct.isVisible()) {
+    await expect(menu.locator("svg:visible circle")).toHaveCount(1);
+    await direct.click();
+  } else {
+    await expect(menu.locator("svg:visible circle")).toHaveCount(3);
+    await menu.click();
+    await page.getByRole("menuitemcheckbox", { name: "区分大小写" }).click();
+  }
   await expect(count).toHaveText(/\/2$/);
   await find.getByRole("button", { name: "替换", exact: true }).click();
   const replacement = find.getByRole("textbox", { name: "替换为" });
@@ -915,7 +1275,7 @@ test("file find floats above the document and keeps the query when switching to 
   await expect(page.getByLabel("预览区")).toBeVisible();
 });
 
-test("文件代码预览随主题和字号更新，保留查找焦点与当前命中", async ({ page, context }) => {
+test("文件代码预览切换主题和界面字号时保留独立字号，保留查找焦点与当前命中", async ({ page, context }) => {
   await page.goto("/tests/visual/uiScaleFixture.html");
   const workspace = await context.newPage();
   await workspace.setViewportSize({ width: 1500, height: 780 });
@@ -938,7 +1298,8 @@ test("文件代码预览随主题和字号更新，保留查找焦点与当前�
     await page.getByRole("button", { name: theme, exact: true }).click();
     await font.fill(String(px));
     await font.press("Enter");
-    await expect(keyword).toHaveCSS("font-size", `${px - 2}px`);
+    await expect(input).toHaveCSS("font-size", px + "px");
+    await expect(keyword).toHaveCSS("font-size", "14px");
     await expect(input).toHaveValue("release");
     await expect(input).toBeFocused();
     await expect(count).toHaveText("2/2");
@@ -953,9 +1314,12 @@ test("outline uses a single bulk button and animates nested branches and the who
   await page.goto("/tests/visual/layoutMotionFixture.html");
   await page.getByRole("button", { name: "打开文件栏" }).click();
   await page.getByRole("treeitem", { name: "README.md" }).click();
+  await expect(page.locator("[data-panel-dragging]")).not.toHaveAttribute(
+    "data-layout-moving",
+  );
   const title = page.getByRole("heading", { name: "文件视图示例" });
   const toggle = page.getByRole("button", { name: "大纲", exact: true });
-  await widthTransition(title, () => toggle.click());
+  await widthTransition(title, toggle);
   const outline = page.getByRole("navigation", { name: "文件大纲" });
   await outline.getByRole("button", { name: "全部展开" }).click();
   await expect(
@@ -1004,7 +1368,7 @@ test("outline uses a single bulk button and animates nested branches and the who
   await expect(
     outline.getByRole("button", { name: "第一节", exact: true }),
   ).toBeHidden();
-  await widthTransition(title, () => toggle.click());
+  await widthTransition(title, toggle);
   await expect(outline).toBeHidden();
 });
 
@@ -1101,4 +1465,90 @@ test("文件树吸顶目录和原行共用外观，折叠后回到原行并保�
   await original.press("ArrowRight");
   await expect(original).toBeFocused();
   await expect(tree.getByRole("treeitem", { name: "发布检查项-001.md" })).toBeVisible();
+});
+
+test("右栏切换 Git 和文件时隐藏浏览器，返回保留原地址草稿", async ({ page }) => {
+  await page.goto("/tests/visual/layoutMotionFixture.html?panel-visibility");
+  const address = page.locator('input[aria-label="地址栏"]');
+  await expect(address).toHaveValue("https://example.test/notes");
+  await address.fill("https://example.test/unsent");
+  const slot = page.locator("[data-side-pane-content-slot]");
+  for (const name of ["Git", "文件"]) {
+    await page.getByRole("tab", { name: new RegExp(`^${name} 关闭`) }).click();
+    await expect(address).toBeHidden();
+    const active = slot.locator(":scope > :visible");
+    await expect(active).toHaveCount(1);
+    expect(await active.boundingBox()).toEqual(await slot.boundingBox());
+    await page.keyboard.press("Tab");
+    await address.evaluate((input) => input.focus());
+    await expect(address).not.toBeFocused();
+  }
+  await page.getByRole("tab", { name: /^浏览器 关闭/ }).click();
+  await expect(address).toBeVisible();
+  await expect(address).toHaveValue("https://example.test/unsent");
+});
+
+
+test("最大化还原为窄窗时，右栏后方遮罩不隐藏浏览器原生页面", async ({ page }) => {
+  const nativeVisible = () =>
+    page.evaluate(
+      () =>
+        (
+          window as Window & {
+            __aawBrowserNativeVisible?: boolean;
+          }
+        ).__aawBrowserNativeVisible,
+    );
+  await page.setViewportSize({ width: 1440, height: 800 });
+  await page.goto("/tests/visual/layoutMotionFixture.html?panel-visibility");
+  await expect(page.getByRole("textbox", { name: "地址栏" })).toBeVisible();
+  await expect.poll(nativeVisible).toBe(true);
+
+  await page.setViewportSize({ width: 800, height: 600 });
+  const scrim = page.getByRole("button", { name: "关闭右栏遮罩" });
+  const drawer = page.getByRole("complementary", { name: "项目右侧工具栏" });
+  await expect(scrim).toBeVisible();
+  expect(Number(await scrim.evaluate((element) => getComputedStyle(element).zIndex))).toBeLessThan(
+    Number(await drawer.evaluate((element) => getComputedStyle(element).zIndex)),
+  );
+  await page.evaluate(
+    () =>
+      new Promise<void>((resolve) =>
+        requestAnimationFrame(() => requestAnimationFrame(() => resolve())),
+      ),
+  );
+  await expect.poll(nativeVisible).toBe(true);
+
+  await page.setViewportSize({ width: 1440, height: 800 });
+  await expect(scrim).toHaveCount(0);
+  await expect.poll(nativeVisible).toBe(true);
+});
+
+test("右栏前方非模态浮层仍隐藏浏览器原生页面，移开后恢复", async ({ page }) => {
+  const nativeVisible = () =>
+    page.evaluate(
+      () =>
+        (
+          window as Window & {
+            __aawBrowserNativeVisible?: boolean;
+          }
+        ).__aawBrowserNativeVisible,
+    );
+  await page.setViewportSize({ width: 1440, height: 800 });
+  await page.goto("/tests/visual/layoutMotionFixture.html?panel-visibility");
+  const viewport = page.locator("[data-browser-viewport]");
+  await expect(viewport).toBeVisible();
+  await expect.poll(nativeVisible).toBe(true);
+
+  await viewport.evaluate((element) => {
+    const rect = element.getBoundingClientRect();
+    const overlay = document.createElement("div");
+    overlay.id = "native-occlusion-probe";
+    overlay.style.cssText = `position:fixed;z-index:60;left:${rect.left + 20}px;top:${rect.top + 20}px;width:120px;height:80px;background:black;`;
+    document.body.append(overlay);
+  });
+  await expect.poll(nativeVisible).toBe(false);
+
+  await page.locator("#native-occlusion-probe").evaluate((element) => element.remove());
+  await expect.poll(nativeVisible).toBe(true);
 });

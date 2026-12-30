@@ -3,6 +3,7 @@ import { createServer } from "node:http";
 import { readFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 import { connectBrowserMain } from "./browserCdpClient.ts";
+import { parseBrowserScriptResult } from "./browserScriptResult.ts";
 import type { BrowserMcpResponse } from "./browserMcpResponse.ts";
 
 const main = await connectBrowserMain();
@@ -119,8 +120,7 @@ try {
   const evaluate = async (script: string) => {
     const response = await execute(`JSON.stringify(${script})`);
     const raw = response.result?.structuredContent?.result;
-    assert.equal(typeof raw, "string");
-    return JSON.parse(JSON.parse(raw as string) as string) as unknown;
+    return parseBrowserScriptResult(raw);
   };
   const snapshot = async () =>
     (await invoke("browser_snapshot", { sessionId })) as {
@@ -129,28 +129,28 @@ try {
       tabs: { control: { generation: number } }[];
     };
 
-  await call("browser_snapshot", { tabId: tab.tabId });
+  await call("browser_click", { tabId: tab.tabId, selector: "#target" });
   const active = await snapshot();
   assert.equal(active.agentActive, true);
   assert.equal(active.manualTakeover, false);
   const glass = (await evaluate(`({
     exists:document.querySelector("[data-aaw-agent-glass]")!==null,
-    text:document.querySelector("[data-aaw-agent-glass]")?.textContent,
-    button:document.querySelector("[data-aaw-user-takeover]")?.textContent,
+    pointerEvents:document.querySelector("[data-aaw-agent-glass]")?.style.pointerEvents,
+    buttonExists:document.querySelector("[data-aaw-user-takeover]")!==null,
     ariaHidden:document.querySelector("[data-aaw-agent-glass]")?.getAttribute("aria-hidden")
   })`)) as {
     exists: boolean;
-    text: string;
-    button: string;
+    pointerEvents: string;
+    buttonExists: boolean;
     ariaHidden: string | null;
   };
   assert.equal(glass.exists, true);
-  assert.match(glass.text, /Agent 正在操作/);
-  assert.equal(glass.button, "我来接管");
+  assert.equal(glass.pointerEvents, "none");
+  assert.equal(glass.buttonExists, false);
   assert.equal(glass.ariaHidden, null);
 
   await execute(
-    `document.querySelector("[data-aaw-user-takeover]")?.dispatchEvent(new MouseEvent("click",{bubbles:true}))`,
+    `window.chrome.webview.postMessage(JSON.stringify({type:"user-takeover",sessionId:window.__aawControlContext.sessionId,tabId:window.__aawControlContext.tabId,controlGeneration:window.__aawControlGeneration}))`,
   );
   assert.equal((await snapshot()).agentActive, true);
   await invoke("browser_cancel_work", { sessionId });
@@ -158,7 +158,7 @@ try {
   assert.equal(ended.agentActive, false);
   assert.equal(ended.manualTakeover, false);
   await invoke("browser_begin_work", { sessionId });
-  await call("browser_snapshot", { tabId: tab.tabId });
+  await call("browser_click", { tabId: tab.tabId, selector: "#target" });
   assert.equal((await snapshot()).agentActive, true);
   console.log(
     JSON.stringify({

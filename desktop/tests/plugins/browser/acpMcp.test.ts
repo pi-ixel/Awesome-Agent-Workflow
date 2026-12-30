@@ -107,6 +107,35 @@ describe("TD-024-A01 新轮次浏览器生命周期", () => {
     }
   });
 
+  it("还没发给 Agent 时停止：这一轮不再发出，按已取消结束", async () => {
+    const { client, peer } = createTransportPair();
+    const agent = new EchoAgent();
+    agent.attach(peer);
+    let releaseContext!: () => void;
+    const contextReady = new Promise<void>((resolve) => {
+      releaseContext = resolve;
+    });
+    const session = createOwnedSession(client, {
+      onPromptContext: async () => {
+        await contextReady;
+        return [];
+      },
+    });
+    await session.initialize();
+    await session.newSession("D:/work");
+    const turn = session.prompt("写首诗");
+    await Promise.resolve();
+    session.cancel();
+    releaseContext();
+    await expect(turn).resolves.toMatchObject({ stopReason: "cancelled" });
+    expect(
+      agent.receivedRequests.some((entry) => entry.method === "session/prompt"),
+    ).toBe(false);
+    await expect(session.prompt("下一轮")).resolves.toMatchObject({
+      stopReason: "end_turn",
+    });
+  });
+
   it("同一会话重叠的准备和请求共用一个浏览器轮次", async () => {
     const { client, peer } = createTransportPair();
     const agent = new EchoAgent();

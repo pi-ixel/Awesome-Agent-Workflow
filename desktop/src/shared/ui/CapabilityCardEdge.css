@@ -1,0 +1,88 @@
+.capability-card-motion {
+  position: relative;
+  overflow: clip;
+  isolation: isolate;
+}
+
+.capability-card-motion:has(> .capability-card-edge) {
+  --capability-tint: color-mix(
+    in srgb,
+    var(--color-capability-edge) 9%,
+    var(--color-surface)
+  );
+  background-color: var(--capability-tint);
+}
+
+@media (prefers-reduced-transparency: no-preference) {
+  .capability-card-motion:has(> .capability-card-edge) {
+    background-image: linear-gradient(
+      140deg,
+      var(--color-capability-sheen),
+      transparent 58%
+    );
+    box-shadow: inset 0 1px 0 var(--color-capability-sheen);
+  }
+}
+
+.capability-card-edge {
+  position: absolute;
+  inset: 0;
+  z-index: 1;
+  border-radius: inherit;
+  pointer-events: none;
+  box-shadow: inset 0 0 0 2px
+    color-mix(in srgb, var(--color-capability-edge) 11%, transparent);
+}
+
+.capability-card-edge > span {
+  position: absolute;
+  left: -40px;
+  top: -40px;
+  width: 80px;
+  height: 80px;
+  background: radial-gradient(
+    circle,
+    var(--color-capability-edge),
+    transparent 71%
+  );
+  opacity: 0.8;
+  transform: translate(-100%, -100%);
+}
+@media (prefers-reduced-motion: reduce) {
+  .capability-card-edge > span {
+    visibility: hidden;
+  }
+}
+/* 只插值轻摆幅度，分数 DPI 下相邻卡片和开关保持原有的像素栅格。 */
+@property --capability-sway {
+  syntax: "<number>";
+  inherits: false;
+  initial-value: 0;
+}
+
+@media (hover: hover) and (pointer: fine) and (prefers-reduced-motion: no-preference) {
+  .capability-card-motion:hover .capability-card-content {
+    transform: translateX(calc(var(--capability-sway) * 2.5px))
+      rotate(calc(var(--capability-sway) * 1.1deg));
+    animation: capability-card-sway 320ms ease-in-out;
+  }
+}
+
+@keyframes capability-card-sway {
+  0%,
+  100% {
+    --capability-sway: 0;
+  }
+  31% {
+    --capability-sway: 1;
+  }
+  66% {
+    --capability-sway: -0.6;
+  }
+}
+
+@property --capability-description-x {
+  syntax: "<length>";
+  initial-value: 0px;
+  inherits: false;
+}

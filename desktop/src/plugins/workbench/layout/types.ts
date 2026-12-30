@@ -39,6 +39,8 @@ export interface WorkbenchUiState extends PageActivation {
 export interface PanelTab {
   readonly id: string;
   readonly kind: string;
+  /** 仅在当前授权生命周期内复用，不序列化。 */
+  readonly temporary?: symbol;
   readonly openedAt?: number;
   readonly data?: Readonly<Record<string, unknown>>;
 }
@@ -47,14 +49,6 @@ export interface PanelTab {
 export type PanelFullView = {
   surface: "conversation" | "side-pane";
   floating: "collapsed" | "expanded" | "minimized";
-  anchor:
-    | "top-left"
-    | "top-right"
-    | "left-center"
-    | "right-center"
-    | "bottom-left"
-    | "bottom-center"
-    | "bottom-right";
 };
 
 export interface ProjectPanel {
@@ -66,7 +60,7 @@ export interface ProjectPanel {
   readonly toolViews?: Readonly<Record<string, string | undefined>>;
   /** 最近关闭的 tab（新→旧，cap 10；会话级状态不落盘）。 */
   readonly recentlyClosed?: readonly { readonly tab: PanelTab; readonly closedAt: number }[];
-  /** 完整视图状态（会话级状态不落盘）。 */
+  /** 完整视图状态，与项目面板布局一起保存。 */
   readonly fullView?: PanelFullView;
 }
 
@@ -79,7 +73,8 @@ export interface RightPanelState {
   readonly resize: (project: string, ratio: number) => void;
   readonly activate: (project: string, id: string, isCurrent?: () => boolean) => void;
   readonly openNewTab: (project: string) => void;
-  readonly openTab: (project: string, tab: PanelTab, isCurrent?: () => boolean) => void;
+  readonly openTab: (project: string, tab: PanelTab, isCurrent?: () => boolean, onOpened?: () => void) => void;
+  readonly pinTab?: (project: string, id: string) => void;
   readonly closeTab: (project: string, id: string) => void;
   readonly closeOthers: (project: string, id: string) => void;
   readonly closeAll: (project: string) => void;

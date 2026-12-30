@@ -15,6 +15,8 @@ use crate::storage_preferences::{read_record, write_record};
 struct Location {
     active: Option<PathBuf>,
     pending: Option<Pending>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    tool_paths_from: Option<PathBuf>,
 }
 
 #[derive(Clone, Serialize, Deserialize)]
@@ -75,28 +77,55 @@ impl StorageLocation {
 
 pub fn initialize(app: &AppHandle) -> Result<(), String> {
     let default = app.path().app_local_data_dir().map_err(|e| e.to_string())?;
-    fs::create_dir_all(&default).map_err(|e| e.to_string())?;
+    fs::create_dir_all(default.join("runtime/locks")).map_err(|e| e.to_string())?;
     let control = default.join("storage-location.json");
     let lock = OpenOptions::new()
         .read(true)
         .write(true)
         .create(true)
         .truncate(false)
-        .open(default.join("storage-location.lock"))
+        .open(default.join("runtime/locks/storage-location.lock"))
         .map_err(|e| e.to_string())?;
     let mut error = None;
     if lock.try_lock().is_ok() {
         let mut state: Location = read_record(&control)?;
-        if let Some(pending) = state.pending.as_ref() {
-            let result = managed_paths(app, state.active.as_deref(), &default)
-                .and_then(|sources| migrate(&sources, pending).map_err(|e| e.to_string()))
-                .and_then(|()| {
-                    state.active = state.pending.take().map(|pending| pending.target);
-                    write_record(&control, &state)
-                });
-            if let Err(cause) = result {
-                error = Some(format!("存储目录迁移失败：{cause}"));
+        let finish_tool_paths = |state: &mut Location| -> Result<(), String> {
+            if let Some(from) = state.tool_paths_from.clone() {
+                let to = state.active.as_deref().unwrap_or(&default);
+                crate::tools::location::remap_after_app_move(&from, to)?;
+                let mut next = state.clone();
+                next.tool_paths_from = None;
+                write_record(&control, &next)?;
+                *state = next;
             }
+            Ok(())
+        };
+        let result = (|| {
+            crate::tools::uninstall::recover_at(state.active.as_deref().unwrap_or(&default))?;
+            finish_tool_paths(&mut state)?;
+            if let Some(pending) = &state.pending {
+                let from = state.active.as_deref().unwrap_or(&default);
+                let sources = managed_paths(app, state.active.as_deref(), &default)?;
+                migrate(&sources, pending).map_err(|error| error.to_string())?;
+                let next = Location {
+                    active: Some(pending.target.clone()),
+                    pending: None,
+                    tool_paths_from: Some(from.to_path_buf()),
+                };
+                write_record(&control, &next)?;
+                state = next;
+                finish_tool_paths(&mut state)?;
+            }
+            Ok::<_, String>(())
+        })();
+        if let Err(cause) = result {
+            error = Some(format!("存储目录迁移失败：{cause}"));
+        } else if let Err(cause) = crate::tools::location::absorb_legacy_home(
+            state.active.as_deref().unwrap_or(&default),
+        ) {
+            // 旧版独立工具库并入数据目录。搬不动就不搬：指针还在，工具继续从原位置
+            // 可用，下次启动重试。这里只留痕，因为设置页已经不再展示工具位置。
+            eprintln!("旧工具库未能并入数据目录，已继续使用原位置：{cause}");
         }
         lock.unlock().map_err(|e| e.to_string())?;
     }
@@ -127,6 +156,31 @@ pub fn data_dir(app: &AppHandle) -> Result<PathBuf, String> {
     )
 }
 
+/// 子进程仅从 Desktop 自身的存储位置记录读取配置根，不接受命令行或项目指定的位置。
+pub(crate) fn managed_mcp_data_dir() -> Result<PathBuf, String> {
+    let default = dirs::data_local_dir().ok_or("找不到 Desktop 数据目录")?.join("com.aaw.desktop");
+    let state: Location = read_record(&default.join("storage-location.json"))?;
+    Ok(state.active.unwrap_or(default))
+}
+
+pub(crate) fn migration_data_dir(app: &AppHandle) -> Result<PathBuf, String> {
+    if let Some(location) = app.try_state::<StorageLocation>() {
+        if let Some(message) = location.error.lock().map_err(|e| e.to_string())?.as_ref() {
+            return Err(message.clone());
+        }
+    }
+    if let Some(root) = active_dir(app) {
+        if !std::fs::metadata(&root)
+            .map_err(|e| format!("无法访问数据目录 {} · {e}", root.display()))?
+            .is_dir()
+        {
+            return Err("配置的数据目录不可用".into());
+        }
+        return Ok(root);
+    }
+    data_dir(app)
+}
+
 pub fn logs_dir(app: &AppHandle) -> Result<PathBuf, String> {
     active_dir(app)
         .map_or_else(
@@ -154,11 +208,24 @@ fn managed_paths(
     let mut paths = [
         "configuration",
         "session-snapshots",
+        "agents",
+        "runtime/session-recovery",
+        "runtime/session-deletions",
+        "runtime/turn-workspaces",
+        "runtime/workspace-baselines",
+        "migration",
+        "turn-workspaces",
+        "session-recovery",
+        "session-deletions",
         "conversation",
         "browser-restore",
+        "guide",
+        "launcher-settings.json",
         "statistics",
         "trash",
         "storage-thresholds.json",
+        "supervisor-ledger",
+        "agent-cli",
     ]
     .into_iter()
     .map(|name| (root.join(name), name))
@@ -172,6 +239,9 @@ fn managed_paths(
     };
     paths.push((logs.join("diagnostics"), "logs/diagnostics"));
     paths.push((cache.join("updates"), "updates"));
+    // 共用数据根下的默认工具及旧版目录始终复制。外置工具目录由独立位置指针继续引用。
+    paths.push((root.join("tools"), "tools"));
+    paths.push((root.join(crate::tools::location::DEFAULT_VERSIONS), crate::tools::location::DEFAULT_VERSIONS));
     Ok(paths)
 }
 
@@ -181,7 +251,9 @@ fn file_hash(path: &Path) -> io::Result<[u8; 32]> {
     Ok(hash.finalize().into())
 }
 
-fn copy_verified(source: &Path, target: &Path) -> io::Result<()> {
+/// 逐文件 SHA-256 核验的复制。工具模块的目录/数据迁移（`tools/location.rs`）
+/// 也走这一条：两边对"拷贝完成"的定义必须一致——每个字节都验过。
+pub(crate) fn copy_verified(source: &Path, target: &Path) -> io::Result<()> {
     let kind = fs::symlink_metadata(source)?.file_type();
     if kind.is_dir() {
         fs::create_dir_all(target)?;
@@ -224,7 +296,9 @@ pub(crate) fn same_data(source: &Path, target: &Path) -> io::Result<bool> {
     if let Ok(link) = fs::read_link(source) {
         return Ok(fs::read_link(target).is_ok_and(|other| other == link));
     }
-    if fs::read_link(target).is_ok() { return Ok(false); }
+    if fs::read_link(target).is_ok() {
+        return Ok(false);
+    }
     if source_kind.is_dir() && target_kind.is_dir() {
         let entries = fs::read_dir(source)?.collect::<io::Result<Vec<_>>>()?;
         if entries.len() != fs::read_dir(target)?.collect::<io::Result<Vec<_>>>()?.len() {
@@ -305,7 +379,9 @@ fn migrate_with_copy(
             }
             if *name == "trash" {
                 crate::skill_library::copy_tree(source, &target)?;
-                if !same_data(source, &target)? { return Err(io::Error::other("回收站复制校验失败")); }
+                if !same_data(source, &target)? {
+                    return Err(io::Error::other("回收站复制校验失败"));
+                }
             } else {
                 copy(source, &target)?;
             }
@@ -397,12 +473,16 @@ pub fn storage_location_schedule(
     let next = Location {
         active: state.active.clone(),
         pending,
+        tool_paths_from: state.tool_paths_from.clone(),
     };
     write_record(&location.control, &next)?;
     *state = next;
     *location.error.lock().map_err(|e| e.to_string())? = None;
     Ok(location.status(&state))
 }
+
+#[cfg(all(test, windows, feature = "local-navigation"))]
+mod isolated_ui;
 
 #[cfg(test)]
 mod tests {

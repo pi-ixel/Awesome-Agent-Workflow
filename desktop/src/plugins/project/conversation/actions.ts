@@ -1,7 +1,10 @@
 import { createSteering } from "./steering.ts";
+import { blockedEditorReplay, blockedReference } from "./editorReplay.ts";
+import { editorFields, editorWire, readEditorContext, type EditorContext } from "./editorContext.ts";
 import { beginPerformance } from "./sessionPerformance.ts";
 import { parseTurnUsage, sessionUsageDelta, type TurnUsage } from "./turnUsage.ts";
 import { recordUsage, type UsageStart } from "../usage/service.ts";
+import { recordMessageUsage } from "./messageUsage.ts";
 import {
   decodeAnnotationMessage,
   mergePromptText,
@@ -20,14 +23,10 @@ import type {
 } from "./sessionStore.ts";
 import type {
   ContentBlock,
+  PromptReceipt,
   PromptResult,
-} from "../../../contracts/acp/protocol.ts";
-import {
-  AcpClosedError,
-  AcpTimeoutError,
-  AcpWriteError,
-  AcpResponseError,
-} from "../../acpRuntime/service.ts";
+} from "../../../contracts/agent/session.ts";
+import { RuntimeDispatchError, SessionClosedError, SessionError } from "../../agentRuntime/service.ts";
 import {
   identifyQueuedPrompt,
   isSteerOutboxEntry,
@@ -36,15 +35,22 @@ import {
   queuedSkillOptions,
 } from "./queuedPrompt.ts";
 import { createLogger } from "../../../shared/logging/logger.ts";
+import { isRelatedScopeBlocked } from "../sessions/relatedProjects.ts";
+import type { PreparedSkillPrompt } from "../composer/promptSkills.ts";
 
 interface SessionActionContext {
+  readonly receiptRevision: number;
+  verifyEditorContext?: (context: EditorContext) => Promise<boolean>;
+  scheduleSessionLogFlush?: () => void;
   get: () => SessionStoreState;
+  prepareSkillPrompt?: (text: string, isCurrent: () => boolean) => Promise<PreparedSkillPrompt> | undefined;
   persistSteer?: () => Promise<void>;
   settleAnnotation(this: void, text: string, failed: boolean): void;
   set: StoreApi<SessionStoreState>["setState"];
   activeBinding: SessionBinding | null;
   turnGeneration: number;
   interruptedPrompt: {
+    editorContext?: EditorContext;
     text: string;
     attachments?: readonly ContentBlock[];
     skillReferences?: readonly PromptSkillReference[];
@@ -53,6 +59,7 @@ interface SessionActionContext {
     statistics?: UsageStart;
   } | null;
   replaying: boolean;
+  isRetrying: boolean;
   cancelledByUser: boolean;
   queueWasPaused: boolean;
   beginTurn(this: void, text: string, options?: SendOptions): void;
@@ -65,7 +72,7 @@ interface SessionActionContext {
   ): void;
   sealedItems(this: void): SessionItem[];
 }
-class PreparationCancelled extends Error {}
+
 /** One queue consumer for each conversation store. */
 export function createSessionActions(
   context: SessionActionContext,
@@ -77,6 +84,7 @@ export function createSessionActions(
   | "sendPrompt"
   | "switchModel"
   | "switchMode"
+  | "switchThoughtLevel"
   | "enqueuePrompt"
   | "resumeQueue"
   | "setDirectSteering"
@@ -84,6 +92,7 @@ export function createSessionActions(
   | "removeQueuedPrompt"
   | "removeQueuedPromptById"
   | "moveQueuedPrompt"
+  | "promoteQueuedPrompt"
   | "requestCancel"
   | "retryLastPrompt"
   | "suspendForRecovery"
@@ -112,8 +121,15 @@ export function createSessionActions(
     hasProgress: () => activePrompt?.generation === context.turnGeneration &&
       activePrompt.binding === context.activeBinding && activePrompt.progress,
     original: () => context.interruptedPrompt,
+    prepareModel: () => prepareSteerModel(),
   });
+  /** 正在被引导流程认领的排队消息：清空、删除、重排都要绕开它。 */
+  const isActiveQueued = (prompt: QueuedPrompt): boolean =>
+    typeof prompt !== "string" &&
+    !!prompt.id &&
+    !!get().activeSteerIds?.includes(prompt.id);
   type HeldSteer = {
+    readonly editorContext?: EditorContext;
     readonly id: string;
     readonly originalId: string;
     readonly parts: readonly string[];
@@ -122,6 +138,7 @@ export function createSessionActions(
     readonly skillReferences?: readonly PromptSkillReference[];
   };
   type FirstPrompt = {
+    readonly editorContext?: EditorContext;
     readonly binding: SessionBinding;
     readonly text: string;
     readonly attachments: readonly ContentBlock[];
@@ -139,6 +156,7 @@ export function createSessionActions(
     readonly generation: number;
     readonly binding: SessionBinding;
     readonly sessionId: string | null;
+    readonly delivery: ReturnType<typeof steering.captureDelivery>;
     progress: boolean;
   } | undefined;
   const releaseHeld = (first: FirstPrompt, restoreOriginal: boolean, quiet = false, keepQueued = false) => {
@@ -184,6 +202,11 @@ export function createSessionActions(
     const queue = get().queuedPrompts;
     const index = queue.indexOf(next);
     if (index < 0) return;
+    if (blockedEditorReplay(next)) {
+      set({ queuePaused: true });
+      pushSystemItem("warn", blockedReference);
+      return;
+    }
     set({
       queuedPrompts: queue.filter((_, position) => position !== index),
       queuePaused: keepPaused,
@@ -221,6 +244,7 @@ export function createSessionActions(
       ownsApplication() &&
       generation === context.turnGeneration &&
       !get().operationsBlocked &&
+      !isRelatedScopeBlocked(get().relatedProjects) &&
       !get().queuePaused;
     set({ isApplyingModel: true, modelSelectionError: null });
     void (async () => {
@@ -271,6 +295,63 @@ export function createSessionActions(
       if (canApply()) send();
     })();
   };
+  /**
+   * 立即发送前的模型准备：待生效的模型选择先应用在这条独立消息上，和正常出队时一致。
+   * 此时队列是因引导流程而暂停的，所以不看 queuePaused；失败时返回 false，由调用方保留消息并暂停队列。
+   */
+  const prepareSteerModel = async (): Promise<boolean> => {
+    if (get().pendingModelId === null) return true;
+    const binding = context.activeBinding;
+    const revision = ++modelChangeGeneration;
+    const generation = context.turnGeneration;
+    const owns = () =>
+      revision === modelChangeGeneration &&
+      binding === context.activeBinding &&
+      generation === context.turnGeneration;
+    if (!binding?.setModel) {
+      set({ modelSelectionError: "当前会话不支持切换模型", queuePaused: true });
+      return false;
+    }
+    set({ isApplyingModel: true, modelSelectionError: null });
+    try {
+      // 用户可在切换期间改选，发送前应用最后一次选择。
+      while (owns()) {
+        const { pendingModelId: modelId, currentModelId, refreshedModels } = get();
+        if (modelId === null) return true;
+        if (currentModelId !== modelId) {
+          const fromRefresh = refreshedModels?.some(
+            (model) => model.modelId === modelId,
+          );
+          try {
+            await binding.setModel(
+              modelId,
+              fromRefresh ? { fromRefresh } : undefined,
+            );
+          } catch (error) {
+            if (owns() && get().pendingModelId !== modelId) continue;
+            throw error;
+          }
+        }
+        if (!owns()) return false;
+        set({
+          currentModelId: modelId,
+          ...(get().pendingModelId === modelId
+            ? { pendingModelId: null }
+            : {}),
+        });
+      }
+      return false;
+    } catch (error) {
+      if (owns()) {
+        const message = error instanceof Error ? error.message : String(error);
+        logger.warn("模型切换失败", { reason: message });
+        set({ modelSelectionError: message, queuePaused: true });
+      }
+      return false;
+    } finally {
+      if (owns()) set({ isApplyingModel: false });
+    }
+  };
   const drainNextQueued = (allowInSteerMode = false): void => {
     const state = get();
     const binding = context.activeBinding;
@@ -280,6 +361,7 @@ export function createSessionActions(
       steering.active ||
       state.isAgentRunning ||
       state.operationsBlocked ||
+      isRelatedScopeBlocked(state.relatedProjects) ||
       state.isConnecting ||
       binding === null
     ) {
@@ -307,6 +389,7 @@ export function createSessionActions(
   let modeChangeGeneration = 0;
   return {
     steerPrompt: (text, attachments = [], options) => {
+      if (isRelatedScopeBlocked(get().relatedProjects)) return false;
       const first = firstPrompt;
       if (!first) return steering.steer(text, attachments, options);
       const state = get();
@@ -339,6 +422,7 @@ export function createSessionActions(
         text: merged,
         parts: [...(previous?.parts ?? []), part],
         attachments: [...(previous?.attachments ?? []), ...attachments],
+        ...editorFields(previous?.editorContext, options?.editorContext),
         skillReferences,
       };
       first.held = held;
@@ -346,6 +430,7 @@ export function createSessionActions(
         id: held.id,
         text: held.text,
         attachments: held.attachments,
+        ...editorFields(held.editorContext),
         ...(held.skillReferences
           ? { skillReferences: held.skillReferences }
           : {}),
@@ -355,6 +440,7 @@ export function createSessionActions(
         id: held.originalId,
         text: first.text,
         attachments: first.attachments,
+        ...editorFields(first.editorContext),
         ...(first.skillReferences
           ? { skillReferences: first.skillReferences }
           : {}),
@@ -378,6 +464,7 @@ export function createSessionActions(
         current.generation !== context.turnGeneration ||
         get().isAwaitingUser || get().turnState !== "running") return;
       current.progress = true;
+      steering.confirmDelivery(current.delivery);
       const first = firstPrompt;
       if (first?.attempted && !first.stopped && first.sessionId === sessionId &&
         first.binding === context.activeBinding && first.generation === context.turnGeneration &&
@@ -440,6 +527,23 @@ export function createSessionActions(
           if (current()) set({ pendingModeId: null });
         });
     },
+    switchThoughtLevel: (value) => {
+      const binding = context.activeBinding;
+      const level = get().thoughtLevel;
+      if (!binding?.setOption || !level || level.current === value) return;
+      if (!level.options.some((option) => option.value === value)) return;
+      set({ thoughtLevel: { ...level, current: value } });
+      void binding.setOption(level.configId, value).catch((error: unknown) => {
+        if (binding !== context.activeBinding) return;
+        const latest = get().thoughtLevel;
+        if (latest?.configId === level.configId && latest.current === value)
+          set({ thoughtLevel: { ...latest, current: level.current } });
+        pushSystemItem(
+          "error",
+          `推理强度切换失败：${error instanceof Error ? error.message : String(error)}`,
+        );
+      });
+    },
     switchModel: (modelId) => {
       const binding = context.activeBinding;
       const {
@@ -466,11 +570,24 @@ export function createSessionActions(
     },
     drainNextQueued,
     sendPrompt: (text, attachments = [], options = {}) => {
+      if (context.replaying && blockedEditorReplay(text)) {
+        pushSystemItem("warn", blockedReference);
+        return false;
+      }
+      const rawEditor = context.replaying
+        ? context.interruptedPrompt?.editorContext
+        : options.editorContext;
+      const editorContext = readEditorContext(rawEditor);
+      if (rawEditor && (!editorContext || !context.verifyEditorContext)) {
+        pushSystemItem("warn", "无法确认原编辑器引用，消息未发送");
+        return false;
+      }
       const trimmed = text.trim();
       if (
         (steering.active && !steering.dispatching) ||
         (trimmed.length === 0 && attachments.length === 0) ||
         get().operationsBlocked ||
+        isRelatedScopeBlocked(get().relatedProjects) ||
         get().isAgentRunning ||
         get().isConnecting ||
         get().isApplyingModel
@@ -504,6 +621,7 @@ export function createSessionActions(
         const queued = identifyQueuedPrompt({
           text: trimmed,
           attachments,
+          ...editorFields(editorContext),
           skillReferences: options.skillReferences,
           display: options.display,
           waitsForModel: true,
@@ -523,7 +641,7 @@ export function createSessionActions(
           : `请查看图片。\n[AAW 图片请求 ${crypto.randomUUID()}]`
         : undefined;
       set({ lastError: null });
-      const statistics = context.replaying
+      const statistics: UsageStart | undefined = context.replaying
         ? context.interruptedPrompt?.statistics
         : binding.usageScope
           ? {
@@ -534,7 +652,7 @@ export function createSessionActions(
           : undefined;
       let startsAtZero = false;
       const readUsage = (value: unknown) => {
-        const usage = binding.promptUsageBasis === "prompt-total"
+        const usage = !statistics?.userMessageId && binding.promptUsageBasis === "prompt-total"
           ? parseTurnUsage(value)
           : undefined;
         return usage && startsAtZero
@@ -542,16 +660,48 @@ export function createSessionActions(
           : usage;
       };
       const dispatch = (beforeDispatch?: () => void) => {
-        if (!context.replaying) binding.beforeUserPromptDispatch?.();
-        const markDispatch = binding.supportsSteer ? () => {
+        if (!context.replaying && !context.isRetrying)
+          binding.beforeUserPromptDispatch?.();
+        const session = get().activeSessionId;
+        const revision = context.receiptRevision;
+        const canDispatchSkill = () => isCurrent() && !first?.stopped && !context.cancelledByUser;
+        const canSendReference = () => canDispatchSkill() &&
+          get().activeSessionId === session && context.receiptRevision === revision;
+        // 第一次在组装正文之前；浏览器准备或通道排队后，在实际写入前再核验一次。
+        const verifyDispatch = async () => {
+          if (!editorContext || !canSendReference() ||
+              await context.verifyEditorContext!(editorContext) !== true || !canSendReference())
+            throw new Error("当前编辑器引用不可用，消息未发送");
+        };
+        const markDelivery = binding.supportsSteer ? () => {
           beforeDispatch?.();
           if (delivery) {
-            if (!isCurrent()) throw new AcpClosedError("旧连接已失效");
+            if (!isCurrent()) throw new SessionClosedError("旧连接已失效");
             delivery.attempted = true;
           }
-          if (isCurrent()) activePrompt = { generation, binding, sessionId: get().activeSessionId, progress: false };
+          if (isCurrent()) activePrompt = {
+            generation, binding, sessionId: get().activeSessionId, delivery, progress: false,
+          };
         } : beforeDispatch;
-        const wireText = trimmed || imageFallbackText;
+        const markDispatch = editorContext ? () => {
+          if (!canSendReference()) throw new Error("已停止发送");
+          markDelivery?.();
+          awaitingReceipt = true;
+          receiptOwner = { session, revision };
+        } : markDelivery;
+        const sendChecked = (wireText: string | undefined) => {
+          if (!isCurrent()) throw new SessionClosedError("旧连接已失效");
+          if (attachments.length) {
+            const blocks: readonly ContentBlock[] = [
+              ...(wireText ? [{ type: "text", text: wireText } as const] : []),
+              ...attachments,
+            ];
+            if (editorContext) return binding.promptBlocks!(blocks, markDispatch, recordEditorDispatch, verifyDispatch);
+            return markDispatch ? binding.promptBlocks!(blocks, markDispatch) : binding.promptBlocks!(blocks);
+          }
+          if (editorContext) return binding.prompt(wireText ?? "", markDispatch, recordEditorDispatch, verifyDispatch);
+          return markDispatch ? binding.prompt(wireText ?? "", markDispatch) : binding.prompt(wireText ?? "");
+        };
         if (get().firstPromptPending) {
           startsAtZero =
             get().hasCumulativePromptUsage === true && !context.replaying;
@@ -570,28 +720,29 @@ export function createSessionActions(
             break;
           }
         }
-        if (attachments.length) {
-          const blocks: readonly ContentBlock[] = [
-            ...(wireText ? [{ type: "text", text: wireText } as const] : []),
-            ...attachments,
-          ];
-          return markDispatch ? binding.promptBlocks!(blocks, markDispatch) : binding.promptBlocks!(blocks);
-        }
-        return markDispatch ? binding.prompt(trimmed, markDispatch) : binding.prompt(trimmed);
-      };
-      let changesPrepared: Promise<void> | undefined;
-      const send = (beforeDispatch?: () => void) => {
-        const changes = get().turnChanges;
-        if (!changes) return dispatch(beforeDispatch);
-        return (changesPrepared ?? changes.prepare()).then(() => {
-          if (context.cancelledByUser) throw new PreparationCancelled("已取消发送");
-          if (!isCurrent()) throw new AcpClosedError("旧连接已失效");
-          return dispatch(beforeDispatch);
+        const sendWire = (wireText: string | undefined) => {
+          if (!editorContext) return sendChecked(wireText);
+          return verifyDispatch().then(() => sendChecked(editorWire(wireText ?? "", editorContext)));
+        };
+        const prepared = trimmed ? context.prepareSkillPrompt?.(trimmed, canDispatchSkill) : undefined;
+        if (!prepared) return sendWire(trimmed || imageFallbackText);
+        return prepared.then(async ({ text, release }) => {
+          try {
+            if (!canDispatchSkill()) throw new Error("已停止发送");
+            return await sendWire(text);
+          } finally {
+            await release?.().catch(() => {});
+          }
         });
+      };
+      const send = (beforeDispatch?: () => void) => {
+        get().turnChanges?.recordSubmission();
+        return dispatch(beforeDispatch);
       };
       if (!context.replaying) {
         context.interruptedPrompt = {
           text: trimmed,
+          ...editorFields(editorContext),
           attachments,
           skillReferences: options.skillReferences,
           imageFallbackText,
@@ -610,6 +761,7 @@ export function createSessionActions(
           ? {
               binding,
               text: trimmed,
+              ...editorFields(editorContext),
               attachments,
               skillReferences: options.skillReferences,
               stopped: false,
@@ -639,8 +791,28 @@ export function createSessionActions(
         if (!usage || usageScope?.accounting !== "turn-delta") return usage;
         return sessionUsageDelta(usage, previousUsage) ?? undefined;
       };
+      const saveUsage = (
+        status: "completed" | "cancelled" | "failed",
+        usage: TurnUsage | undefined, actualModel?: string,
+      ) => {
+        if (!statistics || !usageScope) return;
+        if (statistics.userMessageId) {
+          const user = get().items.find(
+            item => item.kind === "user" && item.messageId === statistics.userMessageId,
+          );
+          if (user?.kind === "user")
+            recordMessageUsage(usageScope, user, status, statistics, actualModel);
+          return;
+        }
+        recordUsage(usageScope, statistics, {
+          status, usage: usageForStatistics(usage),
+          cumulativeTotal: usageScope.accounting === "turn-delta" ? usage?.totalTokens : undefined,
+          actualModel,
+        });
+      };
       beginTurn(trimmed, options);
-      if (delivery)
+      // 引导发出的消息标记为「补充」；立即发送的消息是独立的一轮，不标。
+      if (delivery && !delivery.ownTurn)
         set({
           items: get().items.map((item, i, items) =>
             i === items.length - 1 && item.kind === "user"
@@ -663,15 +835,51 @@ export function createSessionActions(
       }
       set({ turnError: null });
       get().turnChanges?.submitted();
-      // 已有会话按提交边界切段，不等待连接准备或 Agent 接收。
-      if (get().activeSessionId) changesPrepared = get().turnChanges?.prepare();
       logger.info("用户消息已提交", { length: trimmed.length });
       const generation = context.turnGeneration;
+      // 乐观消息不携带选区。只在最终复核后由发送通道登记，不能把排队、
+      // 建会话或检查权限时的原文提前写进历史。重连复用原来的用户消息。
+      const submittedItems = get().items;
+      let editorIndex = editorContext ? submittedItems.length - 1 : -1;
+      while (editorIndex >= 0 && submittedItems[editorIndex]?.kind !== "user") editorIndex--;
+      const editorItemId = submittedItems[editorIndex]?.id;
+      let awaitingReceipt = false;
+      let receiptOwner: { session: string | null; revision: number } | undefined;
+      let completedRequest: string | undefined;
+      let settled = false;
+      const recordEditorDispatch = (receipt?: PromptReceipt) => {
+        if (!editorContext || !editorItemId || settled) return;
+        // 事件流可能早于 HTTP 结束本轮。迟到回执必须可归属同一绑定、会话和原消息。
+        const late = !isCurrent();
+        if (late && (!completedRequest || receipt?.requestMessageId !== completedRequest)) return;
+        if (receiptOwner && (binding !== context.activeBinding ||
+            receiptOwner.revision !== context.receiptRevision ||
+            receiptOwner.session !== get().activeSessionId)) return;
+        if (receipt && (!receiptOwner?.session || receipt.sessionId !== receiptOwner.session ||
+            !receipt.messageId.trim())) return;
+        const items = get().items;
+        const index = items[editorIndex]?.id === editorItemId
+          ? editorIndex
+          : items.findIndex((item) => item.id === editorItemId);
+        const item = items[index];
+        if (item?.kind !== "user" || item.editorContext) return;
+        if (receipt && (item.messageId !== receipt.requestMessageId || item.text !== trimmed ||
+            item.stopped || item.performance?.interrupted ||
+            items.some((other) => other !== item && other.kind === "user" &&
+              other.messageId === receipt.messageId))) return;
+        settled = true;
+        const next = [...items];
+        next[index] = { ...item, editorContext, ...(receipt && { messageId: receipt.messageId }) };
+        set({ items: next });
+        context.scheduleSessionLogFlush?.();
+      };
       if (first) first.generation = generation;
       const isCurrent = (): boolean =>
         generation === context.turnGeneration &&
         binding === context.activeBinding;
       const onFailure = (error: unknown): void => {
+        // 不回滚原来确已发送的消息，也不允许本轮失败后的迟到回调改写历史。
+        settled = true;
         if (!isCurrent()) return;
         const buffered = firstPrompt === first && !!first?.held;
         const quietFailure = buffered || delivery || steering.active ? true : undefined;
@@ -684,20 +892,16 @@ export function createSessionActions(
         }
         if (delivery || steering.active) context.cancelledByUser = true;
         steering.settleDelivery(delivery, null);
-        if (error instanceof PreparationCancelled) {
-          context.interruptedPrompt = null;
-          steering.originalFinished("cancelled");
-          endTurn({ stopReason: "cancelled" });
-          return;
-        }
+        const failure = error instanceof SessionError ? error : undefined;
         const disconnected = (!first || first.attempted) &&
-          (error instanceof AcpWriteError || error instanceof AcpClosedError);
+          (failure?.kind === "write" || failure?.kind === "closed" || failure?.kind === "unknown");
         if (disconnected) steering.suspend();
         else steering.originalFinished(null);
-        const message = error instanceof Error ? error.message : String(error);
+        const message = editorContext
+          ? "含编辑器引用的消息发送失败，请确认权限和会话状态"
+          : error instanceof Error ? error.message : String(error);
         logger.warn("本轮 prompt 失败", { reason: message });
         if (disconnected) {
-          void get().turnChanges?.markUnknown("connection");
           set({
             connectionFailure: message,
             queuePaused: true,
@@ -705,61 +909,73 @@ export function createSessionActions(
           });
           return;
         }
-        if ((!first || first.attempted) && error instanceof AcpTimeoutError) {
+        if ((!first || first.attempted) && failure?.kind === "timeout") {
           // 等待失败不能证明远端已停止，保持锁定，避免重复执行。
-          void get().turnChanges?.markUnknown("timeout");
           set({ turnState: "unknown", lastError: message });
           return;
         }
         context.interruptedPrompt = null;
+        if (failure instanceof RuntimeDispatchError && failure.requiresModelSelection &&
+            !buffered && !delivery && !context.replaying) {
+          // 保留拒绝的这条输入及附件，用户可能已经开始写下一条，不能覆盖它。
+          const queued = identifyQueuedPrompt({
+            text: trimmed,
+            ...editorFields(editorContext),
+            attachments,
+            skillReferences: options.skillReferences,
+            display: options.display,
+            waitsForModel: true,
+          });
+          set({ queuePaused: true, modelSelectionError: message,
+            queuedPrompts: [queued, ...get().queuedPrompts] });
+        }
         if (!buffered && !delivery) settleAnnotation(trimmed, true);
-        const data = error instanceof AcpResponseError && error.data && typeof error.data === "object"
-          ? error.data as Record<string, unknown> : undefined;
+        const data = failure?.data && typeof failure.data === "object"
+          ? failure.data as Record<string, unknown> : undefined;
         const usage = readUsage(data?.usage);
-        if (statistics && usageScope) recordUsage(usageScope, statistics, {
-          status: context.cancelledByUser ? "cancelled" : "failed",
-          usage: usageForStatistics(usage),
-          actualModel: typeof data?.modelId === "string" ? data.modelId : undefined,
-        });
+        saveUsage(context.cancelledByUser ? "cancelled" : "failed", usage,
+          typeof data?.modelId === "string" ? data.modelId : undefined);
         endTurn({ stopReason: null, errorMessage: message, quietFailure, usage, outputTokens: usageForStatistics(usage)?.outputTokens });
       };
       try {
         // 草稿态转正：首条消息发送前才真正 session/new（创建失败走
         // onFailure 落错误态，不会发出半条消息）
-        const started = (): Promise<PromptResult> =>
-          binding.ensureSession !== undefined
-            ? binding.ensureSession().then(async () => {
-                if (!isCurrent()) throw new AcpClosedError("旧连接已失效");
-                if (!first) return send();
-                if (first.stopped) throw new Error("已停止发送");
-                first.sessionId = get().activeSessionId ?? undefined;
-                first.scheduled = true;
-                if (first.held) {
-                  const originalId = first.held.originalId;
-                  set({ queuedPrompts: get().queuedPrompts.map((item) =>
-                    typeof item !== "string" && item.id === originalId
-                      ? { ...item, steerDelivery: "unknown", steerOriginal: true }
-                      : item) });
-                  await context.persistSteer?.();
-                }
-                if (!isCurrent() || first.stopped) throw new Error("已停止发送");
-                return send(() => {
-                  if (!isCurrent() || first.stopped || first.sessionId !== get().activeSessionId)
-                    throw new Error("已停止发送");
-                  first.attempted = true;
-                });
-              })
-            : send();
-        void started().then((result) => {
+        // 已绑定的会话仍同步核对身份，不额外等待一次微任务。
+        const preparing = binding.ensureSession?.();
+        const started: Promise<PromptResult> = preparing
+          ? preparing.then(async () => {
+              if (!isCurrent()) throw new SessionClosedError("旧连接已失效");
+              if (!first) return send();
+              if (first.stopped) throw new Error("已停止发送");
+              first.sessionId = get().activeSessionId ?? undefined;
+              first.scheduled = true;
+              if (first.held) {
+                const originalId = first.held.originalId;
+                set({ queuedPrompts: get().queuedPrompts.map((item) =>
+                  typeof item !== "string" && item.id === originalId
+                    ? { ...item, steerDelivery: "unknown", steerOriginal: true }
+                    : item) });
+                await context.persistSteer?.();
+              }
+              if (!isCurrent() || first.stopped) throw new Error("已停止发送");
+              return send(() => {
+                if (!isCurrent() || first.stopped || first.sessionId !== get().activeSessionId)
+                  throw new Error("已停止发送");
+                first.attempted = true;
+              });
+            })
+          : send();
+        void started.then((result) => {
           if (!isCurrent()) return;
+          // 新通道只认写入或消息回执。旧通道没有派发钩子时，取消也不能证明已投递。
+          if (!awaitingReceipt && result.stopReason !== "cancelled") recordEditorDispatch();
+          if (!settled && awaitingReceipt && !context.cancelledByUser &&
+              result.stopReason === "end_turn" && result.userMessageId)
+            completedRequest = result.userMessageId;
           context.interruptedPrompt = null;
           settleAnnotation(trimmed, false);
           const usage = readUsage(result.usage);
-          if (statistics && usageScope) recordUsage(usageScope, statistics, {
-            status: result.stopReason === "cancelled" ? "cancelled" : "completed",
-            usage: usageForStatistics(usage),
-            actualModel: result.modelId,
-          });
+          saveUsage(result.stopReason === "cancelled" ? "cancelled" : "completed", usage, result.modelId);
           get().flushStreamingChunks();
           steering.settleDelivery(delivery, result.stopReason);
           endTurn({ stopReason: result.stopReason, usage, outputTokens: usageForStatistics(usage)?.outputTokens });
@@ -772,6 +988,7 @@ export function createSessionActions(
       return true;
     },
     enqueuePrompt: (text, attachments = [], options) => {
+      if (isRelatedScopeBlocked(get().relatedProjects)) return false;
       const trimmed = text.trim();
       if (get().directSteering || (trimmed.length === 0 && attachments.length === 0)) {
         return false;
@@ -792,6 +1009,7 @@ export function createSessionActions(
           identifyQueuedPrompt({
             text: trimmed,
             attachments,
+            ...editorFields(options?.editorContext),
             ...(options?.skillReferences?.length
               ? { skillReferences: options.skillReferences }
               : {}),
@@ -827,10 +1045,12 @@ export function createSessionActions(
     },
     clearQueue: () => {
       const { queuedPrompts, queuePaused } = get();
+      const kept = (prompt: QueuedPrompt) =>
+        isSteerOutboxEntry(prompt) || isActiveQueued(prompt);
       queuedPrompts.forEach((prompt) => {
-        if (!isSteerOutboxEntry(prompt)) settleAnnotation(queuedText(prompt), true);
+        if (!kept(prompt)) settleAnnotation(queuedText(prompt), true);
       });
-      set({ queuedPrompts: queuedPrompts.filter(isSteerOutboxEntry), queuePaused: steering.active || (queuePaused && !!get().directSteering) });
+      set({ queuedPrompts: queuedPrompts.filter(kept), queuePaused: steering.active || (queuePaused && !!get().directSteering) });
     },
     removeQueuedPrompt: (index) => {
       const current = get().queuedPrompts;
@@ -838,7 +1058,7 @@ export function createSessionActions(
         return;
       }
       const item = current[index]!;
-      if (isSteerOutboxEntry(item) && item.id && get().activeSteerIds?.includes(item.id)) return;
+      if (isActiveQueued(item)) return;
       settleAnnotation(queuedText(item), !isSteerOutboxEntry(item));
       const next = current.filter((_, position) => position !== index);
       set({
@@ -879,7 +1099,7 @@ export function createSessionActions(
       const target = queue.findIndex(
         (prompt) => typeof prompt !== "string" && prompt.id === targetId,
       );
-      if (from < 0 || target < 0 || from === target || isSteerOutboxEntry(queue[from]!) || isSteerOutboxEntry(queue[target]!)) return false;
+      if (from < 0 || target < 0 || from === target || isSteerOutboxEntry(queue[from]!) || isSteerOutboxEntry(queue[target]!) || isActiveQueued(queue[from]!) || isActiveQueued(queue[target]!)) return false;
       const next = [...queue];
       const [item] = next.splice(from, 1);
       const targetIndex = next.findIndex(
@@ -888,6 +1108,12 @@ export function createSessionActions(
       next.splice(targetIndex + (position === "after" ? 1 : 0), 0, item!);
       set({ queuedPrompts: next });
       return true;
+    },
+    promoteQueuedPrompt: (id) => {
+      // 首条消息还在建会话：没有可停止的当前轮。
+      if (isRelatedScopeBlocked(get().relatedProjects) || firstPrompt)
+        return false;
+      return steering.steerQueued(id);
     },
     requestCancel: () => {
       steering.pause();
@@ -928,18 +1154,25 @@ export function createSessionActions(
         .reverse()
         .find((item) => item.kind === "user");
       if (lastUser !== undefined) {
-        const replaying = context.replaying;
-        context.replaying = true;
+        if (blockedEditorReplay(lastUser)) {
+          pushSystemItem("warn", blockedReference);
+          return;
+        }
+        const isRetrying = context.isRetrying;
+        context.isRetrying = true;
         try {
           get().sendPrompt(
             lastUser.text,
             lastUser.attachments as readonly ContentBlock[] | undefined,
-            lastUser.skillReferences
-              ? { skillReferences: lastUser.skillReferences }
+            lastUser.skillReferences || lastUser.editorContext
+              ? {
+                  skillReferences: lastUser.skillReferences,
+                  ...editorFields(lastUser.editorContext),
+                }
               : undefined,
           );
         } finally {
-          context.replaying = replaying;
+          context.isRetrying = isRetrying;
         }
       }
     },

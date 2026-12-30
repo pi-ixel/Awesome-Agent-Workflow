@@ -11,6 +11,7 @@ import { useWorkbenchUiStore } from "../../helpers/layout.ts";
  * - spawn 返回的 shellName 写回 store 并显示在工具栏（页签标题仍是项目名）。
  */
 import { act, render, screen } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 vi.mock("@xterm/xterm", async () => await import("../../helpers/xtermMock.ts"));
@@ -69,6 +70,7 @@ vi.mocked(listen).mockImplementation((event, handler) => {
 beforeEach(() => {
   terminal = createTestTerminal();
   invokeCalls.length = 0;
+  let nextHandle = 7;
   vi.mocked(invoke).mockImplementation((command: string, args?: unknown) => {
     invokeCalls.push({
       command,
@@ -76,7 +78,7 @@ beforeEach(() => {
     });
     if (command === "pty_spawn") {
       return Promise.resolve({
-        handle: 7,
+        handle: nextHandle++,
         pid: 42,
         shell: "C:/tools/pwsh.exe",
         shellName: "pwsh",
@@ -103,6 +105,37 @@ afterEach(async () => {
 });
 
 describe("终端退出语义（自然退出 → 删页签 + 收尾 PTY + 收面板）", () => {
+  it("按目录显示时，面板关闭钮只终止当前目录的 PTY，重开可创建新终端", async () => {
+    const other = "D:/dev/other";
+    terminal.openShellTab(other);
+    terminal.openShellTab(PATH);
+    terminal.openShellTab(PATH);
+    const panel = (visible: boolean) => (
+      <TerminalPanel close={closeDock} terminal={terminal} project={PATH}
+        projectSelector={<span>选择目录</span>} visible={visible} />
+    );
+    const { rerender } = render(panel(true));
+    await vi.waitFor(() => {
+      expect(terminal.tabs.getState().tabs.every((tab) => tab.handle !== null)).toBe(true);
+    });
+    const initial = terminal.tabs.getState().tabs;
+    await userEvent.click(screen.getByRole("button", { name: "关闭终端" }));
+    for (const tab of initial) {
+      const cleanup = invokeCalls.filter((call) =>
+        call.args.handle === tab.handle && ["pty_kill", "pty_release"].includes(call.command),
+      );
+      expect(cleanup.map((call) => call.command)).toEqual(
+        tab.project === PATH ? ["pty_kill", "pty_release"] : [],
+      );
+    }
+    expect(terminal.tabs.getState().tabs).toEqual(initial.filter((tab) => tab.project === other));
+    rerender(panel(false));
+    rerender(panel(true));
+    const reopened = terminal.tabs.getState().tabs.filter((tab) => tab.project === PATH);
+    expect(reopened).toHaveLength(1);
+    expect(initial.map((tab) => tab.id)).not.toContain(reopened[0]?.id);
+  });
+
   it("展示原生终端启动错误字符串", async () => {
     const rejectSpawn = vi.fn<() => Promise<never>>()
       .mockRejectedValue("创建 PTY 失败：测试错误");

@@ -85,9 +85,8 @@ export async function browserPages(): Promise<CdpPage[]> {
 }
 
 export async function connectBrowserMain(): Promise<BrowserCdpClient> {
-  const mainPage = (await browserPages()).find(
-    (page) => page.url === "http://localhost:1420/",
-  );
+  const mainUrl = process.env.AAW_MAIN_URL ?? "http://localhost:1420/";
+  const mainPage = (await browserPages()).find((page) => page.url === mainUrl);
   if (!mainPage) throw new Error("AAW_MAIN_WINDOW_NOT_FOUND");
   return BrowserCdpClient.connect(mainPage);
 }

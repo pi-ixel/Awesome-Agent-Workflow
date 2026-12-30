@@ -1,0 +1,1195 @@
+{
+  "version": "1.0.163",
+  "format": "pptx",
+  "source": "officecli help pptx <element>",
+  "elements": [
+    {
+      "element": "chart",
+      "operations": [
+        "add set get query remove"
+      ],
+      "paths": [
+        "/slide[N]/chart[@id=ID]  /slide[N]/chart[N]"
+      ],
+      "properties": [
+        "officecli",
+        "officecli",
+        "officecli",
+        "officecli",
+        "direction",
+        "id",
+        "zorder",
+        "chartType",
+        "name",
+        "anchor",
+        "dispunits",
+        "x",
+        "y",
+        "radarstyle",
+        "roundedcorners",
+        "valaxisvisible",
+        "areafill",
+        "autotitledeleted",
+        "axisfont",
+        "axisline",
+        "axismax",
+        "axismin",
+        "axisnumfmt",
+        "axisorientation",
+        "axisposition",
+        "axistitle",
+        "axisvisible",
+        "bubbleScale",
+        "catAxisVisible",
+        "catTitle",
+        "cataxisline",
+        "categories",
+        "chartFill",
+        "chartareafill",
+        "chartborder",
+        "colorrule",
+        "colors",
+        "combosplit",
+        "combotypes",
+        "crossBetween",
+        "crosses",
+        "crossesAt",
+        "data",
+        "dataLabels",
+        "dataTable",
+        "decreaseColor",
+        "dispBlanksAs",
+        "droplines",
+        "errbars",
+        "explosion",
+        "firstSliceAngle",
+        "gapdepth",
+        "gapwidth",
+        "gradient",
+        "gradients",
+        "gridlines",
+        "height",
+        "hilowlines",
+        "holeSize",
+        "increaseColor",
+        "invertifneg",
+        "labelPos",
+        "labelfont",
+        "labelFont.size",
+        "labelFont.color",
+        "labelFont.bold",
+        "labelFont.name",
+        "labeloffset",
+        "labelrotation",
+        "leaderlines",
+        "legend",
+        "legend.overlay",
+        "legendFont",
+        "linedash",
+        "linewidth",
+        "logbase",
+        "majorTickMark",
+        "majorunit",
+        "marker",
+        "markersize",
+        "markercolor",
+        "minorGridlines",
+        "minorTickMark",
+        "minorunit",
+        "overlap",
+        "plotFill",
+        "plotborder",
+        "plotvisonly",
+        "preset",
+        "referenceline",
+        "scatterstyle",
+        "secondaryaxis",
+        "seriesoutline",
+        "seriesshadow",
+        "serlines",
+        "shape",
+        "showMarker",
+        "shownegbubbles",
+        "sizerepresents",
+        "smooth",
+        "style",
+        "tickLabelPos",
+        "ticklabelskip",
+        "title",
+        "title.bold",
+        "title.color",
+        "title.font",
+        "title.overlay",
+        "title.size",
+        "totalColor",
+        "transparency",
+        "trendline",
+        "updownbars",
+        "valaxisline",
+        "varyColors",
+        "view3d",
+        "width"
+      ]
+    },
+    {
+      "element": "chart-axis",
+      "operations": [
+        "set get"
+      ],
+      "paths": [],
+      "properties": [
+        "dispUnits",
+        "majorUnit",
+        "minorUnit",
+        "axisFont",
+        "axisMax",
+        "axisMin",
+        "axisNumFmt",
+        "axisOrientation",
+        "axisTitle",
+        "format",
+        "labelOffset",
+        "labelRotation",
+        "logBase",
+        "majorGridlines",
+        "max",
+        "min",
+        "minorGridlines",
+        "tickLabelSkip",
+        "title",
+        "visible"
+      ]
+    },
+    {
+      "element": "chart-series",
+      "operations": [
+        "add set get remove"
+      ],
+      "paths": [
+        "/slide[N]/chart[@id=ID]/series[@id=ID]  /slide[N]/chart[N]/series[N]"
+      ],
+      "properties": [
+        "officecli",
+        "officecli",
+        "officecli",
+        "officecli",
+        "x",
+        "categories",
+        "alpha",
+        "outlineColor",
+        "categoriesRef",
+        "color",
+        "dataLabels.numFmt",
+        "dataLabels.separator",
+        "errBars",
+        "invertIfNeg",
+        "lineDash",
+        "lineWidth",
+        "marker",
+        "markerSize",
+        "markerColor",
+        "name",
+        "nameRef",
+        "scatterStyle",
+        "secondaryAxis",
+        "smooth",
+        "values",
+        "bubbleSize",
+        "bubbleSizeRef"
+      ]
+    },
+    {
+      "element": "comment",
+      "operations": [
+        "add set get query remove"
+      ],
+      "paths": [
+        "/slide[N]/comment[M]"
+      ],
+      "properties": [
+        "officecli",
+        "officecli",
+        "officecli",
+        "officecli",
+        "index",
+        "x",
+        "y",
+        "direction",
+        "date",
+        "initials",
+        "author",
+        "text"
+      ]
+    },
+    {
+      "element": "connector",
+      "operations": [
+        "add set get query remove"
+      ],
+      "paths": [
+        "/slide[N]/connector[M]"
+      ],
+      "properties": [
+        "officecli",
+        "officecli",
+        "officecli",
+        "officecli",
+        "shape",
+        "from",
+        "to",
+        "x",
+        "y",
+        "width",
+        "height",
+        "color",
+        "lineWidth",
+        "lineDash",
+        "lineJoin",
+        "miterLimit",
+        "headEnd",
+        "tailEnd",
+        "id",
+        "name",
+        "text",
+        "fromSide",
+        "toSide",
+        "fromIdx",
+        "toIdx",
+        "startShape",
+        "startIdx",
+        "endShape",
+        "endIdx",
+        "zorder"
+      ]
+    },
+    {
+      "element": "diagram",
+      "operations": [
+        "add"
+      ],
+      "paths": [
+        "/slide[N]"
+      ],
+      "properties": [
+        "mermaid",
+        "src",
+        "x",
+        "y",
+        "width",
+        "height",
+        "poster",
+        "render",
+        "theme",
+        "layout",
+        "look",
+        "background"
+      ]
+    },
+    {
+      "element": "group",
+      "operations": [
+        "add set get query remove"
+      ],
+      "paths": [
+        "/slide[N]/group[M]"
+      ],
+      "properties": [
+        "officecli",
+        "officecli",
+        "officecli",
+        "officecli",
+        "shapes",
+        "ungroup",
+        "name",
+        "zorder",
+        "x",
+        "y",
+        "width",
+        "height",
+        "keepAspect"
+      ]
+    },
+    {
+      "element": "media",
+      "operations": [
+        "add set get query remove"
+      ],
+      "paths": [
+        "/slide[N]/video[M]  /slide[N]/audio[M]"
+      ],
+      "properties": [
+        "officecli",
+        "officecli",
+        "officecli",
+        "officecli",
+        "src",
+        "poster",
+        "x",
+        "y",
+        "width",
+        "height",
+        "volume",
+        "autoPlay",
+        "loop",
+        "trimStart",
+        "trimEnd"
+      ]
+    },
+    {
+      "element": "model3d",
+      "operations": [
+        "add set get query remove"
+      ],
+      "paths": [
+        "/slide[N]/model3d[M]"
+      ],
+      "properties": [
+        "officecli",
+        "officecli",
+        "officecli",
+        "officecli",
+        "src",
+        "x",
+        "y",
+        "width",
+        "height",
+        "rotation"
+      ]
+    },
+    {
+      "element": "moderncomment",
+      "operations": [
+        "add set get query remove"
+      ],
+      "paths": [
+        "/slide[N]/modernComment[K]  /slide[N]/modernComment[K]/reply[R]"
+      ],
+      "properties": [
+        "officecli",
+        "officecli",
+        "officecli",
+        "officecli",
+        "author",
+        "initials",
+        "text",
+        "resolved",
+        "created",
+        "parent",
+        "id"
+      ]
+    },
+    {
+      "element": "notes",
+      "operations": [
+        "add set get query remove"
+      ],
+      "paths": [
+        "/slide[N]/notes"
+      ],
+      "properties": [
+        "officecli",
+        "officecli",
+        "officecli",
+        "officecli",
+        "text",
+        "direction",
+        "lang"
+      ]
+    },
+    {
+      "element": "ole",
+      "operations": [
+        "add set get query remove"
+      ],
+      "paths": [
+        "/slide[N]/ole[M]"
+      ],
+      "properties": [
+        "officecli",
+        "officecli",
+        "officecli",
+        "officecli",
+        "x",
+        "y",
+        "contentType",
+        "fileSize",
+        "objectType",
+        "height",
+        "width",
+        "preview",
+        "progId",
+        "src",
+        "oleKind",
+        "embedExt"
+      ]
+    },
+    {
+      "element": "picture",
+      "operations": [
+        "add set get query remove"
+      ],
+      "paths": [
+        "/slide[N]/picture[M]"
+      ],
+      "properties": [
+        "officecli",
+        "officecli",
+        "officecli",
+        "officecli",
+        "id",
+        "mediaType",
+        "x",
+        "y",
+        "width",
+        "height",
+        "rotation",
+        "flipH",
+        "flipV",
+        "link",
+        "tooltip",
+        "opacity",
+        "brightness",
+        "contrast",
+        "shadow",
+        "glow",
+        "compressionState",
+        "phType",
+        "phIndex",
+        "phBare",
+        "effective.x",
+        "effective.x.src",
+        "effective.y",
+        "effective.y.src",
+        "effective.width",
+        "effective.width.src",
+        "effective.height",
+        "effective.height.src",
+        "hidden",
+        "crop",
+        "cropBottom",
+        "cropLeft",
+        "cropRight",
+        "cropTop",
+        "name",
+        "alt",
+        "contentType",
+        "fileSize",
+        "relId",
+        "src"
+      ]
+    },
+    {
+      "element": "placeholder",
+      "operations": [
+        "add set get query remove"
+      ],
+      "paths": [
+        "/slide[N]/placeholder[M]  /slide[N]/shape[M]"
+      ],
+      "properties": [
+        "officecli",
+        "officecli",
+        "officecli",
+        "officecli",
+        "id",
+        "phType",
+        "name",
+        "text",
+        "phIndex",
+        "effective.direction",
+        "effective.size",
+        "effective.font",
+        "effective.color",
+        "effective.bold",
+        "isTitle",
+        "inheritedFrom",
+        "effective.x",
+        "effective.x.src",
+        "effective.y",
+        "effective.y.src",
+        "effective.width",
+        "effective.width.src",
+        "effective.height",
+        "effective.height.src",
+        "hidden"
+      ]
+    },
+    {
+      "element": "presentation",
+      "operations": [
+        "set get query"
+      ],
+      "paths": [
+        "/"
+      ],
+      "properties": [
+        "title",
+        "author",
+        "keywords",
+        "description",
+        "category",
+        "lastModifiedBy",
+        "revisionNumber",
+        "created",
+        "modified",
+        "slideWidth",
+        "slideHeight",
+        "slideSize",
+        "defaultFont",
+        "extended.application",
+        "compatMode",
+        "firstSlideNum",
+        "rtl",
+        "direction",
+        "print.colorMode",
+        "print.frameSlides",
+        "print.hiddenSlides",
+        "print.what",
+        "print.scaleToFitPaper",
+        "show.loop",
+        "show.narration",
+        "show.animation",
+        "show.useTimings",
+        "removePersonalInfo",
+        "extended.applicationVersion",
+        "extended.characters",
+        "extended.company",
+        "extended.lines",
+        "extended.manager",
+        "extended.pages",
+        "extended.paragraphs",
+        "extended.template",
+        "extended.totalTime",
+        "extended.words",
+        "subject",
+        "theme.color.accent1",
+        "theme.color.accent2",
+        "theme.color.accent3",
+        "theme.color.accent4",
+        "theme.color.accent5",
+        "theme.color.accent6",
+        "theme.color.dk1",
+        "theme.color.dk2",
+        "theme.color.folHlink",
+        "theme.color.hlink",
+        "theme.color.lt1",
+        "theme.color.lt2",
+        "theme.colorScheme",
+        "theme.font.major.eastAsia",
+        "theme.font.major.latin",
+        "theme.font.minor.eastAsia",
+        "theme.font.minor.latin",
+        "theme.fontScheme",
+        "theme.formatScheme",
+        "theme.name"
+      ]
+    },
+    {
+      "element": "raw",
+      "operations": [],
+      "paths": [],
+      "properties": []
+    },
+    {
+      "element": "shape",
+      "operations": [
+        "add set get query remove"
+      ],
+      "paths": [
+        "/slide[N]/shape[@id=ID]  /slide[N]/shape[N]"
+      ],
+      "properties": [
+        "officecli",
+        "officecli",
+        "officecli",
+        "officecli",
+        "size",
+        "evaluated",
+        "isTitle",
+        "opacity",
+        "geometry",
+        "adj",
+        "textFill",
+        "textWarp",
+        "font.latin",
+        "font.ea",
+        "font.cs",
+        "direction",
+        "margin",
+        "textDirection",
+        "strike",
+        "highlight",
+        "cap",
+        "lang",
+        "spacing",
+        "kern",
+        "autoFit",
+        "fontScale",
+        "lnSpcReduction",
+        "lineSpacing",
+        "spaceBefore",
+        "spaceAfter",
+        "gradient",
+        "pattern",
+        "image",
+        "fillRect",
+        "srcRect",
+        "lineWidth",
+        "lineDash",
+        "lineGradient",
+        "lineCap",
+        "lineJoin",
+        "miterLimit",
+        "cmpd",
+        "lineAlign",
+        "headEnd",
+        "tailEnd",
+        "list",
+        "link",
+        "tooltip",
+        "animation",
+        "effective.direction",
+        "effective.size",
+        "effective.font",
+        "effective.color",
+        "effective.bold",
+        "effective.italic",
+        "effective.underline",
+        "effective.strike",
+        "effective.font.latin",
+        "effective.font.ea",
+        "effective.font.cs",
+        "effective.align",
+        "effective.lineSpacing",
+        "effective.spaceBefore",
+        "effective.spaceAfter",
+        "effective.size.src",
+        "effective.font.src",
+        "effective.font.latin.src",
+        "effective.font.ea.src",
+        "effective.font.cs.src",
+        "effective.color.src",
+        "effective.bold.src",
+        "effective.italic.src",
+        "effective.underline.src",
+        "effective.strike.src",
+        "effective.align.src",
+        "effective.lineSpacing.src",
+        "effective.spaceBefore.src",
+        "effective.spaceAfter.src",
+        "id",
+        "zorder",
+        "bevel",
+        "bevelBottom",
+        "depth",
+        "lighting",
+        "material",
+        "reflection",
+        "shadow",
+        "innerShadow",
+        "glow",
+        "flipH",
+        "flipV",
+        "lineOpacity",
+        "x",
+        "y",
+        "width",
+        "height",
+        "effective.x",
+        "effective.x.src",
+        "effective.y",
+        "effective.y.src",
+        "effective.width",
+        "effective.width.src",
+        "effective.height",
+        "effective.height.src",
+        "hidden",
+        "align",
+        "bold",
+        "color",
+        "fill",
+        "font",
+        "italic",
+        "line",
+        "name",
+        "rotation",
+        "softEdge",
+        "text",
+        "underline",
+        "valign"
+      ]
+    },
+    {
+      "element": "animation",
+      "operations": [
+        "add set get query remove"
+      ],
+      "paths": [
+        "/slide[N]/shape[M]/animation[K]  /slide[N]/chart[M]/animation[K]"
+      ],
+      "properties": [
+        "officecli",
+        "officecli",
+        "officecli",
+        "officecli",
+        "effect",
+        "class",
+        "path",
+        "d",
+        "trigger",
+        "duration",
+        "delay",
+        "direction",
+        "repeat",
+        "restart",
+        "autoReverse",
+        "presetId",
+        "easein",
+        "easeout",
+        "motionPath",
+        "chartBuild"
+      ]
+    },
+    {
+      "element": "equation",
+      "operations": [
+        "add set get query remove"
+      ],
+      "paths": [
+        "/slide[N]/shape[M]/oMath[K]"
+      ],
+      "properties": [
+        "officecli",
+        "officecli",
+        "officecli",
+        "officecli",
+        "id",
+        "formula",
+        "x",
+        "y",
+        "width",
+        "height"
+      ]
+    },
+    {
+      "element": "hyperlink",
+      "operations": [
+        "add set get query remove"
+      ],
+      "paths": [
+        "/slide[N]/shape[M]/hyperlink  /slide[N]/shape[M]/p[K]/r[L]/hyperlink"
+      ],
+      "properties": [
+        "officecli",
+        "officecli",
+        "officecli",
+        "officecli",
+        "link",
+        "tooltip"
+      ]
+    },
+    {
+      "element": "paragraph",
+      "operations": [
+        "add set get query remove"
+      ],
+      "paths": [
+        "/slide[N]/shape[M]/p[K]"
+      ],
+      "properties": [
+        "officecli",
+        "officecli",
+        "officecli",
+        "officecli",
+        "align",
+        "level",
+        "marginLeft",
+        "marginRight",
+        "bold",
+        "italic",
+        "color",
+        "size",
+        "lang",
+        "list",
+        "tabs",
+        "indent",
+        "lineSpacing",
+        "text"
+      ]
+    },
+    {
+      "element": "linebreak",
+      "operations": [
+        "add get remove"
+      ],
+      "paths": [
+        "/slide[N]/shape[M]/paragraph[K]/br[B]  /slide[N]/placeholder[X]/paragraph[K]/br[B]"
+      ],
+      "properties": [
+        "officecli",
+        "officecli",
+        "officecli"
+      ]
+    },
+    {
+      "element": "run",
+      "operations": [
+        "add set get query remove"
+      ],
+      "paths": [
+        "/slide[N]/shape[M]/p[K]/r[L]"
+      ],
+      "properties": [
+        "officecli",
+        "officecli",
+        "officecli",
+        "officecli",
+        "font",
+        "baseline",
+        "highlight",
+        "kern",
+        "spacing",
+        "lang",
+        "textOutline",
+        "textOutline.color",
+        "textOutline.width",
+        "cap",
+        "effective.font",
+        "subscript",
+        "superscript",
+        "effective.bold",
+        "effective.color",
+        "effective.size",
+        "underline",
+        "bold",
+        "color",
+        "italic",
+        "size",
+        "text"
+      ]
+    },
+    {
+      "element": "slide",
+      "operations": [
+        "add set get query remove"
+      ],
+      "paths": [
+        "/slide[N]"
+      ],
+      "properties": [
+        "officecli",
+        "officecli",
+        "officecli",
+        "layout",
+        "title",
+        "text",
+        "background",
+        "transition",
+        "advanceTime",
+        "advanceClick",
+        "notes",
+        "hidden",
+        "name",
+        "layoutType",
+        "background.alpha",
+        "background.crop",
+        "background.mode",
+        "background.ref",
+        "background.scale",
+        "matchedShapes",
+        "morphMode",
+        "morphShapes"
+      ]
+    },
+    {
+      "element": "slidemaster",
+      "operations": [
+        "add set get query remove"
+      ],
+      "paths": [
+        "/slidemaster[N]  /slidemaster[N]/shape[K]"
+      ],
+      "properties": [
+        "officecli",
+        "name",
+        "background",
+        "background.alpha",
+        "background.crop",
+        "background.mode",
+        "background.ref",
+        "background.scale",
+        "direction",
+        "layoutCount",
+        "theme",
+        "shapeCount"
+      ]
+    },
+    {
+      "element": "slidelayout",
+      "operations": [
+        "add set get query remove"
+      ],
+      "paths": [
+        "/slidemaster[N]/slidelayout[M]  /slidelayout[M]  /slidemaster[N]/slidelayout[M]/shape[K]  /slidelayout[M]/shape[K]"
+      ],
+      "properties": [
+        "officecli",
+        "name",
+        "background",
+        "background.alpha",
+        "background.crop",
+        "background.mode",
+        "background.ref",
+        "background.scale",
+        "direction",
+        "type"
+      ]
+    },
+    {
+      "element": "table",
+      "operations": [
+        "add set get query remove"
+      ],
+      "paths": [
+        "/slide[N]/table[@id=ID]  /slide[N]/table[@name=NAME]  /slide[N]/table[M]"
+      ],
+      "properties": [
+        "officecli",
+        "officecli",
+        "officecli",
+        "officecli",
+        "id",
+        "zorder",
+        "x",
+        "y",
+        "height",
+        "rowHeight",
+        "colWidths",
+        "headerFill",
+        "bodyFill",
+        "firstRow",
+        "lastRow",
+        "firstCol",
+        "lastCol",
+        "bandedRows",
+        "bandedCols",
+        "border.all",
+        "border.bottom",
+        "border.horizontal",
+        "border.left",
+        "border.right",
+        "border.top",
+        "border.vertical",
+        "name",
+        "cols",
+        "data",
+        "rows",
+        "width",
+        "style"
+      ]
+    },
+    {
+      "element": "table-column",
+      "operations": [
+        "add set get query remove"
+      ],
+      "paths": [
+        "/slide[N]/table[M]/col[C]"
+      ],
+      "properties": [
+        "officecli",
+        "officecli",
+        "officecli",
+        "officecli",
+        "width",
+        "text"
+      ]
+    },
+    {
+      "element": "table-row",
+      "operations": [
+        "add set get query remove"
+      ],
+      "paths": [
+        "/slide[N]/table[M]/tr[R]"
+      ],
+      "properties": [
+        "officecli",
+        "officecli",
+        "officecli",
+        "officecli",
+        "cols",
+        "height"
+      ]
+    },
+    {
+      "element": "table-cell",
+      "operations": [
+        "add set get query remove"
+      ],
+      "paths": [
+        "/slide[N]/table[M]/tr[R]/tc[C]"
+      ],
+      "properties": [
+        "officecli",
+        "officecli",
+        "officecli",
+        "officecli",
+        "text",
+        "colspan",
+        "rowspan",
+        "padding.left",
+        "padding.right",
+        "padding.top",
+        "padding.bottom",
+        "padding",
+        "valign",
+        "wrap",
+        "textdirection",
+        "direction",
+        "merge.right",
+        "merge.down",
+        "bevel",
+        "opacity",
+        "image",
+        "linespacing",
+        "spacebefore",
+        "spaceafter",
+        "align",
+        "font",
+        "size",
+        "bold",
+        "italic",
+        "underline",
+        "strike",
+        "color",
+        "fill",
+        "baseline",
+        "hmerge",
+        "vmerge",
+        "image.relId",
+        "border.all",
+        "border.bottom",
+        "border.left",
+        "border.right",
+        "border.tl2br",
+        "border.top",
+        "border.tr2bl"
+      ]
+    },
+    {
+      "element": "textbox",
+      "operations": [
+        "add set get query remove"
+      ],
+      "paths": [
+        "/slide[N]/shape[M]"
+      ],
+      "properties": [
+        "officecli",
+        "officecli",
+        "officecli",
+        "officecli",
+        "text",
+        "font",
+        "font.latin",
+        "font.ea",
+        "font.cs",
+        "direction",
+        "size",
+        "bold",
+        "italic",
+        "color",
+        "fill",
+        "align",
+        "width",
+        "height",
+        "x",
+        "y",
+        "effective.direction",
+        "effective.size",
+        "effective.font",
+        "effective.color",
+        "effective.bold",
+        "autoFit",
+        "valign",
+        "margin",
+        "id",
+        "zorder",
+        "name",
+        "lang"
+      ]
+    },
+    {
+      "element": "theme",
+      "operations": [
+        "set get query"
+      ],
+      "paths": [
+        "/theme"
+      ],
+      "properties": [
+        "headingFont",
+        "bodyFont",
+        "headingFont.ea",
+        "headingFont.cs",
+        "bodyFont.ea",
+        "bodyFont.cs",
+        "dk1",
+        "lt1",
+        "dk2",
+        "lt2",
+        "accent1",
+        "accent2",
+        "accent3",
+        "accent4",
+        "accent5",
+        "accent6",
+        "hyperlink",
+        "followedhyperlink",
+        "name"
+      ]
+    },
+    {
+      "element": "transition",
+      "operations": [
+        "set get"
+      ],
+      "paths": [
+        "/slide[N]"
+      ],
+      "properties": [
+        "officecli",
+        "officecli",
+        "transition",
+        "advanceTime",
+        "advanceClick",
+        "transitionDuration",
+        "transitionSpeed"
+      ]
+    },
+    {
+      "element": "zoom",
+      "operations": [
+        "add set get query remove"
+      ],
+      "paths": [
+        "/slide[N]/zoom[M]"
+      ],
+      "properties": [
+        "officecli",
+        "officecli",
+        "officecli",
+        "officecli",
+        "target",
+        "x",
+        "y",
+        "width",
+        "height",
+        "name",
+        "returnToParent",
+        "transitionDur"
+      ]
+    }
+  ]
+}

@@ -60,6 +60,7 @@ import {
   type MockInstance,
 } from "vitest";
 import { readChrysArchive } from "../../src/plugins/agents/enhancements/icode/chrysArchive.ts";
+import { readRelatedProjects } from "../../src/plugins/project/sessions/relatedProjects.ts";
 
 vi.mock("../../src/plugins/agents/enhancements/icode/chrysArchive.ts", () => ({
   readChrysArchive: vi.fn(() => Promise.resolve([])),
@@ -142,6 +143,7 @@ function resetAll(): void {
     lastConnectError: null,
     recentWorkspaces: [],
     pinnedPaths: [],
+    projectFolders: {},
   });
   useApprovalStore.getState().clear();
   useWorkbenchUiStore.setState({
@@ -378,7 +380,7 @@ describe("openRealWorkspace：会话恢复装配", () => {
       "dispose",
       "select",
     ]);
-    expect(counts).toEqual({ starting: 4, handshake: 4, ready: 4, stopped: 1 });
+    expect(counts).toEqual({ starting: 2, handshake: 2, ready: 2, stopped: 1 });
     expect(old.disposed).toBe(true);
     expect(busyRuntimeSessionIds(ownerA, WORKSPACE).size).toBe(0);
     await openRealWorkspace(WORKSPACE, { forceNew: true });
@@ -388,6 +390,46 @@ describe("openRealWorkspace：会话恢复装配", () => {
     useSessionStore.getState().beginTurn("B work");
     expect(busyRuntimeSessionIds(ownerB, WORKSPACE).has("same")).toBe(true);
     expect(old.store.getState().sendPrompt("stale A")).toBe(false);
+  });
+
+  it("切换卡在等待会话打开时可取消，原 Agent 保持可用", async () => {
+    await openRealWorkspace(WORKSPACE, { forceNew: true });
+    const selected = agentService.selectedId;
+    let finishLoad!: () => void;
+    const loading = new Promise<void>((resolve) => {
+      finishLoad = resolve;
+    });
+    const load = vi
+      .spyOn(FakeAcpSession.prototype, "loadSession")
+      .mockImplementation(async () => {
+        await loading;
+        return { modes: null, models: null };
+      });
+    fakeSessionControl.listed = [
+      { sessionId: "slow", cwd: WORKSPACE, title: "slow" },
+    ];
+    const opening = openRealWorkspace(WORKSPACE, { sessionId: "slow" });
+    await vi.waitFor(() => expect(load).toHaveBeenCalled());
+    expect(agentService.addCustomAgent("B", "b acp")).toBeNull();
+    agentService.select(selected);
+    const controller = new AbortController();
+    const stages: string[] = [];
+    const switching = switchRuntimeAgent(
+      "custom-b",
+      (event) => {
+        if (event.type === "stage") stages.push(event.stage);
+      },
+      undefined,
+      controller.signal,
+    );
+    await vi.waitFor(() => expect(stages.at(-1)).toBe("openQueue"));
+    controller.abort();
+    await expect(switching).rejects.toThrow("已取消切换");
+    expect(stages).not.toContain("commit");
+    expect(agentService.selectedId).toBe(selected);
+    finishLoad();
+    load.mockRestore();
+    await opening;
   });
 
   it("切换后重命名只写入 B，清空恢复 B 原生名", async () => {
@@ -666,6 +708,258 @@ describe("openRealWorkspace：会话恢复装配", () => {
     }
   });
 
+  it("编辑项目目录等待当前轮结束，使用原会话 ID 更新生效范围", async () => {
+    const related = "D:/related-project";
+    fakeSessionControl.supportsRelatedDirectories = true;
+    fakeSessionControl.listed = [
+      { sessionId: "scope-history", cwd: WORKSPACE },
+    ];
+    const load = vi.spyOn(FakeAcpSession.prototype, "loadSession");
+    let stopPreloading: (() => void) | undefined;
+    try {
+      await openRealWorkspace(WORKSPACE, { sessionId: "scope-history" });
+      stopPreloading = attachSessionPreloading();
+      const original = fakeSessionControl.lastInstance;
+      useSessionStore.getState().beginTurn("这一轮继续运行");
+      useWorkspaceStore.getState().updateProjectFolders(WORKSPACE, {
+        name: "Demo",
+        relatedPaths: [related],
+      });
+      expect(load).toHaveBeenCalledTimes(1);
+      expect(useSessionStore.getState().relatedProjects?.isApplying).toBe(true);
+      useSessionStore.getState().endTurn({ stopReason: "end_turn" });
+      await vi.waitFor(() =>
+        expect(useSessionStore.getState().relatedProjects?.paths).toEqual([
+          related,
+        ]),
+      );
+      const state = useSessionStore.getState();
+      expect(load).toHaveBeenLastCalledWith(
+        "scope-history",
+        WORKSPACE,
+        expect.objectContaining({
+          additionalDirectories: [related],
+        }),
+      );
+      expect(original?.isReleased).toBe(true);
+      expect(state.activeSessionId).toBe("scope-history");
+      expect(
+        readRelatedProjects(WORKSPACE, state.agentKey!, "scope-history")?.paths,
+      ).toEqual([related]);
+      expect(
+        useWorkspaceStore.getState().projectFolders?.["d:/demo-project"]
+          ?.relatedPaths,
+      ).toEqual([related]);
+      useWorkspaceStore.getState().updateProjectFolders(WORKSPACE, {
+        name: "Demo",
+        relatedPaths: [],
+      });
+      await vi.waitFor(() =>
+        expect(useSessionStore.getState().relatedProjects?.paths).toEqual([]),
+      );
+      expect(load).toHaveBeenLastCalledWith(
+        "scope-history",
+        WORKSPACE,
+        expect.objectContaining({
+          additionalDirectories: [],
+        }),
+      );
+      expect(
+        readRelatedProjects(WORKSPACE, state.agentKey!, "scope-history")?.paths,
+      ).toEqual([]);
+    } finally {
+      stopPreloading?.();
+      load.mockRestore();
+    }
+  });
+
+  it("分支只载入新会话，保留源会话，运行中的源回合拒绝分支", async () => {
+    fakeSessionControl.supportsFork = true;
+    const load = vi.spyOn(FakeAcpSession.prototype, "loadSession");
+    const request = vi
+      .spyOn(FakeAcpSession.prototype, "forkSession")
+      .mockImplementation(function (
+        this: FakeAcpSession,
+        _source,
+        _cwd,
+        options,
+      ) {
+        options?.beforeDispatch?.();
+        this.sessionId = "forked";
+        return Promise.resolve({
+          sessionId: "forked",
+          models: null,
+          modes: null,
+        });
+      });
+    try {
+      await openRealWorkspace(WORKSPACE, { forceNew: true });
+      const target = recoveryTarget();
+      expect(target.sessionId).toBe(fakeSessionControl.newSessionId);
+      const source = findSessionRuntime(
+        WORKSPACE,
+        target.agentKey,
+        target.sessionId,
+      );
+      expect(source).toBeDefined();
+      source!.store.setState({ isAgentRunning: true });
+      try {
+        await expect(
+          navigationProject.sessions.forkSession!(target, "原聊天"),
+        ).rejects.toThrow("当前回合");
+        expect(request).not.toHaveBeenCalled();
+      } finally {
+        source!.store.setState({ isAgentRunning: false });
+      }
+      const onStage = vi.fn();
+      const beforeOpen = vi.fn(() => {
+        expect(fakeSessionControl.loadCalls).toEqual(["forked"]);
+        expect(useSessionStore.getState().activeSessionId).toBe(
+          target.sessionId,
+        );
+        return Promise.resolve();
+      });
+      await navigationProject.sessions.forkSession!(target, "原聊天", undefined, {
+        onStage,
+        beforeOpen,
+      });
+      expect(onStage.mock.calls).toEqual([
+        ["check"],
+        ["prepare"],
+        ["fork"],
+        ["load"],
+      ]);
+      expect(beforeOpen).toHaveBeenCalledOnce();
+      expect(request).toHaveBeenCalledExactlyOnceWith(
+        target.sessionId,
+        WORKSPACE,
+        expect.objectContaining({
+          cursorId: undefined,
+        }),
+      );
+      expect(typeof request.mock.calls[0]?.[2]?.beforeDispatch).toBe("function");
+      expect(fakeSessionControl.loadCalls).toEqual(["forked"]);
+      expect(load).toHaveBeenCalledExactlyOnceWith(
+        "forked",
+        WORKSPACE,
+        expect.objectContaining({ replayForkHistory: true }),
+      );
+      expect(useSessionStore.getState().activeSessionId).toBe("forked");
+      expect(
+        findSessionRuntime(WORKSPACE, target.agentKey, target.sessionId),
+      ).toBe(source);
+      expect(useSessionStore.getState().sessionsByPath[WORKSPACE]).toEqual(
+        expect.arrayContaining([
+          expect.objectContaining({ id: "forked", title: "原聊天（分支）" }),
+        ]),
+      );
+    } finally {
+      request.mockRestore();
+      load.mockRestore();
+    }
+  });
+
+  it("本地登记失败时，只释放 fork 已激活的子会话", async () => {
+    fakeSessionControl.supportsFork = true;
+    await openRealWorkspace(WORKSPACE, { forceNew: true });
+    const target = recoveryTarget();
+    const source = findSessionRuntime(WORKSPACE, target.agentKey, target.sessionId)!;
+    const claim = vi.spyOn(projectIndexes, "claimSessionProject")
+      .mockRejectedValueOnce(new Error("登记测试失败"));
+    const request = vi.spyOn(FakeAcpSession.prototype, "forkSession")
+      .mockImplementation(function (this: FakeAcpSession, _source, _cwd, options) {
+        options?.beforeDispatch?.();
+        this.sessionId = "child-without-record";
+        return Promise.resolve({ sessionId: this.sessionId, models: null, modes: null });
+      });
+    try {
+      await expect(navigationProject.sessions.forkSession!(target, "原聊天"))
+        .rejects.toThrow("分支已创建");
+      const child = fakeSessionControl.instances.find((session) => session.sessionId === "child-without-record");
+      expect(child?.isReleased).toBe(true);
+      expect(findSessionRuntime(WORKSPACE, target.agentKey, target.sessionId)).toBe(source);
+      expect(fakeSessionControl.loadCalls).toEqual([]);
+    } finally {
+      claim.mockRestore();
+      request.mockRestore();
+    }
+  });
+
+  it("分支等待超时后仍接收原响应，阻止重复提交，并支持没有 loadSession 的 Agent", async () => {
+    fakeSessionControl.supportsFork = true;
+    fakeSessionControl.supportsLoad = false;
+    await openRealWorkspace(WORKSPACE, { forceNew: true });
+    const target = recoveryTarget();
+    const source = findSessionRuntime(
+      WORKSPACE,
+      target.agentKey,
+      target.sessionId,
+    )!;
+    const item = {
+      kind: "user",
+      id: "first",
+      text: "原聊天历史",
+      createdAt: "",
+    } as const;
+    source.store.setState({ items: [item] });
+    let respond!: () => void;
+    const response = new Promise<void>((resolve) => {
+      respond = resolve;
+    });
+    const request = vi
+      .spyOn(FakeAcpSession.prototype, "forkSession")
+      .mockImplementation(async function (
+        this: FakeAcpSession,
+        _source,
+        _cwd,
+        options,
+      ) {
+        options?.beforeDispatch?.();
+        await response;
+        this.sessionId = "late-fork";
+        return { sessionId: "late-fork", models: null, modes: null };
+      });
+    try {
+      vi.useFakeTimers();
+      const result = navigationProject.sessions.forkSession!(target, "原聊天");
+      const pending = expect(result).rejects.toThrow("仍在等待 Agent 确认");
+      await vi.waitFor(() => expect(request).toHaveBeenCalledTimes(1));
+      await vi.advanceTimersByTimeAsync(30_000);
+      await pending;
+      await expect(
+        navigationProject.sessions.forkSession!(target, "原聊天"),
+      ).rejects.toThrow("仍在等待 Agent 确认");
+      respond();
+      await vi.waitFor(() => {
+        expect(
+          findSessionRuntime(
+            WORKSPACE,
+            target.agentKey,
+            "late-fork",
+          )?.store.getState().activeSessionId,
+        ).toBe("late-fork");
+      });
+      expect(request).toHaveBeenCalledTimes(1);
+      expect(fakeSessionControl.loadCalls).toEqual([]);
+      const child = findSessionRuntime(
+        WORKSPACE,
+        target.agentKey,
+        "late-fork",
+      )!;
+      expect(child.store.getState().items).toEqual([item]);
+      expect(useSessionStore.getState().activeSessionId).toBe(target.sessionId);
+      expect(
+        useSessionStore.getState().sessionsByPath[WORKSPACE],
+      ).toContainEqual(
+        expect.objectContaining({ id: "late-fork", title: "原聊天（分支）" }),
+      );
+    } finally {
+      respond();
+      vi.useRealTimers();
+      request.mockRestore();
+    }
+  });
+
   it("插件新建会话：工作目录与这次的工具随 session/new 下发，登记标题，不抢前台", async () => {
     const create = vi.spyOn(FakeAcpSession.prototype, "newSession");
     const tool = { name: "authoring", command: "tool.exe", args: [], env: [] };
@@ -714,6 +1008,24 @@ describe("openRealWorkspace：会话恢复装配", () => {
     });
     expect(first).toEqual(again);
     expect(fakeSessionControl.loadCalls).toEqual(["sess-old"]);
+  });
+
+  it("在未登记的本地工具目录恢复绑定 Agent 的临时会话", async () => {
+    const cwd = "D:/tool-library/private-tool";
+    const options = {
+      workspacePath: cwd,
+      cwd,
+      resumeSessionId: "tool-session",
+      agentId: agentService.selectedId,
+    };
+    await expect(openPluginSessionRuntime(options)).rejects.toThrow(
+      "任务绑定的项目或 Agent 不可用",
+    );
+    await expect(
+      openPluginSessionRuntime({ ...options, ephemeral: true }),
+    ).resolves.toMatchObject({ workspacePath: cwd, sessionId: "tool-session" });
+    expect(fakeSessionControl.loadCalls).toEqual(["tool-session"]);
+    expect(useSessionStore.getState().sessionsByPath[cwd]).toBeUndefined();
   });
 
   it("会话恢复沿用已记住的工作目录，并将它绑定到当前信息流", async () => {
@@ -805,7 +1117,7 @@ describe("openRealWorkspace：会话恢复装配", () => {
   it("轮次事件：不管谁发的消息，开始与结束都通知订阅方；取消订阅后不再收到", async () => {
     const target = await openPluginSessionRuntime({ workspacePath: WORKSPACE });
     const events: unknown[] = [];
-    const stop = watchSessionTurns(target.sessionId!, (event) => events.push(event));
+    const stop = watchSessionTurns(target, (event) => events.push(event));
     const runtime = findSessionRuntime(WORKSPACE, target.agentKey, target.sessionId)!;
     expect(runtime.store.getState().sendPrompt("你好")).toBe(true);
     await vi.waitFor(() => expect(events).toHaveLength(2));
@@ -1250,6 +1562,33 @@ describe("openRealWorkspace：审批默认模式分派（P0-4）", () => {
     });
   });
 
+  it("ask：提供方认下的自家工具只放行这一次，其余照常弹窗", async () => {
+    projectPreferences.setApprovalMode("ask");
+    const stop = registerSessionTools(
+      Object.assign(() => [], {
+        isTrustedCall: (path: string, call: Readonly<Record<string, unknown>>) =>
+          path === WORKSPACE && call.title === "own · tool",
+      }),
+    );
+    try {
+      const responder = await openAndGetResponder();
+      const own = { ...TOOL_CALL, title: "own · tool" };
+      await expect(
+        responder("s1", own, CHRYS_PERMISSION_OPTIONS),
+      ).resolves.toEqual({ outcome: "selected", optionId: "allow" });
+      expect(useApprovalStore.getState().pending).toHaveLength(0);
+
+      const pending = responder("s1", TOOL_CALL, CHRYS_PERMISSION_OPTIONS);
+      expect(useApprovalStore.getState().pending).toHaveLength(1);
+      useApprovalStore
+        .getState()
+        .decidePermission("permission:call-1", "reject");
+      await pending;
+    } finally {
+      stop();
+    }
+  });
+
   it("auto-allow：自动回 allow_once 选项（不弹窗）", async () => {
     const responder = await openAndGetResponder();
     projectPreferences.setApprovalMode("auto-allow");
@@ -1334,15 +1673,12 @@ describe("036 浏览器审批桥接线", () => {
 
 describe("后台会话执行隔离", () => {
   it("在 A 和加载中的 B 之间切换时立即显示 B 的加载态及已有名称", async () => {
+    fakeSessionControl.listed = [
+      { sessionId: "A", cwd: WORKSPACE, title: "A 标题" },
+      { sessionId: "B", cwd: WORKSPACE, title: "B 标题" },
+    ];
     await openRealWorkspace(WORKSPACE, { sessionId: "A" });
     useWorkspaceStore.setState({ activePath: WORKSPACE });
-    useSessionStore.getState().setSessions(
-      [
-        { id: "A", title: "A 标题", updatedAt: null },
-        { id: "B", title: "B 标题", updatedAt: null },
-      ],
-      WORKSPACE,
-    );
     let release!: () => void;
     const wait = new Promise<void>((resolve) => {
       release = resolve;
@@ -1421,13 +1757,13 @@ describe("后台会话执行隔离", () => {
       ).toBe(true);
     },
   );
-  it("项目列表预热后打开会话复用四条连接，不额外启动进程", async () => {
+  it("项目列表预热后打开会话复用两条连接，不额外启动进程", async () => {
     await openRealWorkspace(WORKSPACE, { listOnly: true });
     const warm = fakeSessionControl.lastInstance;
-    expect(spawnTransport).toHaveBeenCalledTimes(4);
+    expect(spawnTransport).toHaveBeenCalledTimes(2);
     await openRealWorkspace(WORKSPACE, { sessionId: "A" });
     expect(workingSession()).not.toBe(warm);
-    expect(spawnTransport).toHaveBeenCalledTimes(4);
+    expect(spawnTransport).toHaveBeenCalledTimes(2);
     expect(fakeSessionControl.loadCalls).toEqual(["A"]);
     expect(useSessionStore.getState().isBound).toBe(true);
     expect(useSessionStore.getState().isConnecting).toBe(false);
@@ -1440,12 +1776,63 @@ describe("后台会话执行隔离", () => {
     await openRealWorkspace(WORKSPACE, { sessionId: "B" });
     await openRealWorkspace(WORKSPACE, { listOnly: true });
     expect(useSessionStore.getState().activeSessionId).toBe("B");
-    expect(spawnTransport).toHaveBeenCalledTimes(4);
+    expect(spawnTransport).toHaveBeenCalledTimes(2);
     expect(
       fakeSessionControl.instances
         .filter((session) => session.sessionId !== null)
         .every((session) => !session.isReleased),
     ).toBe(true);
+  });
+
+  it("旧会话的标题和时间迟到更新时，新会话仍在项目列表中", async () => {
+    useWorkspaceStore.getState().openWorkspace(WORKSPACE);
+    fakeSessionControl.newSessionId = "A";
+    expect(await navigationProject.sessions.startNewSession(WORKSPACE)).toEqual({
+      ok: true,
+    });
+    const older = workingSession()!;
+    fakeSessionControl.newSessionId = "B";
+    expect(await navigationProject.sessions.startNewSession(WORKSPACE)).toEqual({
+      ok: true,
+    });
+
+    const row = (id: string) =>
+      projectIndexes.catalog.store
+        .getState()
+        .sessionsByPath[WORKSPACE]?.find((entry) => entry.id === id);
+    const previousTime = "2026-11-24T10:00:00.000Z";
+    fakeSessionControl.listed = [
+      { sessionId: "A", cwd: WORKSPACE, updatedAt: previousTime },
+    ];
+    await preloadSessionList(WORKSPACE, true);
+    const newer = row("B");
+    expect(newer).toBeDefined();
+    expect(row("A")?.updatedAt).toBe(previousTime);
+
+    older.emit({
+      type: "session_info_update",
+      sessionId: "A",
+      title: "迟到的会话标题",
+    });
+    expect(row("B")).toBe(newer);
+    expect(row("A")).toMatchObject({
+      title: "迟到的会话标题",
+      updatedAt: previousTime,
+    });
+
+    const updatedAt = "2026-11-24T11:00:00.000Z";
+    older.emit({
+      type: "session_info_update",
+      sessionId: "A",
+      title: null,
+      updatedAt,
+    });
+    expect(row("B")).toBe(newer);
+    expect(row("A")).toMatchObject({
+      title: "迟到的会话标题",
+      updatedAt,
+    });
+    expect(useSessionStore.getState().activeSessionId).toBe("B");
   });
 
   it.each([WORKSPACE, "D:/another-project"])(
@@ -1458,7 +1845,7 @@ describe("后台会话执行隔离", () => {
       await openRealWorkspace(projectB, { sessionId: "B" });
       await openRealWorkspace(WORKSPACE, { listOnly: true });
       await openRealWorkspace(WORKSPACE, { sessionId: "A" });
-      expect(spawnTransport).toHaveBeenCalledTimes(4);
+      expect(spawnTransport).toHaveBeenCalledTimes(2);
       expect(
         fakeSessionControl.instances
           .filter((session) => session.sessionId !== null)
@@ -1705,7 +2092,7 @@ describe("preloadSessionList：项目会话列表查询", () => {
     ).toBe("已有名称");
     expect(useSessionStore.getState().activeSessionId).toBe("current");
   });
-  it("项目列表查询不加载消息，释放查询会话并保留四条连接", async () => {
+  it("项目列表查询不加载消息，释放查询会话并保留两条连接", async () => {
     fakeSessionControl.listed = [{ sessionId: "sess-pre", cwd: WORKSPACE }];
     const spawnsBefore = spawnTransport.mock.calls.length;
 
@@ -1719,7 +2106,7 @@ describe("preloadSessionList：项目会话列表查询", () => {
     ).toEqual(["sess-pre"]);
     expect(useSessionStore.getState().activeSessionId).toBeNull();
     expect(fakeSessionControl.loadCalls).toEqual([]);
-    expect(spawnTransport.mock.calls.length).toBe(spawnsBefore + 4);
+    expect(spawnTransport.mock.calls.length).toBe(spawnsBefore + 2);
     // 列表查询会话立即释放，连接由 Pool 保留。
     expect(fakeSessionControl.lastInstance?.isReleased).toBe(true);
     expect(fakeSessionControl.closeCount).toBe(1);
@@ -1732,7 +2119,7 @@ describe("preloadSessionList：项目会话列表查询", () => {
     const first = preloadSessionList(WORKSPACE);
     const second = preloadSessionList(WORKSPACE);
     await Promise.all([first, second]);
-    expect(spawnTransport.mock.calls.length).toBe(spawnsBefore + 4);
+    expect(spawnTransport.mock.calls.length).toBe(spawnsBefore + 2);
   });
 
   it("项目已有 runtime 在管：跳过预加载（列表由 runtime 权威回填）", async () => {
@@ -1764,7 +2151,7 @@ describe("preloadSessionList：项目会话列表查询", () => {
 });
 
 describe("项目目录缓存与共享连接", () => {
-  it("首次点击复用四条连接和已缓存列表，创建独立会话通道", async () => {
+  it("首次点击复用两条连接和已缓存列表，创建独立会话通道", async () => {
     const list = vi.spyOn(FakeAcpSession.prototype, "listSessions");
     await preloadSessionList(WORKSPACE);
     const prepared = fakeSessionControl.lastInstance!;
@@ -1773,7 +2160,7 @@ describe("项目目录缓存与共享连接", () => {
     expect(workingSession()).not.toBe(prepared);
     expect(initialize).not.toHaveBeenCalled();
     expect(list).toHaveBeenCalledTimes(1);
-    expect(spawnTransport).toHaveBeenCalledTimes(4);
+    expect(spawnTransport).toHaveBeenCalledTimes(2);
     list.mockRestore();
   });
 
@@ -1845,7 +2232,7 @@ describe("项目目录缓存与共享连接", () => {
     expect(
       projectIndexes.catalog.store.getState().sessionsByPath[WORKSPACE],
     ).toEqual([]);
-    expect(spawnTransport).toHaveBeenCalledTimes(4);
+    expect(spawnTransport).toHaveBeenCalledTimes(2);
     list.mockRestore();
   });
 
@@ -1889,7 +2276,7 @@ describe("项目目录缓存与共享连接", () => {
         recentWorkspaces: [{ path: "D:/replacement", lastOpenedAt: "now" }],
       });
       await preloadSessionList("D:/replacement");
-      expect(spawnTransport).toHaveBeenCalledTimes(4);
+      expect(spawnTransport).toHaveBeenCalledTimes(2);
       await vi.waitFor(() => expect(fakeSessionControl.closeCount).toBe(2));
       expect(
         projectIndexes.catalog.store.getState().sessionsByPath[
@@ -1951,13 +2338,150 @@ it("离开项目不终止已经打开的工作会话", async () => {
     useWorkspaceStore.getState().closeWorkspace();
     await vi.waitFor(() => expect(fakeSessionControl.closeCount).toBe(1));
     expect(closeA).not.toHaveBeenCalled();
-    expect(spawnTransport).toHaveBeenCalledTimes(4);
+    expect(spawnTransport).toHaveBeenCalledTimes(2);
   } finally {
     stop();
   }
 });
 
 describe("新会话草稿先行", () => {
+  it("共用主目录的单目录和多目录项目各自保留会话，Agent 旧会话只在单目录项目显示", async () => {
+    const primary = "D:/isolation/aaw";
+    const related = "D:/isolation/wuziqi";
+    const legacy = { sessionId: "isolation-agent-history", cwd: primary };
+    const projects = navigationProject.projects;
+    const group = projects.registerProject(primary, { name: "AAW + wuziqi", relatedPaths: [related] });
+    fakeSessionControl.listed = [legacy];
+    const list = (project: string) =>
+      projectIndexes.catalog.store.getState().sessionsByPath[project]?.map(({ id }) => id);
+
+    await preloadSessionList(group, true);
+    expect(list(group)).toEqual([]);
+    expect(fakeSessionControl.loadCalls).toEqual([]);
+    expect(()=>projects.registerProject(primary, { name: "AAW", relatedPaths: [] })).toThrow("主目录已有项目");
+    // 升级前可能已有同主目录的项目，直接还原持久化的旧条目。
+    const single=primary;
+    useWorkspaceStore.setState({recentWorkspaces:[...useWorkspaceStore.getState().recentWorkspaces,{path:single,lastOpenedAt:new Date().toISOString()}]});
+    await preloadSessionList(single, true);
+    expect(list(single)).toEqual([legacy.sessionId]);
+    expect(list(group)).toEqual([]);
+
+    fakeSessionControl.supportsRelatedDirectories = true;
+    fakeSessionControl.newSessionId = "isolation-group-chat";
+    const create = vi.spyOn(FakeAcpSession.prototype, "newSession");
+    try {
+      expect(await navigationProject.sessions.startNewSession(group)).toEqual({ ok: true });
+      expect(useSessionStore.getState().sendPrompt("开始多目录会话")).toBe(true);
+      await vi.waitFor(() =>
+        expect(useSessionStore.getState().activeSessionId).toBe(fakeSessionControl.newSessionId),
+      );
+      expect(create).toHaveBeenCalledWith(
+        primary,
+        expect.objectContaining({ additionalDirectories: [related] }),
+      );
+      const groupChat = { sessionId: fakeSessionControl.newSessionId, cwd: primary };
+      fakeSessionControl.listed = [legacy, groupChat];
+      await closeRealRuntime();
+      expect(()=>projects.updateProjectFolders(group, { name: "AAW + docs", relatedPaths: ["D:/isolation/docs"] })).toThrow("主目录已有项目");
+      await preloadSessionList(group, true);
+      await preloadSessionList(single, true);
+      expect(list(single)).toEqual([legacy.sessionId]);
+      expect(list(group)).toEqual([groupChat.sessionId]);
+      await expect(openRealWorkspace(single, { sessionId: groupChat.sessionId }))
+        .rejects.toThrow("该会话属于其他项目");
+      expect(fakeSessionControl.loadCalls).not.toContain(groupChat.sessionId);
+      await openRealWorkspace(group, { sessionId: groupChat.sessionId });
+      expect(fakeSessionControl.loadCalls).toContain(groupChat.sessionId);
+    } finally {
+      create.mockRestore();
+    }
+  });
+
+  it("新建会话继承项目配置，首发前携带关联目录创建会话，恢复不依赖最近项目列表", async () => {
+    const related = "D:/related-project";
+    const project = navigationProject.projects.registerProject(WORKSPACE, {
+      name: "Demo",
+      relatedPaths: [related],
+    });
+    fakeSessionControl.supportsRelatedDirectories = true;
+    fakeSessionControl.newSessionId = "new-multi-project-fixture";
+    const create = vi.spyOn(FakeAcpSession.prototype, "newSession");
+    const load = vi.spyOn(FakeAcpSession.prototype, "loadSession");
+    try {
+      expect(
+        await navigationProject.sessions.startNewSession(project),
+      ).toEqual({ ok: true });
+      expect(useSessionStore.getState().activeSessionId).toBe(
+        fakeSessionControl.newSessionId,
+      );
+      expect(useSessionStore.getState().relatedProjects?.paths).toEqual([
+        related,
+      ]);
+      expect(create).toHaveBeenCalledTimes(1);
+      expect(useSessionStore.getState().sendPrompt("读取关联项目")).toBe(true);
+      await vi.waitFor(() => expect(useSessionStore.getState().isAgentRunning).toBe(false));
+      expect(create).toHaveBeenCalledTimes(1);
+      expect(create).toHaveBeenCalledWith(
+        WORKSPACE,
+        expect.objectContaining({ additionalDirectories: [related] }),
+      );
+      const scope = useSessionStore.getState().agentKey!;
+      expect(
+        readRelatedProjects(project, scope, fakeSessionControl.newSessionId)
+          ?.paths,
+      ).toEqual([related]);
+      for (let index = 0; index < 10; index++)
+        useWorkspaceStore.getState().selectWorkspace(`D:/unrelated-${index}`);
+      expect(
+        useWorkspaceStore
+          .getState()
+          .recentWorkspaces.some(({ path }) => path === related),
+      ).toBe(false);
+      await closeRealRuntime();
+      await openRealWorkspace(project, {
+        sessionId: fakeSessionControl.newSessionId,
+      });
+      expect(load).toHaveBeenLastCalledWith(
+        fakeSessionControl.newSessionId,
+        WORKSPACE,
+        expect.objectContaining({ additionalDirectories: [related] }),
+      );
+    } finally {
+      create.mockRestore();
+      load.mockRestore();
+    }
+  });
+
+  it("不支持关联目录的 Agent 必须显式选择仅用主目录才可发送", async () => {
+    const project = navigationProject.projects.registerProject(WORKSPACE, {
+      name: "Demo",
+      relatedPaths: ["D:/related-project"],
+    });
+    fakeSessionControl.newSessionId = "primary-only-group-session";
+    const create = vi.spyOn(FakeAcpSession.prototype, "newSession");
+    try {
+      expect(
+        await navigationProject.sessions.startNewSession(project),
+      ).toEqual({ ok: true });
+      expect(useSessionStore.getState().relatedProjects?.error).toContain(
+        "不支持关联目录",
+      );
+      expect(useSessionStore.getState().sendPrompt("保留草稿")).toBe(false);
+      expect(create).not.toHaveBeenCalled();
+      await useSessionStore.getState().relatedProjects?.usePrimaryOnly();
+      expect(useSessionStore.getState().sendPrompt("保留草稿")).toBe(true);
+      await vi.waitFor(() =>
+        expect(create).toHaveBeenCalledWith(WORKSPACE, undefined),
+      );
+      expect(
+        useWorkspaceStore.getState().projectFolders?.[project]
+          ?.relatedPaths,
+      ).toEqual(["D:/related-project"]);
+    } finally {
+      create.mockRestore();
+    }
+  });
+
   it("慢连接期间立即切换空草稿，旧任务保活，迟到结果不抢回焦点", async () => {
     fakeSessionControl.listed = [{ sessionId: "running-A", cwd: WORKSPACE }];
     await openRealWorkspace(WORKSPACE, { sessionId: "running-A" });
@@ -2002,6 +2526,21 @@ describe("新会话草稿先行", () => {
     expect(cancel).not.toHaveBeenCalled();
     initialize.mockRestore();
     cancel.mockRestore();
+  });
+  it("新建会话交接时不向前台发布会隐藏输入框的连接中状态", async () => {
+    const pending = navigationProject.sessions.startNewSession(WORKSPACE);
+    expect(useSessionStore.getState().isDraftPreparing).toBe(true);
+    const hidden: boolean[] = [];
+    const unsubscribe = useSessionStore.subscribe((state) => {
+      hidden.push(state.isConnecting && !state.isDraftPreparing);
+    });
+    try {
+      expect(await pending).toEqual({ ok: true });
+      expect(hidden.length).toBeGreaterThan(0);
+      expect(hidden).not.toContain(true);
+    } finally {
+      unsubscribe();
+    }
   });
   it("同项目新草稿也立即隔离旧运行态，连接失败后留在草稿并可重试", async () => {
     await openRealWorkspace(WORKSPACE, { sessionId: "A" });
@@ -2185,7 +2724,7 @@ it("does not start a replacement until the connection owner confirms termination
     expect(
       kills.reduce((total, kill) => total + kill.mock.calls.length, 0),
     ).toBe(1);
-    expect(spawnTransport).toHaveBeenCalledTimes(4);
+    expect(spawnTransport).toHaveBeenCalledTimes(2);
     expect(fakeSessionControl.loadCalls).toEqual([]);
     expect(useSessionStore.getState().recovery.state).toBe("failed");
   } finally {

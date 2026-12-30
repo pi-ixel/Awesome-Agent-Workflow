@@ -68,12 +68,12 @@ it("opens the latest round directly and lets the inspector open the original rou
   }), { onOpenSession: open });
   await findStep("需求确认，运行中");
   fireEvent.click(screen.getByRole("button", { name: "打开「需求确认」第 2 轮会话" }));
-  expect(open).toHaveBeenLastCalledWith("latest");
+  expect(open).toHaveBeenLastCalledWith("latest", "run-1");
   expect(screen.queryByRole("complementary", { name: "节点详情" })).not.toBeInTheDocument();
   fireEvent.click(screen.getByRole("button", { name: "需求确认，运行中" }));
   fireEvent.click(screen.getByRole("button", { name: "第 1 轮" }));
   fireEvent.click(screen.getByRole("button", { name: "打开本轮会话" }));
-  expect(open).toHaveBeenLastCalledWith("previous");
+  expect(open).toHaveBeenLastCalledWith("previous", "run-1");
 });
 
 it("folds every abnormal state into one banner with the error code collapsed", async () => {
@@ -83,10 +83,16 @@ it("folds every abnormal state into one banner with the error code collapsed", a
   expect(alerts).toHaveLength(1);
   const banner = alerts[0]!;
   // 首行是人话原因（细节里更具体的错误码优先），处理建议另起一行，错误码折叠在「详情」之下，主操作只有一个。
-  expect(banner.firstElementChild?.nextElementSibling?.firstElementChild).toHaveTextContent("节点结果的提交通道出了问题。");
-  expect(banner).toHaveTextContent("可以在节点上点「处置…」");
+  const reason = within(banner).getByText(/节点结果的提交通道出了问题。/);
+  const hint = within(banner).getByText(/可以在节点上点「处置…」/);
+  expect(reason.compareDocumentPosition(hint) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
   expect(within(banner).getByText("详情").closest("details")).not.toHaveAttribute("open");
-  expect(within(banner).getAllByRole("button")).toHaveLength(1);
+  const buttons = within(banner).getAllByRole("button");
+  expect(buttons.filter((button) => !button.closest("details"))).toHaveLength(1);
+  const copy = within(banner).getByRole("button", { name: "复制详情" });
+  expect(copy).not.toBeVisible();
+  fireEvent.click(within(banner).getByText("详情"));
+  expect(copy).toBeVisible();
 });
 
 it("previews a rerun, then intervenes and continues the run", async () => {

@@ -5,6 +5,7 @@ import { installDesktopFoundation } from "../../src/bootstrap/foundation.ts";
 import * as workbenchPlugin from "../../src/plugins/workbench/index.ts";
 import * as agentsPlugin from "../../src/plugins/agents/index.ts";
 import * as acpConnectionPlugin from "../../src/plugins/acpConnection/index.ts";
+import * as agentRuntimePlugin from "../../src/plugins/agentRuntime/index.ts";
 
 it("设置经 Cordis 写回原存储键，独立诊断可读取主题，卸载后释放注册", async () => {
   const context = new Context();
@@ -21,6 +22,7 @@ it("设置经 Cordis 写回原存储键，独立诊断可读取主题，卸载�
     const { configuration } = await installDesktopFoundation(context);
     const { diagnostics } = await installDesktopFoundation(diagnosticWindow);
     await context.plugin(acpConnectionPlugin);
+    await context.plugin(agentRuntimePlugin);
     vi.spyOn(context.acpConnection, "createTransport").mockImplementation(() => {
       throw new Error("Unexpected Agent launch");
     });
@@ -29,6 +31,8 @@ it("设置经 Cordis 写回原存储键，独立诊断可读取主题，卸载�
     const { appearance } = context.workbench;
     expect(appearance.getSnapshot().language).toBe("zh-CN");
     expect(diagnostics.startupTheme()).toBe("warm");
+    expect(diagnosticWindow.agentRuntime).toBeUndefined();
+    expect(diagnosticWindow.codeagentSdk).toBeUndefined();
     expect(diagnosticWindow.acpRuntime).toBeUndefined();
     expect(diagnosticWindow.workbench).toBeUndefined();
     expect(diagnosticWindow.documents).toBeUndefined();
@@ -48,6 +52,7 @@ it("设置经 Cordis 写回原存储键，独立诊断可读取主题，卸载�
     expect(configuration.read(desktopSettingsKey)).toMatchObject({
       theme: "dark",
       language: "en-US",
+      codeagentRuntime: "acp",
       agentSettings: { chrys: { executablePath: "D:/agent.exe" } },
       foreignField: { kept: true },
     });

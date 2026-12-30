@@ -66,6 +66,7 @@ export function SkillGroup({
   );
 }
 export interface Actions {
+  optimize?: (skill: NativeSkill) => void;
   open: (skill: NativeSkill) => void;
   remove: (skill: NativeSkill, opener: HTMLButtonElement) => void;
   toggle: (skill: NativeSkill) => void;
@@ -99,12 +100,13 @@ export function ActionsRow({
   const button = "flex items-center gap-2.5 px-2 py-1.5 text-left";
   return (
     <div className="flex shrink-0 flex-wrap gap-1 border-t border-line pt-2 text-ui-sm sm:flex-col">
+      {actions.optimize && skill.kind === "directory" && !skill.isLink && !skill.disabledId && <ActionButton tone="ghost" className={button} onClick={() => actions.optimize?.(skill)} leadingIcon={<SkillIcon className="ui-icon-16" />}>优化技能</ActionButton>}
       <ActionButton
         tone="ghost"
         className={button}
         onClick={() => void copyPath()}
+        leadingIcon={<CopyIcon className="ui-icon-16" />}
       >
-        <CopyIcon className="ui-icon-16" />
         复制路径
       </ActionButton>
       {!skill.disabledId && (
@@ -112,8 +114,8 @@ export function ActionsRow({
           tone="ghost"
           className={button}
           onClick={() => actions.open(skill)}
+          leadingIcon={<FolderGlyph className="ui-icon-16" isExpanded={false} />}
         >
-          <FolderGlyph className="ui-icon-16" isExpanded={false} />
           {skill.kind === "inline" ? "定位配置" : "打开目录"}
         </ActionButton>
       )}
@@ -137,9 +139,11 @@ export function SkillCard({
   isToggling?: boolean;
 }) {
   const { menu, open, dismiss } = useMenuController();
+  const isEnabled = !skill.disabledId;
   return (
     <CapabilityCard
       name={skill.name}
+      isEnabled={isEnabled}
       description={skill.description}
       metadata={metadata}
       status={status}
@@ -148,7 +152,7 @@ export function SkillCard({
       toggle={
         <ToggleSwitch
           label={skill.name + " 启用"}
-          checked={!skill.disabledId}
+          checked={isEnabled}
           disabled={(actions.busy && !isToggling) || !!skill.unavailable}
           pending={isToggling}
           onChange={() => actions.toggle(skill)}
@@ -189,6 +193,7 @@ export function SkillCard({
                     icon: <FileIcon className="ui-icon-16" />,
                     onSelect: () => onDetail(anchor),
                   },
+                  ...(actions.optimize && skill.kind === "directory" && !skill.isLink && !skill.disabledId ? [{ id: "optimize", label: "优化技能", icon: <SkillIcon className="ui-icon-16" />, onSelect: () => actions.optimize?.(skill) }] : []),
                 ],
                 { trigger: anchor },
               );

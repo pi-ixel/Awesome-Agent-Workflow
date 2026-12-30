@@ -40,6 +40,13 @@ export interface DeskPilotStatus {
   readonly paused?: boolean;
   readonly paused_session_id?: string | null;
   readonly terminated_sessions?: readonly string[];
+  readonly control_sessions?: readonly {
+    session_id: string;
+    activation_id: string;
+  }[];
+  readonly control_target?: string | null;
+  readonly overlay_mode?: "Structured" | "Physical";
+  readonly control_diagnostics?: string | null;
 }
 
 export interface DeskPilotHost {
@@ -114,6 +121,9 @@ export function createDeskPilotHost(invoke: NativeInvoke): DeskPilotHost {
         mode,
       }),
     takeover: (sessionId) => invoke("deskpilot_takeover", { sessionId }),
+    takeoverActive: () => invoke("deskpilot_takeover_active"),
+    releaseControl: (sessionId, activationId) =>
+      invoke("deskpilot_release_control", { sessionId, activationId }),
     beginTurn: (sessionId) => invoke("deskpilot_begin_turn", { sessionId }),
     releaseLease: (sessionId) =>
       invoke("deskpilot_release_lease", { sessionId }),
@@ -143,6 +153,10 @@ export function createDeskPilotHost(invoke: NativeInvoke): DeskPilotHost {
       ),
     onTakeover: (listener) =>
       listen<DeskPilotTakeoverEvent>("deskpilot://takeover", ({ payload }) => {
+        void listener(payload);
+      }),
+    onControl: (listener) =>
+      listen<DeskPilotControlEvent>("deskpilot://control", ({ payload }) => {
         void listener(payload);
       }),
     onEscape: (listener) =>

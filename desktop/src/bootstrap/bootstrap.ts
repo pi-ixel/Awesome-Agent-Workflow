@@ -1,3 +1,5 @@
+import * as agentRuntimePlugin from "../plugins/agentRuntime/index.ts";
+import * as codeagentSdkPlugin from "../plugins/codeagentSdk/index.ts";
 import { Context } from "cordis";
 import { settingsStorageCategory } from "../plugins/diagnostics/service.ts";
 import { installDesktopFoundation } from "./foundation.ts";
@@ -12,18 +14,30 @@ import type { WorkbenchService } from "../plugins/workbench/service.ts";
 import * as agentsPlugin from "../plugins/agents/index.ts";
 import * as workbenchPlugin from "../plugins/workbench/index.ts";
 import * as documentsPlugin from "../plugins/documents/index.ts";
+import * as officePlugin from "../plugins/office/index.ts";
+import * as tracePlugin from "../plugins/trace/index.ts";
 import * as gitPlugin from "../plugins/git/index.ts";
 import * as terminalPlugin from "../plugins/terminal/index.ts";
 import * as workflowPlugin from "../plugins/workflow/index.ts";
 import * as skillsPlugin from "../plugins/skills/index.ts";
+import * as optimizationPlugin from "../plugins/optimization/index.ts";
 import * as mcpPlugin from "../plugins/mcp/index.ts";
+import * as marketplacePlugin from "../plugins/marketplace/index.ts";
 import * as deskpilotPlugin from "../plugins/deskpilot/index.ts";
 import * as accountPlugin from "../plugins/account/index.ts";
+import * as toolsPlugin from "../plugins/tools/index.ts";
 import * as updatesPlugin from "../plugins/updates/index.ts";
 import * as browserPlugin from "../plugins/browser/index.ts";
 import * as remoteProjectPlugin from "../plugins/remoteProject/index.ts";
 import * as scheduledTasksPlugin from "../plugins/scheduledTasks/index.ts";
+import * as taskBoardPlugin from "../plugins/taskBoard/index.ts";
+import * as experimentsPlugin from "../plugins/experiments/index.ts";
+import { bindExperiments } from "./experiments.ts";
+import * as festivalPlugin from "../plugins/festival/index.ts";
+import * as visualPlugin from "../plugins/visual/index.ts";
+import * as wrappedPlugin from "../plugins/wrapped/index.ts";
 import { desktopPanelLayouts } from "./panelLayouts.ts";
+import { bindWorkbenchResume } from "./workbenchResume.ts";
 
 export type DesktopSessionOperations = NonNullable<
   Parameters<typeof projectPlugin.apply>[1]["operations"]
@@ -54,6 +68,7 @@ export function createDesktopRuntime(
           (() => ({
             ...diagnosticsSnapshot(),
             connections: context.acpConnection?.diagnostics() ?? [],
+            agentRuntimes: context.agentRuntime?.diagnostics() ?? [],
           })),
         async (id) => context.acpConnection?.probe(id),
       );
@@ -77,31 +92,60 @@ export function createDesktopRuntime(
           : undefined,
       });
       await context.plugin(acpConnectionPlugin);
+      await context.plugin(agentRuntimePlugin);
       await context.plugin(agentsPlugin);
       await context.plugin(acpRuntimePlugin);
+      await context.plugin(codeagentSdkPlugin);
       await context.plugin(projectPlugin, {
         operations,
         getLayout: () => context.workbench,
         startBackground: startProjectBackground,
       });
       await context.plugin(documentsPlugin);
+      await context.plugin(officePlugin);
+      await context.plugin(tracePlugin);
       await context.plugin(gitPlugin);
-      await context.plugin(terminalPlugin);
+      await context.plugin(terminalPlugin, {
+        restoreTabs: options.observeWindowClose === true,
+      });
       await context.plugin(workflowPlugin);
       await context.plugin(skillsPlugin);
+      await context.plugin(optimizationPlugin);
       await context.plugin(mcpPlugin);
+      await context.plugin(marketplacePlugin);
       await context.plugin(deskpilotPlugin);
       await context.plugin(accountPlugin);
+      await context.plugin(toolsPlugin);
       await context.plugin(updatesPlugin);
       await context.plugin(browserPlugin);
       await context.plugin(remoteProjectPlugin);
+      await context.plugin(visualPlugin);
+      await context.plugin(wrappedPlugin);
+      // 只是点缀，装不上也不影响启动。
+      await Promise.resolve(context.plugin(festivalPlugin)).catch(
+        (cause: unknown) => console.error("节日装扮没有装上", cause),
+      );
+      if (import.meta.env.VITE_FULL_OFFLINE === "1" && context.host.voice) await context.plugin(await import("../plugins/voiceInput/index.ts"));
       await contribute?.(context);
       await context.plugin(scheduledTasksPlugin);
+      await context.plugin(taskBoardPlugin);
+      // 实验性功能默认关闭，在设置里打开后才按需加载并装上。
+      await context.plugin(experimentsPlugin);
+      await bindExperiments(context, {
+        supervisor: () => import("../plugins/supervisor/index.ts"),
+      });
       context.project.sessions.resumePendingDeletions?.();
+      if (options.observeWindowClose)
+        context.effect(
+          () => bindWorkbenchResume(context),
+          "desktop:workbench-resume",
+        );
       return {
         ...foundation,
         acpConnection: context.acpConnection,
         acpRuntime: context.acpRuntime,
+        agentRuntime: context.agentRuntime,
+        codeagentSdk: context.codeagentSdk,
         project: context.project,
         agents: context.agents,
         workbench: context.workbench,
@@ -110,6 +154,7 @@ export function createDesktopRuntime(
         terminal: context.terminal,
         workflow: context.workflow,
         skills: context.skills,
+        optimization: context.optimization,
         account: context.account,
         updates: context.updates,
         remoteProject: context.remoteProject,
@@ -126,12 +171,17 @@ export function createDesktopRuntime(
       try {
         await ready;
         try {
+          await context.optimization?.shutdown();
+        } catch (error) {
+          errors.push(error);
+        }
+        try {
           await context.project?.shutdown(options);
         } catch (error) {
           errors.push(error);
         }
         try {
-          await context.acpRuntime?.shutdown(options);
+          await context.agentRuntime?.shutdown(options);
         } catch (error) {
           errors.push(error);
         }

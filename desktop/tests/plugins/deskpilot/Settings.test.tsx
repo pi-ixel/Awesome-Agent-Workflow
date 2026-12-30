@@ -103,7 +103,7 @@ it("提供 Computer Use 与授权审计的键盘可访问说明", async () => {
   await screen.findByText("授权与审计");
 
   const computerUseHelp = screen.getByRole("button", {
-    name: "Computer Use 功能说明",
+    name: "内置 DeskPilot说明",
   });
   fireEvent.focus(computerUseHelp);
   expect(screen.getByRole("tooltip").textContent).toContain("AAW 审批体系");

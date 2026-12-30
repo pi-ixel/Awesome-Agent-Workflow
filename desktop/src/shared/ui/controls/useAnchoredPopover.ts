@@ -5,21 +5,39 @@ export function useAnchoredPopover(
   open: boolean,
   anchorRef: RefObject<HTMLElement | null>,
   panelRef: RefObject<HTMLElement | null>,
+  {
+    heightLimit = 256,
+    align = "end",
+    horizontalBoundary,
+  }: {
+    readonly heightLimit?: number;
+    /** 和触发控件的哪一边对齐。 */
+    readonly align?: "start" | "end";
+    /** 在分栏内展开时约束左右边界，仍允许向上或向下浮出。 */
+    readonly horizontalBoundary?: RefObject<HTMLElement | null>;
+  } = {},
 ) {
   useLayoutEffect(() => {
     const anchor = anchorRef.current;
     const panel = panelRef.current;
     if (!open || !anchor || !panel) return;
+    const boundary = horizontalBoundary?.current;
     panel.showPopover?.();
     const position = () => {
       const anchorBox = anchor.getBoundingClientRect();
       const gap = 4;
       const margin = 8;
-      const availableWidth = Math.max(0, window.innerWidth - 2 * margin);
+      const bounds = boundary?.getBoundingClientRect();
+      const left = Math.max(margin, bounds?.left ?? 0);
+      const right = Math.min(
+        window.innerWidth - margin,
+        bounds?.right ?? window.innerWidth,
+      );
+      const availableWidth = Math.max(0, right - left);
       const below = window.innerHeight - anchorBox.bottom - gap - margin;
       const above = anchorBox.top - gap - margin;
       const upwards =
-        below < Math.min(panel.scrollHeight, 256) && above > below;
+        below < Math.min(panel.scrollHeight, heightLimit) && above > below;
       Object.assign(panel.style, {
         position: "fixed",
         margin: "0",
@@ -27,10 +45,12 @@ export function useAnchoredPopover(
         bottom: "auto",
         minWidth: `${Math.min(availableWidth, Math.max(anchorBox.width, 160))}px`,
         maxWidth: `${availableWidth}px`,
-        maxHeight: `${Math.max(0, Math.min(256, upwards ? above : below))}px`,
+        maxHeight: `${Math.max(0, Math.min(heightLimit, upwards ? above : below))}px`,
       });
       const { offsetWidth: width, offsetHeight: height } = panel;
-      panel.style.left = `${Math.max(margin, Math.min(anchorBox.right - width, window.innerWidth - width - margin))}px`;
+      const preferred =
+        align === "start" ? anchorBox.left : anchorBox.right - width;
+      panel.style.left = `${Math.max(left, Math.min(preferred, right - width))}px`;
       panel.style.top = `${Math.max(margin, upwards ? anchorBox.top - gap - height : anchorBox.bottom + gap)}px`;
     };
     position();
@@ -40,6 +60,7 @@ export function useAnchoredPopover(
         : new ResizeObserver(position);
     observer?.observe(anchor);
     observer?.observe(panel);
+    if (boundary) observer?.observe(boundary);
     const onScroll = (event: Event) => {
       if (event.target instanceof Node && panel.contains(event.target)) return;
       position();
@@ -52,5 +73,5 @@ export function useAnchoredPopover(
       window.removeEventListener("scroll", onScroll, true);
       panel.hidePopover?.();
     };
-  }, [open, anchorRef, panelRef]);
+  }, [open, anchorRef, panelRef, heightLimit, align, horizontalBoundary]);
 }

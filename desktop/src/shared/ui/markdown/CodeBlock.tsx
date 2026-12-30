@@ -1,17 +1,20 @@
+import { downloadText } from "./downloadText.ts";
 import { MarkdownAppearance } from "./theme.ts";
 import { IconButton } from "../IconButton.tsx";
-/**
- * 代码块 chrome(移植自 ZCode components/ai-elements/code-block.tsx 的
- * 头栏与动作按钮;高亮本体来自 streamdown 的 @streamdown/code 插件,
- * 这里只包壳:语言图标 + 语言标签 + 换行切换 + 复制 + mermaid 分支与放大预览)。
- */
-import { Maximize2Icon, WrapTextIcon } from "../icons.tsx";
+import type { HighlightOptions, HighlightResult } from "@streamdown/code";
+import {
+  ArrowDownToLineIcon,
+  ListFilterIcon,
+  Maximize2Icon,
+  WrapTextIcon,
+} from "../icons.tsx";
+import { SegmentedControl } from "../controls/SegmentedControl.tsx";
 import {
   createContext,
+  Fragment,
   useCallback,
   useContext,
   useEffect,
-  useLayoutEffect,
   useMemo,
   useRef,
   useState,
@@ -25,11 +28,7 @@ import { FileDisplayIcon } from "../file-icons/fileDisplay.tsx";
 import { resolveIconName } from "../file-icons/fileDisplayHelpers.ts";
 import { DiagramPreviewDialog } from "./DiagramPreviewDialog.tsx";
 import { MermaidBlock } from "./MermaidBlock.tsx";
-import {
-  codeHashOf,
-  isCodeVisible,
-  markCodeVisibleAndFlush,
-} from "./deferredCodePlugin.ts";
+import { observeOnceVisible } from "./visibleReference.ts";
 import {
   getCurrentMermaidDocumentVisibility,
   isMermaidLanguage,
@@ -169,9 +168,11 @@ export type CodeBlockProps = HTMLAttributes<HTMLDivElement> & {
   /** 原始代码文本(复制 / mermaid 判定用)。 */
   readonly code: string;
   readonly language: string;
-  /** 高亮后的 pre > code 子树(由 streamdown 的 code 插件产出)。 */
+  readonly meta?: string;
+  /** 原文以及纯文本代码块内的文件链接。 */
   readonly children?: ReactNode;
   readonly appTheme?: "dark" | "warm";
+  readonly canRenderDiagram?: boolean;
   /**
    * 消息是否仍在流式输出(由 MarkdownView 的 pre 映射从消息级 streaming
    * 透传;缺省 false 兼容静态渲染)。流式期按 ZCode 跳过 mermaid 分支、
@@ -184,13 +185,17 @@ export type CodeBlockProps = HTMLAttributes<HTMLDivElement> & {
 export function CodeBlock({
   code,
   language,
+  meta,
   children,
   appTheme,
+  canRenderDiagram = true,
   streaming = false,
   ...props
 }: CodeBlockProps) {
   const appearance = useContext(MarkdownAppearance);
   const [isWrapped, setIsWrapped] = useState(false);
+  const [showLineNumbers, setShowLineNumbers] = useState(false);
+  const [isSource, setIsSource] = useState(false);
   const [previewOpen, setPreviewOpen] = useState(false);
   const [preview, setPreview] = useState<{ code: string; svg: string } | null>(null);
   const previewSvg = preview?.code === code ? preview.svg : null;
@@ -198,20 +203,17 @@ export function CodeBlock({
     setPreview(svg === null ? null : { code, svg });
   }, [code]);
   const containerRef = useRef<HTMLDivElement | null>(null);
-  // 最新代码哈希（流式期逐 chunk 变化）；IO 回调经此取当前块
-  const hashRef = useRef<string>("");
-  useLayoutEffect(() => {
-    hashRef.current = codeHashOf(code);
-  }, [code]);
   const closePreview = useCallback(() => setPreviewOpen(false), []);
   const toggleWrapLongLines = useCallback(() => {
     setIsWrapped((current) => !current);
+    setShowLineNumbers(false);
   }, []);
   const contextValue = useMemo(
     () => ({ code, toggleWrapLongLines, wrapLongLines: isWrapped }),
     [code, isWrapped, toggleWrapLongLines],
   );
-  const canRenderMermaidCode = shouldRenderMermaidCodeBlock(language, code);
+  const canRenderMermaidCode =
+    canRenderDiagram && shouldRenderMermaidCodeBlock(language, code);
   const documentVisibilityRevision =
     useDocumentVisibilityRevision(canRenderMermaidCode);
   // 渲染预算门禁(移植 ZCode):可见性 + 源码规模 + 复杂度评分,
@@ -254,47 +256,70 @@ export function CodeBlock({
     }
   }
 
-  // 首帧同步量位（useLayoutEffect 在绘制前跑）：本块在首屏视口内（±200px
-  // 预高亮带）就立即标记可见并冲刷排队高亮——微任务在绘制前完成，首屏块
-  // 不会出现素色闪烁。视口外块走下方 IO。mermaid 分支接管时不排高亮
-  // （图渲染成功后 code 子树不可见；流式期/超预算退回的代码块照常高亮）。
-  useLayoutEffect(() => {
-    if (showMermaid) return;
-    const hash = hashRef.current;
-    if (isCodeVisible(hash)) return;
-    const node = containerRef.current;
-    if (node === null) return;
-    const rect = node.getBoundingClientRect();
-    if (rect.top < window.innerHeight + 200 && rect.bottom > -200) {
-      markCodeVisibleAndFlush(hash);
-    }
-  });
-
-  // 视口外块：进入视口（±200px 预高亮带）后冲刷高亮。观察的是节点而非
-  // 代码内容，流式换哈希不重建观察器。
+  const grammar = language.trim().toLowerCase();
+  const canHighlight = !!grammar && grammar !== "text" && !canRenderMermaidCode;
+  const codeText = useMemo(() => code.replace(/(?:\r?\n)+$/u, ""), [code]);
+  const [hasEnteredViewport, setHasEnteredViewport] = useState(
+    () => typeof IntersectionObserver === "undefined",
+  );
+  const [highlight, setHighlight] = useState<{
+    code: string;
+    language: string;
+    tokens: HighlightResult["tokens"];
+  }>();
   useEffect(() => {
-    if (showMermaid) return;
     const node = containerRef.current;
-    if (node === null || typeof IntersectionObserver === "undefined") return;
-    const observer = new IntersectionObserver(
-      (entries) => {
-        if (!entries.some((entry) => entry.isIntersecting)) return;
-        const hash = hashRef.current;
-        if (!isCodeVisible(hash)) {
-          markCodeVisibleAndFlush(hash);
-        }
-      },
-      { rootMargin: "200px 0px" },
-    );
-    observer.observe(node);
-    return () => observer.disconnect();
-  }, [showMermaid]);
+    if (!node || !canHighlight || hasEnteredViewport) return;
+    return observeOnceVisible(node, () => setHasEnteredViewport(true));
+  }, [canHighlight, hasEnteredViewport]);
+
+  useEffect(() => {
+    if (!canHighlight || !hasEnteredViewport) return;
+    let active = true;
+    const accept = ({ tokens }: HighlightResult) => {
+      if (active) setHighlight({ code: codeText, language: grammar, tokens });
+    };
+    void import("@streamdown/code")
+      .then(({ code: highlighter }) => {
+        const supportedLanguage = grammar as HighlightOptions["language"];
+        if (!active || !highlighter.supportsLanguage(supportedLanguage)) return;
+        const result = highlighter.highlight(
+          {
+            code: codeText,
+            language: supportedLanguage,
+            themes: highlighter.getThemes(),
+          },
+          accept,
+        );
+        if (result) accept(result);
+      })
+      .catch((error) => logger.debug("[CodeBlock] 语法高亮不可用", { error }));
+    return () => {
+      active = false;
+    };
+  }, [canHighlight, codeText, grammar, hasEnteredViewport, logger]);
+
+  const tokens =
+    canHighlight && highlight?.code === codeText && highlight.language === grammar
+      ? highlight.tokens
+      : undefined;
 
   // 头栏标签 = 原始语言 token（ZCode languageLabel 语义，空语言兜底
   // "text"）；语言映射的示例文件名只用于解析头栏文件图标。
   const displayFile = resolveCodeBlockDisplayFile(language.trim());
   const fileIconName = resolveIconName(displayFile);
   const languageLabel = language.trim() === "" ? "text" : language.trim();
+  const lineCount = useMemo(
+    () => codeText.split("\n").length,
+    [codeText],
+  );
+  const numbers = useMemo(
+    () =>
+      showLineNumbers
+        ? Array.from({ length: lineCount }, (_, index) => index + 1).join("\n")
+        : "",
+    [lineCount, showLineNumbers],
+  );
 
   return (
     <CodeBlockContext.Provider value={contextValue}>
@@ -302,13 +327,18 @@ export function CodeBlock({
         ref={containerRef}
         className="group relative my-4 w-full overflow-hidden rounded-popover border border-line bg-surface"
         data-language={language}
+        data-markdown-count-ignore={canRenderMermaidCode || undefined}
         style={{
           containIntrinsicSize: "auto 200px",
           contentVisibility: "auto",
         }}
         {...props}
       >
-        <div className="flex items-center justify-between gap-3 px-3 py-2 text-ui-base text-ink-mute">
+        <div
+          data-markdown-count-ignore
+          data-file-find-ignore
+          className="flex flex-wrap items-center justify-between gap-2 border-b border-line px-3 py-2 text-ui-base text-ink-mute"
+        >
           <span className="flex min-w-0 items-center gap-2">
             <FileDisplayIcon
               name={fileIconName}
@@ -317,45 +347,134 @@ export function CodeBlock({
             <span className="min-w-0 truncate font-mono lowercase">
               {languageLabel}
             </span>
+            <span className="markdown-mono shrink-0 text-ui-caption">
+              {lineCount} 行
+            </span>
+            {meta && (
+              <span
+                className="min-w-0 truncate text-ui-caption"
+                data-hint={meta}
+              >
+                {meta}
+              </span>
+            )}
           </span>
           <div className="-my-1 -mr-1 flex items-center gap-1">
             {/* 有意偏离 ZCode：启发式命中的无标注块也显示放大钮（ZCode 只看
                 isMermaidLanguage，启发式块给出的是对图主体无效的换行钮）。 */}
-            {isMermaidLanguage(language) || canRenderMermaid ? (
-              <CodeBlockPreviewButton
-                disabled={!canRenderMermaid || previewSvg === null}
-                onClick={() => setPreviewOpen(true)}
-              />
+            {canRenderDiagram &&
+            (isMermaidLanguage(language) || canRenderMermaid) ? (
+              <>
+                {showMermaid && (
+                  <SegmentedControl
+                    groupLabel="Mermaid 显示方式"
+                    value={isSource ? "source" : "diagram"}
+                    options={[
+                      { value: "diagram", label: "图表" },
+                      { value: "source", label: "源码" },
+                    ]}
+                    onChange={(value) => setIsSource(value === "source")}
+                  />
+                )}
+                <IconButton
+                  appearance="toolbar"
+                  iconSize="compact"
+                  aria-label="导出 SVG"
+                  disabled={!previewSvg}
+                  onClick={() => {
+                    if (!previewSvg) return;
+                    downloadText(
+                      "diagram.svg",
+                      previewSvg,
+                      "image/svg+xml;charset=utf-8",
+                    );
+                  }}
+                >
+                  <ArrowDownToLineIcon className="ui-icon-14" />
+                </IconButton>
+                <CodeBlockPreviewButton
+                  disabled={!canRenderMermaid || previewSvg === null}
+                  onClick={() => setPreviewOpen(true)}
+                />
+              </>
             ) : (
-              <CodeBlockWrapButton />
+              <>
+                <CodeBlockWrapButton />
+                <IconButton
+                  appearance="toolbar"
+                  iconSize="compact"
+                  aria-label={showLineNumbers ? "隐藏行号" : "显示行号"}
+                  aria-pressed={showLineNumbers}
+                  onClick={() => {
+                    if (!showLineNumbers) setIsWrapped(false);
+                    setShowLineNumbers((visible) => !visible);
+                  }}
+                >
+                  <ListFilterIcon className="ui-icon-14" />
+                </IconButton>
+              </>
             )}
             <CopyButton
               getText={() => code}
-              label="复制代码"
+              label={canRenderMermaidCode ? "复制 Mermaid 源码" : "复制代码"}
               iconOnly
               size="md"
             />
           </div>
         </div>
-        <div className="p-2 pb-3 pt-0">
-          {showMermaid ? (
+        <div className="min-w-0">
+          {showMermaid && !isSource ? (
             <MermaidBlock
               key={code}
               code={code}
               theme={appTheme ?? appearance.theme}
+              visibilityTarget={containerRef}
               onOpenPreview={() => setPreviewOpen(true)}
               onPreviewSvgChange={setPreviewSvg}
             />
           ) : (
-            <pre
-              className={`p-2 text-ui-sm leading-relaxed [&_code]:text-ui-sm ${
-                isWrapped
-                  ? "whitespace-pre-wrap break-words"
-                  : "overflow-x-auto whitespace-pre"
-              }`}
-            >
-              {children}
-            </pre>
+            <div className="flex min-w-0">
+              {!!numbers && !isWrapped && (
+                <pre
+                  aria-hidden="true"
+                  data-markdown-count-ignore
+                  data-file-find-ignore
+                  className="markdown-mono select-none border-r border-line px-2.5 py-2 text-right text-ui-sm leading-relaxed text-ink-mute"
+                >
+                  {numbers}
+                </pre>
+              )}
+              <pre
+                className={`markdown-mono min-w-0 flex-1 px-3 py-2 text-ui-sm leading-relaxed [&_code]:text-ui-sm ${isWrapped ? "whitespace-pre-wrap break-words" : "overflow-x-auto whitespace-pre"}`}
+              >
+                {tokens ? (
+                  <code className="font-mono">
+                    {tokens.map((line, lineIndex) => (
+                      <Fragment key={lineIndex}>
+                        {lineIndex > 0 && "\n"}
+                        {line.map(({ content, htmlStyle }, tokenIndex) => {
+                          const light = htmlStyle?.color;
+                          const dark = htmlStyle?.["--shiki-dark"];
+                          const color =
+                            light && dark
+                              ? `light-dark(${light}, ${dark})`
+                              : (light ?? dark);
+                          return (
+                            <span key={tokenIndex} style={{ color }}>
+                              {content}
+                            </span>
+                          );
+                        })}
+                      </Fragment>
+                    ))}
+                  </code>
+                ) : showMermaid && isSource ? (
+                  codeText
+                ) : (
+                  children ?? codeText
+                )}
+              </pre>
+            </div>
           )}
         </div>
         {previewSvg !== null && (

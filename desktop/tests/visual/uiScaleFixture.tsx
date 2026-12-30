@@ -1,12 +1,15 @@
+import { navigationPreference } from "../../src/shared/navigationPreference.ts";
+import { Settings as VoiceSettings } from "../../src/plugins/voiceInput/ui/Settings.tsx";
 import { createRoot } from "react-dom/client";
 import { Disclosure } from "../../src/shared/ui/Disclosure.tsx";
 import { BrandLoading } from "../../src/shared/ui/BrandLoading.tsx";
 import { useEffect, useState, useSyncExternalStore } from "react";
 import { MarkdownAppearance } from "../../src/shared/ui/markdown/theme.ts";
+import { MarkdownSystemBrowser } from "../../src/shared/ui/markdown/systemBrowser.ts";
 import { observeAppearance } from "../../src/shared/ui/observeAppearance.ts";
 import { FileDisplayIcon } from "../../src/shared/ui/file-icons/fileDisplay.tsx";
 import { ICON_VARIANTS } from "../../src/shared/ui/file-icons/fileDisplayHelpers.ts";
-import { embeddedFieldClass, fieldSurfaceClass, settingsInputClass, settingsNumberInputClass, settingsTextareaClass } from "../../src/shared/ui/inputStyles.ts";
+import { composerFieldClass, fieldSurfaceClass, settingsInputClass, settingsNumberInputClass, settingsTextareaClass } from "../../src/shared/ui/inputStyles.ts";
 import { SelectionFixture } from "./selectionFixture.tsx";
 import { FileTreeRow } from "../../src/plugins/documents/ui/file-tree/FileTreeRow.tsx";
 import {
@@ -19,6 +22,10 @@ import {
 } from "../../src/plugins/workbench/appearance/windowAppearance.ts";
 import type { WorkbenchService } from "../../src/plugins/workbench/service.ts";
 import { WorkbenchContext } from "../../src/plugins/workbench/ui/bindings/react.ts";
+import { createEditorPreferences } from "../../src/plugins/workbench/appearance/editorPreferences.ts";
+import { createConfigurationScope } from "../../src/plugins/configuration/storage/records.ts";
+import { CodeDisplaySettings, EditorSettings } from "../../src/plugins/workbench/ui/EditorSettings.tsx";
+import { formatRemoteProjectPath } from "../../src/shared/panelPaths.ts";
 import { workbenchSettings } from "../../src/plugins/workbench/ui/settingsContributions.tsx";
 import { EmptyState } from "../../src/shared/ui/EmptyState.tsx";
 import { ActionButton, Checkbox, rowSelectedClass } from "../../src/shared/ui/controls.tsx";
@@ -54,6 +61,22 @@ const workbench = {
   getSnapshot: () => snapshot,
   subscribe: () => () => {},
 } as unknown as WorkbenchService;
+// The isolated fixture exercises SSH-specific preferences without connecting to a host.
+function editorSurface() {
+  let record: string | null = null;
+  const owner = createEditorPreferences(createConfigurationScope({
+    getItem: () => record,
+    setItem: (_, value) => { record = value; },
+  }, "editor-fixture"));
+  owner.service.enable("autoSave", "remoteAutoSave", "font", "tabSize", "softWrap");
+  const state = { contextPath: formatRemoteProjectPath("fixture", "/sample") };
+  return {
+    ...workbench,
+    navigation: { getState: () => state, subscribe: () => () => {} },
+    editorPreferences: owner.service,
+  } as unknown as WorkbenchService;
+}
+const editorWorkbench = editorSurface();
 const { View: GeneralSettings } = workbenchSettings.find(
   (entry) => entry.id === "general",
 )!;
@@ -67,8 +90,17 @@ const TerminalFixture = terminalParams.has("terminal-dock")
 const BrowserFixture = terminalParams.has("browser-appearance")
   ? (await import("./browserAppearanceFixture.tsx")).BrowserAppearanceFixture
   : null;
-const UpdateButtonFixture = terminalParams.has("update-button")
-  ? (await import("./updateButtonFixture.tsx")).UpdateButtonFixture
+if (terminalParams.has("navigation-available")) navigationPreference.supported();
+const updateFixtures = terminalParams.has("update-button") || terminalParams.has("update-settings") || terminalParams.has("switch-settings")
+  ? await import("./updateButtonFixture.tsx")
+  : null;
+const UpdateFixture = terminalParams.has("switch-settings")
+  ? updateFixtures?.SwitchSettingsFixture
+  : terminalParams.has("update-settings")
+  ? updateFixtures?.UpdateSettingsFixture
+  : updateFixtures?.UpdateButtonFixture;
+const AdditionalSwitchFixture = terminalParams.has("additional-switches")
+  ? (await import("./additionalSwitchFixture.tsx")).AdditionalSwitchFixture
   : null;
 const AnnotationSummaryFixture = terminalParams.has("annotation-summary")
   ? (await import("./annotationSummaryFixture.tsx")).AnnotationSummaryFixture
@@ -80,21 +112,30 @@ const StatusFixture = terminalParams.has("status-controls")
   ? (await import("./statusFixture.tsx")).StatusFixture
   : null;
 const linkSample = new URLSearchParams(location.search).has("links");
+const replyPathSample = terminalParams.has("reply-paths");
 const isUnifiedDiff = terminalParams.has("git-unified");
 const GitNavigationFixture = terminalParams.has("git-navigation") || isUnifiedDiff
   ? (await import("./gitNavigationFixture.tsx")).GitNavigationFixture
   : null;
-const MarkdownView = (linkSample || new URLSearchParams(location.search).has("markdown"))
+const MarkdownView = (linkSample || replyPathSample || new URLSearchParams(location.search).has("markdown"))
   ? (await import("../../src/shared/ui/MarkdownView.tsx")).MarkdownView
   : null;
 
-function reportSampleFile(path: string) {
+function reportSampleFile(path: string, line?: number) {
   document.documentElement.dataset.openedFile = path;
+  document.documentElement.dataset.openedLine = String(line ?? "");
 }
 function reportSampleLink(url: string) {
   document.documentElement.dataset.openedUrl = url;
   return Promise.resolve();
 }
+const sampleChecks: string[] = [];
+function verifyReplyPath(_root: string, path: string) {
+  sampleChecks.push(path);
+  document.documentElement.dataset.replyFileChecks = sampleChecks.join(",");
+  return Promise.resolve({ path, kind: "file" as const });
+}
+const replyPathFiles = { root: "/project", verify: verifyReplyPath, open: reportSampleFile };
 
 async function refreshSample() {
   const response = await fetch("/tests/visual/uiScaleFixture.html?sample-refresh");
@@ -119,9 +160,51 @@ function MarkdownSample() {
   }, []);
   return MarkdownView && (
     <MarkdownAppearance value={secondary ? mirrored : preferences}>
-      {linkSample ? (
+      {terminalParams.has("file-chips") ? (
+        <section aria-label="正文文件引用" className="bg-base p-3">
+          <MarkdownView replyFiles={{
+            ...replyPathFiles,
+            verify: (root, path) => path === "/pptx" ? Promise.resolve(null) : verifyReplyPath(root, path),
+          }} fileRoot="/project" text={[
+            "请在 Desktop 中**重新打开** `演示文稿-1750a198.pptx` 的编辑草稿，并保持打开状态。然后重新发起一次 `/pptx` 即可。",
+            "长文件名示例 `超级单兵_研发工作方式升级_董事长汇报_03版式保留与推导补充.pptx`",
+            "相关文件 [项目周报.docx](./项目周报.docx) `交付进度.xlsx` `验收清单.pdf`",
+          ].join("\n\n")} />
+        </section>
+      ) : replyPathSample ? (
+        <div aria-label="可滚动的路径示例" className="h-40 overflow-y-auto">
+          <MarkdownView
+            replyFiles={replyPathFiles}
+            fileRoot="/project"
+            text={[
+              "文件 src/main.ts:8，再次引用 src/main.ts:13，孤立符号 `/`。",
+              ...Array.from({ length: 18 }, () => "滚动后继续阅读。"),
+              "[远程路径](/home/user/demo.md#L5)",
+            ].join("\n\n")}
+          />
+        </div>
+      ) : terminalParams.has("signed-link") ? (
+        <MarkdownView
+          replyFiles={{ root: "/project" }}
+          onOpenExternal={reportSampleLink}
+          text={"https://example.org/report?a[]=1&amp;b=A+B&range=$5-$10&sig=abc_"}
+        />
+      ) : terminalParams.has("system-browser") ? (
+        <MarkdownSystemBrowser.Provider value={reportSampleLink}>
+          <MarkdownView text="[工作流文档](https://example.org/guide) 和 http://localhost:5173/demo" />
+        </MarkdownSystemBrowser.Provider>
+      ) : linkSample ? (
         <MarkdownView fileRoot="/project" onOpenFile={reportSampleFile} onOpenExternal={reportSampleLink}
-          text="[项目说明](./README.md) 与 [外部文档](https://example.org/guide)" />
+          replyFiles={{
+            root: "/project",
+            verify: (_root, path) => Promise.resolve(
+              path === "/project/README.md" || path === "D:/outside/sample.html"
+                ? { path, kind: "file" }
+                : null,
+            ),
+            open: reportSampleFile,
+          }}
+          text={"[项目说明](./README.md) 与 [外部文档](https://example.org/guide)，或打开 `D:\\outside\\sample.html`。\n\n~~~text\n  README.md:12  \n说明文字\n~~~"} />
       ) : <MarkdownView text={"~~~mermaid\nflowchart LR\n Draft[草稿] --> Done[完成]\n~~~"} />}
     </MarkdownAppearance>
   );
@@ -131,6 +214,7 @@ createRoot(document.querySelector("#root")!).render(
   <WorkbenchContext.Provider value={workbench}>
     <main className="@container/settings grid max-w-2xl gap-2 p-4">
       {!secondary && <GeneralSettings active />}
+      {terminalParams.has("voice-settings") && <VoiceSettings host={{devices:()=>Promise.resolve([]),start:()=>Promise.resolve(),control:()=>Promise.resolve()}}/>}
       {terminalParams.has("brand-mark") && <BrandLoading hint="正在打开工作区" />}
       {new URLSearchParams(location.search).has("actions") && (
         <section aria-label="命令按钮" className="grid grid-cols-2 gap-2 bg-surface p-4">
@@ -141,6 +225,14 @@ createRoot(document.querySelector("#root")!).render(
               <ActionButton tone={tone} size="compact" disabled>{tone} 禁用</ActionButton>
             </div>
           ))}
+        </section>
+      )}
+      {terminalParams.has("default-actions") && (
+        <section aria-label="常规尺寸" className="flex flex-wrap items-center gap-2">
+          <ActionButton tone="secondary">重新识别</ActionButton>
+          <ActionButton tone="secondary" size="regular">核对目录</ActionButton>
+          <ActionButton tone="primary">确认</ActionButton>
+          <ActionButton tone="danger">删除</ActionButton>
         </section>
       )}
       {terminalParams.has("command-feedback") && (
@@ -164,7 +256,14 @@ createRoot(document.querySelector("#root")!).render(
       )}
       {TerminalFixture && <TerminalFixture />}
       {BrowserFixture && <BrowserFixture />}
-      {UpdateButtonFixture && <UpdateButtonFixture />}
+      {UpdateFixture && <UpdateFixture />}
+      {terminalParams.has("update-settings") && (
+        <WorkbenchContext.Provider value={editorWorkbench}>
+          <CodeDisplaySettings />
+          <EditorSettings />
+        </WorkbenchContext.Provider>
+      )}
+      {AdditionalSwitchFixture && <AdditionalSwitchFixture />}
       {AnnotationSummaryFixture && <AnnotationSummaryFixture />}
       {FeedbackFixture && <FeedbackFixture />}
       {StatusFixture && <StatusFixture />}
@@ -226,7 +325,7 @@ createRoot(document.querySelector("#root")!).render(
           <input aria-label="普通文本" className={settingsInputClass} defaultValue="草稿" />
           <input aria-label="数值" type="number" className={settingsNumberInputClass} defaultValue="12" />
           <textarea aria-label="多行文本" className={settingsTextareaClass} defaultValue="第一行" />
-          <input aria-label="内嵌查找" className={embeddedFieldClass} defaultValue="词条" />
+          <input aria-label="内嵌查找" className={composerFieldClass} defaultValue="词条" />
           <input aria-label="行内标题" className={`${fieldSurfaceClass} text-ui-base`} defaultValue="标题" />
           <input aria-label="只读值" className={settingsInputClass} value="可复制" readOnly />
           <input aria-label="禁用值" className={settingsInputClass} disabled />

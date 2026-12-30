@@ -12,8 +12,7 @@ import type { AcpTransportLaunchOptions } from "../../../host/types.ts";
  *   （payload 携带句柄，本类按句柄过滤）；
  * - close → `acp_stdin_close`（对端收到 EOF）→ 等 `acp://exit` → 超时升级
  *   kill（与 Node 实现的 gracefulExit 同一编排）；
- * - kill → `acp_kill_tree`（Windows `taskkill /T /F`，对齐 Python 参考的
- *   `_terminate_process_tree`）。
+ * - kill → `acp_kill_tree`（Windows `taskkill /T /F`）。
  *
  * 与 Node 实现的一处固有差异：IPC 写入是异步的，`writeLine` 同步签名下
  * 无法同步报告管道断裂。策略：句柄已知失效（已关闭 / 上次写入失败）时

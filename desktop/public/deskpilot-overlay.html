@@ -142,10 +142,14 @@
         params.get("part") === "banner" ? "banner" : "frame";
       const sessionId = params.get("session") || "spike";
       const paused = params.get("paused") === "true";
+      const mode = params.get("mode") || "physical";
       const monitorX = Number(params.get("x") || 0);
       const monitorY = Number(params.get("y") || 0);
       const message = document.getElementById("message");
       const button = document.getElementById("takeover");
+      if (mode === "structured") {
+        document.getElementById("cursor").remove();
+      }
       if (paused) {
         message.textContent = "Agent 已暂停，等待你交还";
         button.textContent = "交还 Agent";
@@ -157,8 +161,8 @@
         button.disabled = true;
         try {
           await window.__TAURI__.core.invoke(
-            takeover ? "deskpilot_takeover" : "deskpilot_resume",
-            { sessionId },
+            takeover ? "deskpilot_takeover_active" : "deskpilot_resume",
+            takeover ? {} : { sessionId },
           );
         } catch (error) {
           console.error("DeskPilot 接管操作失败", error);

@@ -170,10 +170,10 @@ describe("FileTreeList 布局模式", () => {
     expect(selected.className).toContain("h-7");
     expect(selected.className).toContain("text-ui-base");
     expect(selected.className).not.toContain("text-xs");
-    // .ts → 内联 SVG 图标（typescript → code 形状，品牌蓝）
+    // .ts → 内联 SVG 图标（实心蓝底和 TS 标识）
     const icon = selected.querySelector("svg");
     expect(icon).not.toBeNull();
-    expect(icon!.getAttribute("stroke")).toBe("var(--color-file-typescript)");
+    expect(icon!.getAttribute("fill")).toBe("var(--color-file-typescript)");
     // git 修改行：行名橙色 + 行尾 M 字母（无定宽列，70% 透明）
     const modified = rows[1] as HTMLElement;
     const indicator = modified.querySelector('[aria-label="修改"]');

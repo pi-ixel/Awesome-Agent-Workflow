@@ -1,12 +1,12 @@
 {
   "$schema": "https://schema.tauri.app/config/2",
   "productName": "AAW Desktop",
-  "version": "0.1.107",
+  "version": "0.1.137",
   "identifier": "com.aaw.desktop",
   "build": {
-    "beforeDevCommand": "npm run workflow:build:debug && npm run dev",
+    "beforeDevCommand": "node scripts/dev-doctor.mjs --fix && npm run workflow:build:debug && npm run presentation:build:debug && npm run dev",
     "devUrl": "http://localhost:1420",
-    "beforeBuildCommand": "npm run workflow:build && npm run ops:fetch && npm run build",
+    "beforeBuildCommand": "node scripts/prepare-release-assets.mjs",
     "frontendDist": "../dist"
   },
   "app": {
@@ -15,7 +15,7 @@
       {
         "title": "AAW 桌面客户端",
         "decorations": false,
-        "dragDropEnabled": false,
+        "dragDropEnabled": true,
         "width": 1280,
         "height": 800,
         "minWidth": 960,
@@ -35,7 +35,9 @@
     "active": true,
     "resources": {
       "../workflow-engine-rs/dist/": "workflow-engine/",
+      "../prototypes/presentation/dist/": "presentation/",
       "../ops-sidecar/dist/": "ops-sidecar/",
+      "../agent-browser/dist/": "agent-browser/",
       "../sidecar/deskpilot/": "deskpilot/"
     },
     "windows": {

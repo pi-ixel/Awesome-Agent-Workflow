@@ -11,6 +11,7 @@ declare module "cordis" {
 }
 
 export interface TerminalService {
+  checkpoint?(this: void): Promise<void>;
   readonly tabs: ReadonlySnapshot<TerminalTabsSnapshot>;
   isActive(): boolean;
   openShellTab(this: void, project: string | null): void;

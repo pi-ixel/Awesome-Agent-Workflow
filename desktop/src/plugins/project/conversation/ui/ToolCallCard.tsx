@@ -3,7 +3,6 @@ import { memo, useMemo } from "react";
 import { subagentTool } from "../subagentPresentation.ts";
 import { SubagentToolRow } from "./SubagentToolRow.tsx";
 import { OrdinaryToolCallCard } from "./OrdinaryToolCallCard.tsx";
-export { formatPayload } from "./OrdinaryToolCallCard.tsx";
 
 function ToolCallCardBase({ item }: { readonly item: ToolCallItem }) {
   const agent = useMemo(() => subagentTool(item), [item]);

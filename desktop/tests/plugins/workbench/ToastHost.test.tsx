@@ -48,19 +48,37 @@ describe("ToastHost", () => {
   });
 
   it("键盘阅读时暂停退场，离开后恢复剩余时间", () => {
-    render(<><button>消息输入</button><ToastHost /></>, { wrapper: fixture.Wrapper });
+    render(
+      <>
+        <button>消息输入</button>
+        <ToastHost />
+      </>,
+      { wrapper: fixture.Wrapper },
+    );
     act(() => {
       fixture.workbench.showToast({ message: "等待阅读", durationMs: 3000 });
       vi.advanceTimersByTime(0);
     });
-    act(() => { vi.advanceTimersByTime(1000); });
-    act(() => { screen.getByRole("button", { name: "关闭提示" }).focus(); });
-    act(() => { vi.advanceTimersByTime(5000); });
+    act(() => {
+      vi.advanceTimersByTime(1000);
+    });
+    act(() => {
+      screen.getByRole("button", { name: "关闭提示" }).focus();
+    });
+    act(() => {
+      vi.advanceTimersByTime(5000);
+    });
     expect(screen.getByText("等待阅读")).toBeVisible();
-    act(() => { screen.getByRole("button", { name: "消息输入" }).focus(); });
-    act(() => { vi.advanceTimersByTime(1999); });
+    act(() => {
+      screen.getByRole("button", { name: "消息输入" }).focus();
+    });
+    act(() => {
+      vi.advanceTimersByTime(1999);
+    });
     expect(screen.getByText("等待阅读")).toBeVisible();
-    act(() => { vi.advanceTimersByTime(1); });
+    act(() => {
+      vi.advanceTimersByTime(1);
+    });
     expect(screen.queryByText("等待阅读")).not.toBeInTheDocument();
   });
 
@@ -73,4 +91,62 @@ describe("ToastHost", () => {
     expect(screen.queryByText("第一")).not.toBeInTheDocument();
     expect(screen.getByText("第二")).toBeInTheDocument();
   });
+});
+
+it("错误详情与显式恢复入口共存，展示时不自动重试", () => {
+  const run = vi.fn();
+  render(<ToastHost />, { wrapper: fixture.Wrapper });
+  act(() =>
+    fixture.workbench.showToast({
+      message: "获取失败",
+      variant: "danger",
+      details: "Git fetch 失败（128）",
+      action: { label: "重试获取", run },
+    }),
+  );
+  fireEvent.click(screen.getByText("查看详情"));
+  expect(screen.getByRole("button", { name: "复制详情" })).toBeInTheDocument();
+  expect(screen.getByText("Git fetch 失败（128）")).toBeInTheDocument();
+  expect(run).not.toHaveBeenCalled();
+  fireEvent.click(screen.getByText("重试获取"));
+  expect(run).toHaveBeenCalledTimes(1);
+  expect(screen.queryByText("获取失败")).toBeNull();
+});
+
+it("展开详情后离开通知仍暂停，收起后按剩余时间退场", async () => {
+  render(<ToastHost />, { wrapper: fixture.Wrapper });
+  act(() =>
+    fixture.workbench.showToast({
+      message: "连接中断",
+      variant: "danger",
+      details: "timeout",
+    }),
+  );
+  act(() => void vi.advanceTimersByTime(2000));
+  const summary = screen.getByText("查看详情");
+  await act(async () => {
+    fireEvent.click(summary);
+    await Promise.resolve();
+  });
+  act(() => void vi.advanceTimersByTime(9000));
+  expect(screen.getByRole("alert")).toBeVisible();
+  await act(async () => {
+    fireEvent.click(summary);
+    await Promise.resolve();
+  });
+  act(() => void vi.advanceTimersByTime(6100));
+  expect(screen.queryByRole("alert")).toBeNull();
+});
+
+it("同一错误再次出现时保留展开状态和键盘焦点",()=>{
+ render(<ToastHost/>, {wrapper: fixture.Wrapper});
+ const push=()=>fixture.workbench.showToast({variant:"danger",message:"读取失败",details:"timeout"});
+ act(push);
+ const summary=screen.getByText("查看详情");
+ summary.focus();
+ fireEvent.click(summary);
+ act(push);
+ expect(summary).toHaveFocus();
+ expect(screen.getByText("timeout")).toBeVisible();
+ expect(screen.getByRole("alert")).toHaveTextContent("× 2");
 });

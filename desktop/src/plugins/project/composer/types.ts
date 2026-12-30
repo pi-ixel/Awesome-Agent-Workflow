@@ -1,4 +1,4 @@
-import type { ContentBlock } from "../../../contracts/acp/protocol.ts";
+import type { ContentBlock } from "../../../contracts/agent/session.ts";
 
 export interface PromptHistory {
   removeSession?(path: string, id: string, agentKey: string): void;
@@ -32,6 +32,7 @@ export interface DraftImage {
 export type ImageDrafts = Record<string, readonly DraftImage[]>;
 
 export interface ImageDraftStorage {
+  trackImport?(work: Promise<void>): void;
   acquireEditor?(): () => void;
   load(): Promise<ImageDrafts>;
   save(drafts: ImageDrafts): Promise<void>;

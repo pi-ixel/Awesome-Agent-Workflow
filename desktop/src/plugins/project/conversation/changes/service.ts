@@ -1,3 +1,5 @@
+import { insidePath, pathKey } from "../../../../shared/panelPaths.ts";
+import { createLogger } from "../../../../shared/logging/logger.ts";
 import { createStore } from "zustand/vanilla";
 import type { StoreApi } from "zustand";
 import type {
@@ -6,7 +8,6 @@ import type {
   TurnChangesRequest,
 } from "../../../../contracts/turnChanges/types.ts";
 import type { SessionStoreState, TurnOutcome } from "../sessionStore.ts";
-import type { SessionItem } from "../types.ts";
 
 export interface ChangesView {
   readonly openRevision: number;
@@ -18,6 +19,7 @@ export interface ChangesView {
   readonly submittedUserId?: string;
   readonly errorUserId?: string;
 }
+const logger = createLogger("turn-changes");
 const empty: ChangesView = {
   openRevision: 0,
   records: [],
@@ -26,76 +28,6 @@ const empty: ChangesView = {
   error: null,
   message: null,
 };
-const object = (value: unknown): Record<string, unknown> | null =>
-  value && typeof value === "object" && !Array.isArray(value)
-    ? (value as Record<string, unknown>)
-    : null;
-
-/** 编辑来源只补充操作证据和显式移动关系；净变化始终比较原生文件快照。 */
-export function changeEvidence(items: readonly SessionItem[], start: number) {
-  const paths = new Set<string>();
-  const changedPaths = new Set<string>();
-  const moves: { from: string; to: string }[] = [];
-  let hasOperations = false;
-  const scan = (value: unknown): void => {
-    const item = object(value);
-    if (!item) return;
-    const kind = item.toolKind ?? item.kind;
-    const input = object(item.rawInput ?? item.input);
-    const edit = object(item.edit);
-    const isWrite =
-      !!edit ||
-      ["edit", "write", "delete", "move"].includes(String(kind)) ||
-      (Array.isArray(item.content) &&
-        item.content.some((block) => object(block)?.type === "diff"));
-    if (isWrite) hasOperations = true;
-    const add = (path: unknown) => {
-      if (typeof path === "string" && path) paths.add(path);
-    };
-    const addChanged = (path: unknown) => {
-      add(path);
-      if (typeof path === "string" && path) changedPaths.add(path);
-    };
-    addChanged(edit?.path);
-    if (Array.isArray(item.locations))
-      for (const location of item.locations)
-        (isWrite ? addChanged : add)(object(location)?.path);
-    if (Array.isArray(item.content))
-      for (const block of item.content) {
-        const diff = object(block);
-        if (diff?.type === "diff") {
-          hasOperations = true;
-          addChanged(diff.path);
-        }
-      }
-    if (["edit", "write", "delete", "move"].includes(String(kind))) {
-      addChanged(input?.path);
-      addChanged(input?.file_path);
-    }
-    if (kind === "move") {
-      const from =
-        input?.oldPath ?? input?.old_path ?? input?.source ?? input?.from;
-      const to =
-        input?.newPath ?? input?.new_path ?? input?.destination ?? input?.to;
-      if (typeof from === "string" && typeof to === "string") {
-        moves.push({ from, to });
-        addChanged(from);
-        addChanged(to);
-      }
-    }
-    const subagent = object(item.subagent);
-    if (Array.isArray(subagent?.tools)) subagent.tools.forEach(scan);
-  };
-  items.slice(start).forEach(scan);
-  return {
-    paths: [...paths],
-    changedPaths: [...changedPaths],
-    moves,
-    hasOperations,
-  };
-}
-
-/** 仅轮末确认的非零净变更可以替换上一张卡，运行中和空记录不占展示位。 */
 export function visibleTurnChanges(records: readonly TurnChangesRecord[]) {
   return [...records]
     .reverse()
@@ -113,47 +45,68 @@ export function createTurnChangesSession(
   session: StoreApi<SessionStoreState>,
   workspace: string,
   agentKey: string,
+  journal = false,
+  targetRoot?: string,
 ) {
   const state = createStore<ChangesView>(() => empty);
-  let active: TurnChangesRecord | null = null;
-  let start = 0;
-  let pending = Promise.resolve();
   let loadedSession = "";
   type Owner = Pick<TurnChangesRequest, "cwd" | "sessionId">;
   const owner = (): Owner => ({
-    cwd: session.getState().workingDirectory ?? workspace,
+    cwd: targetRoot ?? session.getState().workingDirectory ?? workspace,
     sessionId: session.getState().activeSessionId ?? loadedSession,
   });
   const latestUser = () =>
     [...session.getState().items]
       .reverse()
       .find((item) => item.kind === "user");
-  let activeOwner: Owner | null = null;
   let loadedOwner: Owner | null = null;
   let loading: Promise<void> | null = null;
-  let loadFailed = false;
   let disposed = false;
   let isActionInFlight = false;
   let lastOperation: {
+    id: string;
     action: "restore" | "undo";
     paths?: readonly string[];
   } | null = null;
+  const updatePhase = () =>
+    state.setState({ phase: isActionInFlight ? "busy" : "idle" });
   const request = (
     action: TurnChangesRequest["action"],
     extra: Partial<TurnChangesRequest> = {},
-  ) => host.request({ action, ...owner(), agentKey, ...extra });
+  ) =>
+    host.request({
+      action,
+      ...owner(),
+      workspacePath: workspace,
+      agentKey,
+      ...extra,
+    });
   const merge = (records: readonly TurnChangesRecord[]) => {
     if (disposed) return;
     const view = state.getState();
     const next = new Map(view.records.map((record) => [record.id, record]));
-    for (const record of records)
+    for (const record of records) {
+      const previous = next.get(record.id);
+      if (
+        previous?.endedAt != null &&
+        (record.endedAt === null || previous.endedAt > record.endedAt)
+      )
+        continue;
+      const newest =
+        record.detailsDeferred &&
+        previous &&
+        !previous.detailsDeferred &&
+        previous.endedAt === record.endedAt
+          ? previous
+          : record;
       next.set(record.id, {
-        ...record,
+        ...newest,
         locked:
           record.locked ||
-          next.get(record.id)?.locked ||
+          previous?.locked ||
           (!!view.submittedUserId && record.userId !== view.submittedUserId),
       });
+    }
     state.setState({
       records: [...next.values()].sort((a, b) => a.startedAt - b.startedAt),
     });
@@ -165,7 +118,6 @@ export function createTurnChangesSession(
     loadedSession = id;
     const scope = owner();
     loadedOwner = scope;
-    loadFailed = false;
     state.setState({
       records: [],
       selected: null,
@@ -176,47 +128,39 @@ export function createTurnChangesSession(
         const records = await request("list", scope);
         if (id !== session.getState().activeSessionId) return;
         merge(records);
-        active =
-          [...records].reverse().find((record) => record.endedAt === null) ??
-          null;
-        activeOwner = active ? scope : null;
-        if (active)
-          start = Math.max(
-            0,
-            session
-              .getState()
-              .items.findIndex((item) => item.id === active?.userId),
-          );
-        // 前端重载可能沿用同一个 Rust 实例；已中断会话也要补采样，不能只依赖进程更换。
-        if (
-          active &&
-          (!session.getState().isAgentRunning ||
-            session.getState().turnState === "unknown")
-        ) {
-          const interrupted = active;
-          active = null;
-          activeOwner = null;
-          merge(
-            await request("uncertain", {
-              ...scope,
-              id: interrupted.id,
-              unknownReason: "runtime",
-            }),
-          );
-        }
         state.setState({
           selected: visibleTurnChanges(state.getState().records)?.id ?? null,
         });
       } catch (error) {
-        loadFailed = true;
-        state.setState({ error: String(error), errorUserId: latestUser()?.id });
+        if (!disposed && id === owner().sessionId)
+          state.setState({
+            error: String(error),
+            errorUserId: latestUser()?.id,
+          });
       }
     })().finally(() => {
       loading = null;
     });
     return loading;
   };
+  let recordedUser: string | undefined;
+  let boundaryWrite = Promise.resolve();
+  function recordSubmission() {
+    const scope = owner();
+    const userId = latestUser()?.id;
+    if (!scope.sessionId || !userId || recordedUser === userId) return;
+    recordedUser = userId;
+    boundaryWrite = boundaryWrite
+      .then(() => request("lock", { ...scope, userId }))
+      .then(
+        () => {},
+        (error) => {
+          logger.warn("记录提交边界失败", { error: String(error) });
+        },
+      );
+  }
   const submitted = () => {
+    recordSubmission();
     const userId = latestUser()?.id;
     if (!userId || state.getState().submittedUserId === userId) return;
     // 提交即锁定，不等待 Agent 接收，也不会因发送失败重新开放旧卡。
@@ -228,123 +172,58 @@ export function createTurnChangesSession(
       error: null,
       message: null,
     }));
+  };
+  async function readJournal(outcome: TurnOutcome) {
     const scope = owner();
-    if (scope.sessionId)
-      pending = pending.then(async () => {
-        try {
-          merge(await request("lock", { ...scope, userId }));
-        } catch (error) {
-          state.setState({
-            error: `无法保存操作锁定状态：${String(error)}`,
-            errorUserId: userId,
-          });
-        }
-      });
-  };
-  const prepare = () => {
-    const items = session.getState().items;
+    const journalCwd = session.getState().workingDirectory ?? workspace;
+    const excludedProjectRoots = session
+      .getState()
+      .relatedProjects?.paths.filter(
+        (path) =>
+          pathKey(path) !== pathKey(scope.cwd) && insidePath(scope.cwd, path),
+      );
     const user = latestUser();
-    const userId = user?.id ?? crypto.randomUUID();
-    const startIndex = Math.max(0, items.indexOf(user!));
-    submitted();
-    pending = pending.then(async () => {
-      await load();
-      if (loadFailed || disposed || active?.userId === userId) return;
-      const scope = owner();
-      state.setState({ phase: "preparing" });
-      try {
-        const evidence = active
-          ? changeEvidence(items.slice(0, startIndex), start)
-          : {};
-        // 原生 begin 使用同一采样封存上段并开启新段，包括执行中的引导消息。
-        const records = await request("begin", {
-          ...scope,
-          userId,
-          ...evidence,
-        });
-        active =
-          records.find(
-            (record) => record.userId === userId && record.endedAt === null,
-          ) ?? null;
-        activeOwner = scope;
-        start = startIndex;
-        merge(records);
-      } catch (error) {
-        active = null;
-        activeOwner = null;
-        state.setState({
-          error: `未能准备变更基线，本轮统计不可用。${String(error)}`,
-          errorUserId: userId,
-        });
-      } finally {
-        state.setState({ phase: isActionInFlight ? "busy" : "idle" });
-      }
-    });
-    return pending;
-  };
-  const settle = (
-    outcome: TurnOutcome | null,
-    reason?: TurnChangesRecord["unknownReason"],
-  ) => {
-    // 在入队时绑定消息身份，晚到的上一轮收尾不能结束新的统计段。
-    const userId = latestUser()?.id ?? active?.userId;
+    if (!user || !scope.sessionId) return;
     const items = session.getState().items;
-    pending = pending.then(async () => {
-      const record = active;
-      if (!record || record.userId !== userId) return;
-      const scope = activeOwner ?? owner();
-      active = null;
-      activeOwner = null;
-      state.setState({ phase: isActionInFlight ? "busy" : "settling" });
-      const status = reason
-        ? "unknown"
-        : outcome?.errorMessage
-          ? "failed"
-          : outcome?.stopReason === "cancelled"
-            ? "cancelled"
-            : "completed";
-      try {
-        merge(
-          await request(reason ? "uncertain" : "finish", {
-            ...scope,
-            id: record.id,
-            status,
-            unknownReason: reason,
-            ...changeEvidence(items, start),
-          }),
-        );
-      } catch (error) {
-        merge([
-          {
-            ...record,
-            status,
-            endedAt: Date.now(),
-            unknownReason: reason,
-            snapshotState: "failed",
-          },
-        ]);
-        state.setState({
-          error: `本轮已结束，但最终变更未保存。${String(error)}`,
-          errorUserId: record.userId,
-        });
-      } finally {
-        state.setState({ phase: isActionInFlight ? "busy" : "idle" });
-      }
-    });
-    return pending;
-  };
-  const markUnknown = (
-    reason: NonNullable<TurnChangesRecord["unknownReason"]>,
-  ) => settle(null, reason);
-  const finish = (outcome: TurnOutcome) => settle(outcome);
-  const stop = session.subscribe((value) => {
-    if (!active) {
-      void load();
-      return;
+    const toolIds = items
+      .slice(items.indexOf(user) + 1)
+      .flatMap((item) => (item.kind === "tool" ? [item.toolCallId] : []));
+    if (!toolIds.length) return;
+    const isCurrent = () =>
+      !disposed &&
+      owner().sessionId === scope.sessionId &&
+      owner().cwd === scope.cwd;
+    await boundaryWrite;
+    const status = outcome.errorMessage
+      ? "failed"
+      : outcome.stopReason === "cancelled"
+        ? "cancelled"
+        : "completed";
+    for (const delay of [0, 1500]) {
+      if (delay) await new Promise((resolve) => setTimeout(resolve, delay));
+      if (!isCurrent()) return;
+      const records = await request("readJournal", {
+        ...scope,
+        journalCwd,
+        excludedProjectRoots,
+        userId: user.id,
+        startedAt: Date.parse(user.createdAt),
+        toolIds,
+        status,
+      });
+      if (isCurrent()) merge(records);
     }
-    if (value.turnState === "unknown")
-      void markUnknown(value.connectionFailure ? "connection" : "unconfirmed");
+  }
+  const finish = (outcome: TurnOutcome) =>
+    journal
+      ? readJournal(outcome).catch((error) =>
+          logger.warn("读取轮次变更失败", { error: String(error) }),
+        )
+      : Promise.resolve();
+  const stop = session.subscribe(() => {
+    void load();
   });
+  void load();
   const act = (
     action: "restore" | "undo",
     paths?: readonly string[],
@@ -355,64 +234,57 @@ export function createTurnChangesSession(
     if (!record || record.locked || record.endedAt === null)
       return Promise.resolve();
     isActionInFlight = true;
-    lastOperation = { action, paths };
+    lastOperation = { id, action, paths };
     state.setState({
       phase: "busy",
       error: null,
       message: null,
       errorUserId: record.userId,
     });
-    const operation = pending
-      .then(async () => {
+    return (async () => {
+      try {
         if (state.getState().records.find((record) => record.id === id)?.locked)
           return;
-        try {
-          const records = await request(action, {
-            ...(loadedOwner ?? owner()),
-            id,
-            paths,
+        const records = await request(action, {
+          ...(loadedOwner ?? owner()),
+          id,
+          paths,
+        });
+        merge(records);
+        const results = records[0]?.results ?? [];
+        const conflicts = results.filter(
+          (result) => result.status === "conflict",
+        );
+        const failed = results.filter((result) => result.status === "failed");
+        const succeeded = results.filter(
+          (result) => result.status === "restored",
+        );
+        if (conflicts.length || failed.length)
+          state.setState({
+            error: conflicts.length
+              ? "文件已有后续修改，整批操作未执行。"
+              : `已完成 ${succeeded.length} 个文件，${failed.length} 个失败，${results.filter((r) => r.status === "skipped").length} 个未执行。`,
           });
-          merge(records);
-          const results = records[0]?.results ?? [];
-          const conflicts = results.filter(
-            (result) => result.status === "conflict",
-          );
-          const failed = results.filter((result) => result.status === "failed");
-          const succeeded = results.filter(
-            (result) => result.status === "restored",
-          );
-          if (conflicts.length || failed.length)
-            state.setState({
-              error: conflicts.length
-                ? "文件已有后续修改，整批操作未执行。"
-                : `已完成 ${succeeded.length} 个文件，${failed.length} 个失败，${results.filter((r) => r.status === "skipped").length} 个未执行。`,
-            });
-          else
-            state.setState({
-              message:
-                action === "undo"
-                  ? "已恢复改动"
-                  : `已撤销 ${succeeded.length} 个文件的改动`,
-            });
-        } catch (error) {
-          state.setState({ error: String(error) });
-        } finally {
-          isActionInFlight = false;
-          state.setState({ phase: "idle" });
-        }
-      })
-      .finally(() => {
+        else
+          state.setState({
+            message:
+              action === "undo"
+                ? "已恢复改动"
+                : `已撤销 ${succeeded.length} 个文件的改动`,
+          });
+      } catch (error) {
+        state.setState({ error: String(error) });
+      } finally {
         isActionInFlight = false;
-        state.setState({ phase: "idle" });
-      });
-    pending = operation;
-    return operation;
+        updatePhase();
+      }
+    })();
   };
   return {
     state,
+    journal,
+    recordSubmission,
     submitted,
-    prepare,
-    markUnknown,
     finish,
     select(id: string) {
       lastOperation = null;
@@ -434,7 +306,7 @@ export function createTurnChangesSession(
       if (!id || isActionInFlight) return;
       state.setState({ phase: "busy", error: null, message: null });
       try {
-        const operation = lastOperation;
+        const operation = lastOperation?.id === id ? lastOperation : null;
         const records = await request(operation ? "check" : "get", {
           ...(loadedOwner ?? owner()),
           id,
@@ -449,14 +321,136 @@ export function createTurnChangesSession(
       } catch (error) {
         state.setState({ error: String(error) });
       } finally {
-        state.setState({ phase: "idle" });
+        updatePhase();
       }
     },
-    async dispose() {
+    dispose() {
       stop();
-      await markUnknown("runtime");
       disposed = true;
+      return boundaryWrite;
     },
   };
 }
-export type TurnChangesSession = ReturnType<typeof createTurnChangesSession>;
+export interface ProjectTurnChanges {
+  readonly path: string;
+  readonly changes: ReturnType<typeof createTurnChangesSession>;
+  readonly view: ChangesView;
+  readonly tracked: boolean;
+}
+
+export type TurnChangesSession = ReturnType<typeof createTurnChangesSession> & {
+  readonly projectGroups?: StoreApi<{
+    readonly projects: readonly ProjectTurnChanges[];
+  }>;
+};
+
+export function createProjectTurnChangesSession(
+  host: TurnChangesHost,
+  session: StoreApi<SessionStoreState>,
+  workspace: string,
+  agentKey: string,
+  journal = false,
+): TurnChangesSession {
+  const primary = createTurnChangesSession(
+    host,
+    session,
+    workspace,
+    agentKey,
+    journal,
+  );
+  const projectGroups = createStore<{
+    readonly projects: readonly ProjectTurnChanges[];
+  }>(() => ({ projects: [] }));
+  const children = new Map<
+    string,
+    {
+      path: string;
+      changes: typeof primary;
+      tracked: boolean;
+      stop: () => void;
+    }
+  >();
+  const publish = () => {
+    projectGroups.setState({
+      projects: [
+        {
+          path: session.getState().workingDirectory ?? workspace,
+          changes: primary,
+          tracked: true,
+          view: primary.state.getState(),
+        },
+        ...[...children.values()].map(({ path, changes, tracked }) => ({
+          path,
+          changes,
+          tracked,
+          view: changes.state.getState(),
+        })),
+      ],
+    });
+  };
+  const sync = () => {
+    const scope = session.getState().relatedProjects;
+    const active = new Set(scope?.paths.map(pathKey));
+    const primaryKey = pathKey(
+      session.getState().workingDirectory ?? workspace,
+    );
+    for (const child of children.values())
+      child.tracked = active.has(pathKey(child.path));
+    for (const path of [
+      ...(scope?.paths ?? []),
+      ...(scope?.historyPaths ?? []),
+    ]) {
+      const key = pathKey(path);
+      if (key === primaryKey || children.has(key)) continue;
+      const changes = createTurnChangesSession(
+        host,
+        session,
+        workspace,
+        agentKey,
+        journal,
+        path,
+      );
+      children.set(key, {
+        path,
+        changes,
+        tracked: active.has(key),
+        stop: changes.state.subscribe(publish),
+      });
+    }
+    publish();
+  };
+  const stopSession = session.subscribe((next, previous) => {
+    if (
+      next.relatedProjects !== previous.relatedProjects ||
+      next.workingDirectory !== previous.workingDirectory
+    )
+      sync();
+  });
+  const stopPrimary = primary.state.subscribe(publish);
+  const collectors = (trackedOnly: boolean) => [
+    primary,
+    ...[...children.values()]
+      .filter(({ tracked }) => !trackedOnly || tracked)
+      .map(({ changes }) => changes),
+  ];
+  sync();
+  return {
+    ...primary,
+    projectGroups,
+    recordSubmission: () =>
+      collectors(false).forEach((changes) => changes.recordSubmission()),
+    submitted: () =>
+      collectors(false).forEach((changes) => changes.submitted()),
+    async finish(outcome) {
+      await Promise.all(
+        collectors(true).map((changes) => changes.finish(outcome)),
+      );
+    },
+    async dispose() {
+      stopSession();
+      stopPrimary();
+      for (const child of children.values()) child.stop();
+      await Promise.all(collectors(false).map((changes) => changes.dispose()));
+    },
+  };
+}

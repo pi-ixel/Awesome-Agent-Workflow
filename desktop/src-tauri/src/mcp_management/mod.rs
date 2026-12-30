@@ -1,3 +1,4 @@
+mod builtin_probe;
 mod codeagent;
 pub(crate) mod inspection;
 mod managed;
@@ -5,6 +6,7 @@ mod native;
 mod proxy;
 mod stdio_probe;
 pub use proxy::ProxyHost;
+pub use proxy::run_managed_stdio;
 #[cfg(test)]
 mod tests;
 
@@ -220,32 +222,34 @@ fn validate_url(value: &str) -> Result<Url> {
     Ok(url)
 }
 
-fn display_url(value: &str) -> Option<String> {
+pub(crate) fn display_url(value: &str) -> Option<String> {
     let url = validate_url(value).ok()?;
-    if url.fragment().is_some()
-        || url.query_pairs().any(|(name, _)| {
-            let name = name.to_ascii_lowercase().replace('-', "_");
-            name.contains("token")
-                || name.contains("secret")
-                || name.contains("password")
-                || matches!(
-                    name.as_str(),
-                    "key"
-                        | "api_key"
-                        | "apikey"
-                        | "auth"
-                        | "code"
-                        | "sig"
-                        | "signature"
-                        | "credential"
-                        | "x_amz_credential"
-                        | "x_amz_signature"
-                )
-        })
-    {
+    if url.fragment().is_some() || has_credential_query(&url) {
         return None;
     }
     Some(value.to_owned())
+}
+
+pub(crate) fn has_credential_query(url: &Url) -> bool {
+    url.query_pairs().any(|(name, _)| {
+        let name = name.to_ascii_lowercase().replace('-', "_");
+        name.contains("token")
+            || name.contains("secret")
+            || name.contains("password")
+            || matches!(
+                name.as_str(),
+                "key"
+                    | "api_key"
+                    | "apikey"
+                    | "auth"
+                    | "code"
+                    | "sig"
+                    | "signature"
+                    | "credential"
+                    | "x_amz_credential"
+                    | "x_amz_signature"
+            )
+    })
 }
 
 #[derive(Deserialize)]
@@ -343,6 +347,97 @@ fn codeagent_home(app: &AppHandle) -> Result<PathBuf> {
         .map_err(|_| "无法定位 CodeAgent 用户目录".into())
 }
 
+#[derive(Clone)]
+pub(crate) enum MarketplaceDefinition {
+    Http(managed::Definition),
+    Stdio {
+        name: String,
+        command: String,
+        args: Vec<String>,
+    },
+}
+
+pub(crate) enum MarketplaceImportPlan {
+    Managed(managed::ImportPlan),
+    Stdio {
+        revision: String,
+        draft: native::Draft,
+    },
+}
+
+pub(crate) fn marketplace_credential() -> Result<Option<String>> {
+    #[cfg(windows)]
+    return managed::optional_system_credential("aaw/agentcenter/access-token");
+    #[cfg(not(windows))]
+    Ok(None)
+}
+
+pub(crate) fn marketplace_mcp_preview(
+    home: &Path,
+    root: &Path,
+    definition: MarketplaceDefinition,
+) -> Result<MarketplaceImportPlan> {
+    match definition {
+        MarketplaceDefinition::Http(definition) => {
+            let excluded = codeagent::user_mcp_names(home)?;
+            let plan =
+                managed::preview_install(root, "codeagent".into(), vec![definition], &excluded)?;
+            if plan.marketplace_name().is_none() {
+                return Err("CodeAgent 已有同名 MCP，或配置不符合导入条件".into());
+            }
+            Ok(MarketplaceImportPlan::Managed(plan))
+        }
+        MarketplaceDefinition::Stdio {
+            name,
+            command,
+            args,
+        } => {
+            if managed::has_global_name(root, "codeagent", &name)? {
+                return Err("CodeAgent 已有同名托管 MCP".into());
+            }
+            let draft = native::Draft {
+                name,
+                command: Some(command),
+                args: Some(args),
+                transport: "stdio".into(),
+                cwd: None,
+                url: None,
+                secret_changes: BTreeMap::new(),
+            };
+            let revision = codeagent::preview_marketplace_stdio(home, &draft)?;
+            Ok(MarketplaceImportPlan::Stdio { revision, draft })
+        }
+    }
+}
+
+pub(crate) fn marketplace_mcp_install(
+    home: &Path,
+    root: &Path,
+    plan: MarketplaceImportPlan,
+) -> Result<String> {
+    match plan {
+        MarketplaceImportPlan::Managed(plan) => {
+            let excluded = codeagent::user_mcp_names(home)?;
+            let name = plan.marketplace_name().ok_or("MCP 预检未通过")?;
+            if excluded.iter().any(|existing| existing == name) {
+                return Err("CodeAgent 已有同名原生 MCP".into());
+            }
+            let result = managed::commit_install_with_state(root, plan, &excluded, false, None)?;
+            result
+                .marketplace_name()
+                .ok_or("MCP 未导入，请重新预检".into())
+        }
+        MarketplaceImportPlan::Stdio { revision, draft } => {
+            if managed::has_global_name(root, "codeagent", &draft.name)? {
+                return Err("CodeAgent 已有同名托管 MCP".into());
+            }
+            let name = draft.name.clone();
+            codeagent::install_marketplace_stdio(home, &revision, draft)?;
+            Ok(name)
+        }
+    }
+}
+
 #[tauri::command]
 pub async fn mcp_session_profile(
     webview: Webview,
@@ -358,10 +453,11 @@ pub async fn mcp_managed_read(
     app: AppHandle,
     webview: Webview,
     agent_id: String,
+    workspace: Option<String>,
 ) -> Result<managed::Snapshot> {
     main_only(&webview)?;
     let root = crate::storage_location::data_dir(&app)?;
-    blocking(move || managed::snapshot(&root, &agent_id)).await
+    blocking(move || managed::snapshot_for_project(&root, &agent_id, workspace.as_deref())).await
 }
 
 #[tauri::command]
@@ -371,10 +467,14 @@ pub async fn mcp_managed_change(
     agent_id: String,
     revision: String,
     change: Change<managed::Definition>,
+    workspace: Option<String>,
 ) -> Result<String> {
     main_only(&webview)?;
     let root = crate::storage_location::data_dir(&app)?;
-    blocking(move || managed::change(&root, &agent_id, &revision, change)).await
+    blocking(move || {
+        managed::change_for_project(&root, &agent_id, &revision, change, workspace.as_deref())
+    })
+    .await
 }
 
 #[tauri::command]
@@ -396,10 +496,97 @@ pub async fn mcp_install_commit(
     webview: Webview,
     plan: managed::ImportPlan,
     excluded: Vec<String>,
+    workspace: Option<String>,
 ) -> Result<managed::InstallResult> {
     main_only(&webview)?;
     let root = crate::storage_location::data_dir(&app)?;
-    blocking(move || managed::commit_install(&root, plan, &excluded)).await
+    blocking(move || {
+        managed::commit_install_with_state(&root, plan, &excluded, true, workspace.as_deref())
+    })
+    .await
+}
+
+pub(crate) struct SessionPlugins {
+    generation: String,
+    proxy: ProxyHost,
+    pub servers: serde_json::Map<String, serde_json::Value>,
+}
+
+impl SessionPlugins {
+    pub(crate) fn enable(&self) -> Result<()> {
+        self.proxy.enable_generation(&self.generation)
+    }
+}
+impl Drop for SessionPlugins {
+    fn drop(&mut self) {
+        self.proxy.retire(Some(&self.generation))
+    }
+}
+
+pub(crate) async fn sdk_plugins(app: &AppHandle, directory: &str) -> Result<SessionPlugins> {
+    let root = crate::storage_location::data_dir(app)?;
+    let home = codeagent_home(app)?;
+    let mut resolved = blocking({
+        let directory = directory.to_owned();
+        let root = root.clone();
+        move || {
+            let excluded = managed::project::native_names(&home, &directory)?;
+            managed::sdk_resolve(&root, &directory, &excluded)
+        }
+    })
+    .await?;
+    let mut plugins = SessionPlugins {
+        generation: uuid::Uuid::new_v4().to_string(),
+        proxy: app.state::<ProxyHost>().inner().clone(),
+        servers: Default::default(),
+    };
+    plugins
+        .proxy
+        .provision(
+            root,
+            "codeagent".into(),
+            plugins.generation.clone(),
+            &mut resolved,
+        )
+        .await?;
+    for server in resolved.servers {
+        plugins.servers.insert(
+            server.name,
+            serde_json::json!({"type":"http","url":server.url,"headers":server.headers}),
+        );
+    }
+    Ok(plugins)
+}
+
+#[tauri::command]
+pub async fn mcp_project_sync(
+    app: AppHandle,
+    webview: Webview,
+    directory: String,
+    sources: BTreeMap<String, String>,
+    only: Option<String>,
+) -> Result<managed::project::Sync> {
+    main_only(&webview)?;
+    let root = crate::storage_location::data_dir(&app)?;
+    let home = codeagent_home(&app)?;
+    blocking(move || {
+        managed::project::inventory(&root, &home, &directory, sources, only.as_deref())
+    })
+    .await
+}
+
+#[tauri::command]
+pub async fn mcp_project_confirm(
+    app: AppHandle,
+    webview: Webview,
+    directory: String,
+    revision: String,
+    names: Vec<String>,
+) -> Result<()> {
+    main_only(&webview)?;
+    let root = crate::storage_location::data_dir(&app)?;
+    let home = codeagent_home(&app)?;
+    blocking(move || managed::project::confirm(&root, &home, &directory, &revision, &names)).await
 }
 
 #[tauri::command]
@@ -517,25 +704,17 @@ fn inspection_result(
 }
 
 #[tauri::command]
-pub async fn mcp_browser_inspect(
+pub async fn mcp_builtin_inspect(
     app: AppHandle,
     webview: Webview,
-    browser: tauri::State<'_, crate::browser::host::BrowserHost>,
+    target: builtin_probe::Target,
 ) -> Result<inspection::Inspection> {
     main_only(&webview)?;
     let started = std::time::Instant::now();
-    let endpoint = crate::browser::mcp::browser_mcp_create(app, browser.clone()).await?;
-    let config = HttpConfig {
-        name: endpoint.name,
-        url: endpoint.url,
-        headers: BTreeMap::from([("Authorization".into(), format!("Bearer {}", endpoint.token))]),
-        options: BTreeMap::new(),
-    };
-    let result = tokio::time::timeout(std::time::Duration::from_secs(10), proxy::inspect(config))
-        .await
-        .unwrap_or_else(|_| Err("浏览器 MCP 检测超时".into()));
-    let _ = crate::browser::mcp::browser_mcp_revoke(endpoint.endpoint_id, browser);
-    Ok(inspection_result(started, result))
+    Ok(inspection_result(
+        started,
+        builtin_probe::inspect(app, target).await,
+    ))
 }
 
 #[tauri::command]
@@ -623,4 +802,12 @@ pub async fn mcp_test_config(
         TestTarget::Managed { draft } => managed::connection(&draft),
     })
     .await
+}
+
+pub(crate) fn empty_plugins() -> SessionPlugins {
+    SessionPlugins {
+        generation: uuid::Uuid::new_v4().to_string(),
+        proxy: ProxyHost::default(),
+        servers: Default::default(),
+    }
 }

@@ -1,5 +1,5 @@
-import type { WorkbenchLauncher } from "../../types.ts";
-import { useContext } from "react";
+import type { PanelLauncher, WorkbenchLauncher } from "../../types.ts";
+import { useContext, useSyncExternalStore, type ReactNode } from "react";
 import {
   readRightPanel,
   readWorkbenchUi,
@@ -13,8 +13,27 @@ import { NavigationRow } from "../../../../shared/ui/NavigationRow.tsx";
 
 interface NewTabEntry extends WorkbenchLauncher {
   readonly id: string;
+  readonly availability?: PanelLauncher["availability"];
   readonly source: "panel" | "dock";
   readonly onOpen: () => void;
+}
+
+const always = () => true;
+const idle = () => () => {};
+function Available({
+  entry,
+  project,
+  children,
+}: {
+  entry: NewTabEntry;
+  project: string;
+  children: ReactNode;
+}) {
+  const available = entry.availability;
+  const get = available ? () => available.available(project) : always;
+  return useSyncExternalStore(available?.subscribe ?? idle, get, get)
+    ? children
+    : null;
 }
 
 export function NewTabPane({ project }: { readonly project: string }) {
@@ -38,7 +57,11 @@ export function NewTabPane({ project }: { readonly project: string }) {
       onOpen: () => {
         const isCurrent = () =>
           workbench?.getSnapshot().panels.includes(contribution) ?? false;
-        if (!isCurrent()) return;
+        if (
+          !isCurrent() ||
+          (launcher.availability && !launcher.availability.available(project))
+        )
+          return;
         if (launcher.open) {
           launcher.open(project);
           return;
@@ -71,27 +94,32 @@ export function NewTabPane({ project }: { readonly project: string }) {
           <h2 className="pl-2 text-ui-xl font-semibold text-ink">新标签页</h2>
           <div className="grid min-w-0 grid-cols-1 gap-x-8 gap-y-1 @min-[36rem]/new-tab:grid-cols-2">
             {entries.map((entry) => (
-              <NavigationRow
+              <Available
                 key={`${entry.source}:${entry.id}`}
-                layout="launcher"
-                data-new-tab-item={entry.id}
-                onClick={entry.onOpen}
+                entry={entry}
+                project={project}
               >
-                <span className="flex size-12 shrink-0 items-center justify-center rounded-popover bg-surface">
-                  <entry.Icon className="ui-icon-24 text-ink-subtle" />
-                </span>
-                <span className="min-w-0 flex-1">
-                  <span className="block text-ui-base font-semibold text-ink [overflow-wrap:anywhere]">
-                    {entry.label}
+                <NavigationRow
+                  layout="launcher"
+                  data-new-tab-item={entry.id}
+                  onClick={entry.onOpen}
+                >
+                  <span className="flex size-12 shrink-0 items-center justify-center rounded-popover bg-surface">
+                    <entry.Icon className="ui-icon-24 text-ink-subtle" />
                   </span>
-                  <span
-                    className="mt-0.5 block text-ui-sm text-ink-subtle [overflow-wrap:anywhere]"
-                    data-hint={entry.description}
-                  >
-                    {entry.description}
+                  <span className="min-w-0 flex-1">
+                    <span className="block text-ui-base font-semibold text-ink [overflow-wrap:anywhere]">
+                      {entry.label}
+                    </span>
+                    <span
+                      className="mt-0.5 block text-ui-sm text-ink-subtle [overflow-wrap:anywhere]"
+                      data-hint={entry.description}
+                    >
+                      {entry.description}
+                    </span>
                   </span>
-                </span>
-              </NavigationRow>
+                </NavigationRow>
+              </Available>
             ))}
           </div>
         </div>

@@ -77,6 +77,7 @@ export function RemoteDirectoryPickerModal({
         setParentDir(res.parentPath || "/");
         setEntries(res.entries);
         setReady(true);
+        void service.recordRecentDir(connection.id, res.path);
       } catch (err) {
         if (seq !== reqSeqRef.current) return;
         setError(describeUnknownError(err));
@@ -104,6 +105,7 @@ export function RemoteDirectoryPickerModal({
         setEntries(res.entries);
         setReady(true);
         setError(null);
+        void service.recordRecentDir(connection.id, res.path);
       })
       .catch((err) => {
         if (cancelled || seq !== reqSeqRef.current) return;
@@ -171,7 +173,7 @@ export function RemoteDirectoryPickerModal({
             tone="secondary"
             type="submit"
             disabled={loading}
-            className="px-3 py-1.5 text-ui-xs"
+            className="px-3 py-1.5 text-ui-sm"
           >
             前往
           </ActionButton>
@@ -180,7 +182,7 @@ export function RemoteDirectoryPickerModal({
             type="button"
             disabled={loading || currentDir === "/"}
             onClick={() => void browse(parentDir)}
-            className="px-2.5 py-1.5 text-ui-xs"
+            className="px-2.5 py-1.5 text-ui-sm"
           >
             上级
           </ActionButton>
@@ -218,7 +220,7 @@ export function RemoteDirectoryPickerModal({
                 tone="secondary"
                 type="button"
                 onClick={() => void browse(dir)}
-                className="px-2 py-0.5 font-mono text-ui-xs font-normal text-ink-mute hover:text-ink"
+                className="px-2 py-0.5 font-mono text-ui-sm font-normal text-ink-mute hover:text-ink"
               >
                 {dir}
               </ActionButton>
@@ -244,7 +246,7 @@ export function RemoteDirectoryPickerModal({
                 tone="secondary"
                 type="button"
                 onClick={() => void browse(pathInput)}
-                className="px-3 py-1 text-ui-xs"
+                className="px-3 py-1 text-ui-sm"
               >
                 重试
               </ActionButton>

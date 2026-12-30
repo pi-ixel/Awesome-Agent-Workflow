@@ -1,5 +1,5 @@
 /** DOM index excludes controls and generated decorations. Never persists DOM nodes/ranges. */
-export function documentTextIndex(root: HTMLElement) {
+export function documentTextIndex(root: HTMLElement, ignoredSelector?: string) {
   const nodes: { node: Text; start: number; end: number }[] = [];
   const walker = document.createTreeWalker(root, NodeFilter.SHOW_TEXT);
   let text = "",
@@ -9,6 +9,7 @@ export function documentTextIndex(root: HTMLElement) {
       parent = node.parentElement;
     if (
       !parent ||
+      (ignoredSelector && parent.closest(ignoredSelector)) ||
       parent.closest(
         'button,svg,style,script,[aria-hidden="true"],[data-file-find-ignore],.katex-mathml,.cm-gutters,.cm-panels',
       )

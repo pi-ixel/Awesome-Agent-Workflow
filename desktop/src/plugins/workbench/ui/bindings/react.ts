@@ -1,12 +1,38 @@
 import { createContext, useCallback, useContext, useSyncExternalStore } from "react";
 import type { WorkbenchContributions, WorkbenchSlot } from "../../types.ts";
 import type { WorkbenchService } from "../../service.ts";
+import { isRemoteProjectPath } from "../../../../shared/panelPaths.ts";
+import { defaultEditorPreferences } from "../../appearance/editorPreferences.ts";
 import { defaultAppearance } from "../../config.ts";
 import { useRegisteredSnapshot } from "../../../../shared/state/useRegisteredSnapshot.ts";
 
 export const WorkbenchContext = createContext<WorkbenchService | null>(null);
 const noSubscription = () => () => {};
 const noEntries: readonly never[] = [];
+
+export function useEditorPreferenceService() {
+  return useContext(WorkbenchContext)?.editorPreferences;
+}
+
+const remoteDefaults = { ...defaultEditorPreferences, autoSave: false, saveOnBlur: false };
+export function useEditorPreferences(root?: string | null, fileType?: string) {
+  const editor = useEditorPreferenceService();
+  const fallback = root && isRemoteProjectPath(root) ? remoteDefaults : defaultEditorPreferences;
+  const read = () => editor?.read(root, fileType) ?? fallback;
+  return useSyncExternalStore(editor?.subscribe ?? noSubscription, read, read);
+}
+
+const noShortcuts = () => undefined;
+export function useWorkbenchShortcuts() {
+  const shortcuts = useContext(WorkbenchContext)?.shortcuts;
+  const read = shortcuts?.getSnapshot ?? noShortcuts;
+  useSyncExternalStore(shortcuts?.subscribe ?? noSubscription, read, read);
+  return shortcuts;
+}
+
+export function useEditorTools() {
+  return useContext(WorkbenchContext)?.editorTools;
+}
 
 export function useOpenExternal() {
   return useContext(WorkbenchContext)?.openExternal;
@@ -50,13 +76,22 @@ export function useWorkbenchLanguage() {
 
 export function useWorkbenchPathOpener() {
   const workbench = useContext(WorkbenchContext);
-  const resolver = useWorkbenchEntries("pathResolvers")[0];
+  const resolvers = useWorkbenchEntries("pathResolvers");
   const openPath = useCallback<WorkbenchService["openPath"]>(
-    (project, path, line, isCurrent) =>
-      workbench?.openPath(project, path, line, () =>
-        workbench.getSnapshot().pathResolvers[0] === resolver && (isCurrent?.() ?? true),
+    (project, path, line, isCurrent, options) =>
+      workbench?.openPath(
+        project,
+        path,
+        line,
+        () => workbench.getSnapshot().pathResolvers === resolvers && (isCurrent?.() ?? true),
+        options,
       ) ?? Promise.resolve(false),
-    [workbench, resolver],
+    [workbench, resolvers],
   );
-  return resolver ? openPath : undefined;
+  return resolvers.length ? openPath : undefined;
+}
+
+export function useIndexSettings() {
+  const service = useContext(WorkbenchContext);
+  return (current: () => boolean) => service?.navigation.getState().openSettingsTab("code-intelligence", current);
 }

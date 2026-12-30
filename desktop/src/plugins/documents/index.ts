@@ -9,6 +9,6 @@ export async function installWorkbench(ctx: Context): Promise<void> {
 }
 export function apply(ctx: Context): void {
   const { dispose, ...documents } = createDocuments(ctx.host.files, ctx.diagnostics.createLogger("documents"));
-  ctx.provide(name, documents);
+  ctx.provide(name, { ...documents, usesPointerFileDrag: ctx.host.isNative() });
   ctx.effect(() => dispose, "documents:resources");
 }

@@ -10,9 +10,9 @@ import {
   customAnswerFieldDraftKey,
   fieldOptions,
   validateForm,
-} from "../../../acpRuntime/service.ts";
+} from "../../../agentRuntime/service.ts";
 import type { FormViewItem } from "../form.ts";
-import { type FormValue } from "../../../../contracts/acp/elicitation.ts";
+import { type FormValue } from "../../../../contracts/agent/elicitation.ts";
 import { useProjectPreferences } from "../../ui/preferencesView.tsx";
 import { ActionButton, Listbox } from "../../../../shared/ui/controls.tsx";
 import { Callout } from "../../../../shared/ui/Callout.tsx";

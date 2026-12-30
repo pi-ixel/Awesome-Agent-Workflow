@@ -81,6 +81,7 @@ function StaticBranch({
 export function FileTreeList({
   rootError,
   showInitialLoading,
+  waitingForSearch,
   rows,
   virtualItems,
   listRef,
@@ -96,6 +97,7 @@ export function FileTreeList({
 }: {
   readonly rootError: string | null;
   readonly showInitialLoading: boolean;
+  readonly waitingForSearch?: boolean;
   readonly rows: readonly FileTreeRow[];
   readonly virtualItems: VirtualItem[];
   readonly listRef: RefCallback<HTMLDivElement>;
@@ -153,6 +155,7 @@ export function FileTreeList({
     );
   }
   if (rows.length === 0) {
+    if (waitingForSearch) return null;
     return (
       <EmptyState
         density="compact"

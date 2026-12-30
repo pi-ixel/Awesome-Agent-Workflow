@@ -10,6 +10,30 @@ beforeEach(() => {
   globalThis.indexedDB = new IDBFactory();
   drafts = createImageDraftStorage(webviewStorage);
 });
+it("升级等待尚在读取的截图，新实例可恢复相同的文件和内容", async () => {
+  let finish!: () => void;
+  const imported = new Promise<void>((resolve) => {
+    finish = resolve;
+  });
+  const image = {
+    name: "shot.png",
+    block: { type: "image", mimeType: "image/png", data: "YWJj" },
+  };
+  drafts.trackImport?.(imported.then(() => drafts.save({ chat: [image] })));
+  let flushed = false;
+  const flushing = drafts.flushForUpdate().then(() => {
+    flushed = true;
+  });
+  await Promise.resolve();
+  expect(flushed).toBe(false);
+  finish();
+  await flushing;
+  await drafts.dispose();
+  const restarted = createImageDraftStorage(webviewStorage);
+  expect(await restarted.load()).toEqual({ chat: [image] });
+  await restarted.dispose();
+});
+
 it("restores scoped image drafts and persists removal", async () => {
   const image = {
     name: "example.png",

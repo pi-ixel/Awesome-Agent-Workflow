@@ -1,190 +1,161 @@
-use std::{
-    fs,
-    io::ErrorKind,
-    path::{Path, PathBuf},
-    sync::Mutex,
-};
+//! 工作台网页和 W3 共用站点配置；主窗口继续使用 Tauri 默认配置。
+use super::evidence::call_cdp;
+use serde_json::json;
+use std::net::TcpListener;
+use std::path::PathBuf;
+use std::sync::OnceLock;
+use tauri::{AppHandle, Manager, Webview};
 
-use serde::{Deserialize, Serialize};
-use tauri::{AppHandle, Webview, webview::WebviewBuilder};
+// 发布后保持标识不变，WebView2 用它的十六进制形式保存站点数据。
+pub(crate) const ID: uuid::Uuid = uuid::uuid!("fb576a4a-4cd2-4ea2-a20e-c5a9d15367c2");
 
-use super::{data::validate_partition_path, host::session_partition};
+static CDP_PORT: OnceLock<u16> = OnceLock::new();
 
-const SHARED_FOLDER: &str = "webview2-shared";
-const MODES_FOLDER: &str = "webview2-profile-modes";
-pub(super) const TRIAL_FLAG: &str = "AAW_WEBVIEW2_SHARED_PROFILES";
-static CHOICES: Mutex<()> = Mutex::new(());
-
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "snake_case")]
-enum StorageMode {
-    Isolated,
-    Shared,
+/// 为共用 `sites-v1` 的内嵌浏览器 WebView2 进程组分配唯一的本地 CDP 调试端口。
+/// 仅作用于内嵌浏览器目录，不暴露 AAW 主窗口。
+pub(crate) fn cdp_port() -> u16 {
+    *CDP_PORT.get_or_init(|| {
+        if let Ok(raw) = std::env::var("AAW_BROWSER_CDP_PORT")
+            && let Ok(port) = raw.trim().parse::<u16>()
+            && port > 0
+        {
+            return port;
+        }
+        TcpListener::bind("127.0.0.1:0")
+            .and_then(|listener| listener.local_addr())
+            .map(|addr| addr.port())
+            .unwrap_or(0)
+    })
 }
 
-#[derive(Serialize, Deserialize)]
-struct Choice {
-    session_id: String,
-    mode: StorageMode,
-}
-
-pub(super) struct SessionProfile {
-    pub(super) directory: PathBuf,
-    pub(super) name: Option<String>,
-}
-
-impl SessionProfile {
-    pub(super) fn for_session(
-        app: &AppHandle,
-        session_id: &str,
-        register: bool,
-    ) -> Result<Self, String> {
-        select(
-            &super::data::partition_root(app)?,
-            session_id,
-            register,
-            std::env::var(TRIAL_FLAG).as_deref() == Ok("1"),
+/// 同一 WebView2 `UserDataFolder` 下的所有窗口必须传入完全一致的 `additional_browser_args`，
+/// 同时保留 wry 默认禁用的特性，避免初始化参数冲突。
+pub(crate) fn browser_args() -> String {
+    let port = cdp_port();
+    if port > 0 {
+        format!(
+            "--remote-debugging-port={port} --disable-features=msWebOOUI,msPdfOOUI,msSmartScreenProtection"
         )
-    }
-
-    pub(super) fn configure(
-        &self,
-        builder: WebviewBuilder<tauri::Wry>,
-    ) -> WebviewBuilder<tauri::Wry> {
-        let builder = builder.data_directory(self.directory.clone());
-        #[cfg(feature = "webview2-profile-ci")]
-        if super::bench::simulate_bad_profile(self.name.as_deref()) {
-            return builder;
-        }
-        match &self.name {
-            Some(name) => builder.webview2_profile_name(name.clone()),
-            None => builder,
-        }
-    }
-
-    pub(super) async fn verify(&self, webview: &Webview) -> Result<(), String> {
-        if let Some(name) = &self.name {
-            super::webview2::verify_profile(webview, name.clone(), self.directory.clone()).await?;
-        }
-        Ok(())
+    } else {
+        "--disable-features=msWebOOUI,msPdfOOUI,msSmartScreenProtection".to_owned()
     }
 }
 
-fn select(
-    root: &Path,
-    session_id: &str,
-    register: bool,
-    enabled: bool,
-) -> Result<SessionProfile, String> {
-    let _guard = CHOICES.lock().map_err(|_| "BROWSER_LOCK_FAILED")?;
-    let partition = session_partition(session_id);
-    let isolated = validate_partition_path(root, Path::new(&partition))?;
-    let modes = validate_partition_path(root, Path::new(MODES_FOLDER))?;
-    let choice_path = modes.join(format!("{partition}.json"));
-    let mode = match fs::read(&choice_path) {
-        Ok(bytes) => {
-            let saved: Choice =
-                serde_json::from_slice(&bytes).map_err(|_| "WEBVIEW2_PROFILE_RECORD_INVALID")?;
-            if saved.session_id != session_id {
-                return Err("WEBVIEW2_PROFILE_RECORD_OWNER_MISMATCH".into());
-            }
-            saved.mode
-        }
-        Err(error) if error.kind() == ErrorKind::NotFound && !register => StorageMode::Isolated,
-        Err(error) if error.kind() == ErrorKind::NotFound => {
-            let existing = match fs::symlink_metadata(&isolated) {
-                Ok(_) => true,
-                Err(error) if error.kind() == ErrorKind::NotFound => false,
-                Err(error) => return Err(error.to_string()),
-            };
-            let mode = if enabled && !existing {
-                StorageMode::Shared
-            } else {
-                StorageMode::Isolated
-            };
-            crate::storage_preferences::write_record(
-                &choice_path,
-                &Choice {
-                    session_id: session_id.to_owned(),
-                    mode,
-                },
-            )?;
-            mode
-        }
-        Err(error) => return Err(error.to_string()),
-    };
-    match mode {
-        StorageMode::Isolated => Ok(SessionProfile {
-            directory: isolated,
-            name: None,
-        }),
-        StorageMode::Shared => Ok(SessionProfile {
-            directory: validate_partition_path(root, Path::new(SHARED_FOLDER))?,
-            name: Some(partition),
-        }),
-    }
+pub(super) fn name() -> String {
+    ID.simple().to_string()
 }
 
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn shared_choices_survive_restart_or_disabling_and_have_distinct_names() {
-        let root = tempfile::tempdir().unwrap();
-        let a = select(root.path(), "a", true, true).unwrap();
-        let b = select(root.path(), "b", true, true).unwrap();
-        let reopened = select(root.path(), "a", false, false).unwrap();
-        let next = select(root.path(), "c", true, false).unwrap();
-        assert_eq!(a.directory, b.directory);
-        assert_eq!(a.directory, reopened.directory);
-        assert_eq!(a.name, reopened.name);
-        assert_ne!(a.name, b.name);
-        assert!(next.name.is_none());
+pub(crate) fn directory(app: &AppHandle) -> Result<PathBuf, String> {
+    // WebView2 的环境变量优先于 builder；开发实例也使用独立的命名 Profile。
+    if let Some(folder) = std::env::var_os("WEBVIEW2_USER_DATA_FOLDER") {
+        let folder = PathBuf::from(folder);
+        if !folder.is_absolute() { return Err("WEBVIEW2_PROFILE_DIRECTORY_INVALID".into()); }
+        return Ok(folder);
     }
+    Ok(super::data::partition_root(app)?.join("sites-v1"))
+}
 
-    #[test]
-    fn older_folders_and_previous_isolated_choices_stay_isolated() {
-        let root = tempfile::tempdir().unwrap();
-        let legacy = root.path().join(session_partition("legacy"));
-        fs::create_dir(&legacy).unwrap();
-        fs::write(legacy.join("marker"), b"untouched").unwrap();
-        let previous = select(root.path(), "chosen-without-tabs", true, false).unwrap();
-        assert_eq!(
-            select(root.path(), "legacy", true, true).unwrap().directory,
-            legacy
-        );
-        assert_eq!(fs::read(legacy.join("marker")).unwrap(), b"untouched");
-        assert_eq!(
-            select(root.path(), "chosen-without-tabs", true, true)
-                .unwrap()
-                .directory,
-            previous.directory,
-        );
-        assert!(!root.path().join(SHARED_FOLDER).exists());
+pub(super) fn tab_directory(app: &AppHandle, _session: &str) -> Result<PathBuf, String> {
+    #[cfg(feature = "webview2-profile-ci")]
+    if super::bench::use_legacy_fixture() {
+        return Ok(super::data::partition_root(app)?.join(super::host::session_partition(_session)));
     }
+    directory(app)
+}
 
-    #[test]
-    fn unknown_maintenance_never_registers_and_corrupt_choices_fail_closed() {
-        let root = tempfile::tempdir().unwrap();
-        assert!(
-            select(root.path(), "a", false, true)
-                .unwrap()
-                .name
-                .is_none()
-        );
-        assert!(!root.path().join(MODES_FOLDER).exists());
-        select(root.path(), "a", true, true).unwrap();
-        fs::write(
-            root.path()
-                .join(MODES_FOLDER)
-                .join(format!("{}.json", session_partition("a"))),
-            b"broken",
-        )
-        .unwrap();
-        assert_eq!(
-            select(root.path(), "a", false, false).err().unwrap(),
-            "WEBVIEW2_PROFILE_RECORD_INVALID"
-        );
+pub(crate) async fn verify(app: &AppHandle, view: &Webview) -> Result<(), String> {
+    super::webview2::verify_profile(view, name(), directory(app)?).await
+}
+
+// 串行完成一次迁移。关闭会话或清理网站数据后不能重新导入旧凭证。
+static MIGRATION: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
+
+pub(crate) async fn initialize(app: &AppHandle, view: &Webview) -> Result<(), String> {
+    let _guard = MIGRATION.lock().await;
+    let marker = directory(app)?.join(".w3-imported");
+    if marker.try_exists().map_err(|e| e.to_string())? {
+        return Ok(());
     }
+    #[cfg(feature = "webview2-profile-ci")]
+    if super::bench::browser_root().is_some() {
+        return Ok(());
+    }
+    let old = app.get_webview("main").ok_or("WINDOW_NOT_FOUND")?;
+    migrate_login_cookies(&old, view, "https://login.huawei.com/login1").await?;
+    std::fs::write(marker, []).map_err(|e| e.to_string())
+}
+
+// 使用浏览器返回的原始 domain，保留域 Cookie 的前导点以及 host-only Cookie 的边界。
+pub(super) async fn migrate_login_cookies(
+    old: &Webview,
+    view: &Webview,
+    login: &str,
+) -> Result<(), String> {
+    let result = call_cdp(old, "Network.getCookies", json!({"urls": [login]})).await?;
+    let cookies = result["cookies"]
+        .as_array()
+        .ok_or("W3_COOKIE_READ_FAILED")?;
+    let mut imported = Vec::new();
+    for cookie in cookies {
+        if let Some(entry) = cookie_for_url(cookie, login) {
+            imported.push(entry);
+        }
+    }
+    if !imported.is_empty() {
+        call_cdp(view, "Network.setCookies", json!({"cookies": imported}))
+            .await
+            .map_err(|_| "W3_COOKIE_IMPORT_FAILED")?;
+    }
+    Ok(())
+}
+
+pub(super) fn cookie_for_url(
+    cookie: &serde_json::Value,
+    url: &str,
+) -> Option<serde_json::Value> {
+    if cookie["partitionKeyOpaque"] == true {
+        return None;
+    }
+    let mut entry = json!({"url": url});
+    for key in [
+        "name",
+        "value",
+        "domain",
+        "path",
+        "secure",
+        "httpOnly",
+        "sameSite",
+        "priority",
+        "partitionKey",
+    ] {
+        if key == "domain" && !cookie["domain"].as_str().is_some_and(|d| d.starts_with('.')) {
+            continue;
+        }
+        if let Some(value) = cookie.get(key) {
+            entry[key] = value.clone();
+        }
+    }
+    if cookie["session"] == false {
+        entry["expires"] = cookie["expires"].clone();
+    }
+    Some(entry)
+}
+
+pub(super) async fn clear_login_cookies(view: &Webview, urls: Vec<String>) -> Result<(), String> {
+    if urls.is_empty() {
+        return Ok(());
+    }
+    let result = call_cdp(view, "Network.getCookies", json!({"urls": urls})).await?;
+    for cookie in result["cookies"]
+        .as_array()
+        .ok_or("W3_COOKIE_READ_FAILED")?
+    {
+        let mut key =
+            json!({"name": cookie["name"], "domain": cookie["domain"], "path": cookie["path"]});
+        if let Some(partition) = cookie.get("partitionKey") {
+            key["partitionKey"] = partition.clone();
+        }
+        call_cdp(view, "Network.deleteCookies", key).await?;
+    }
+    Ok(())
 }

@@ -1,6 +1,7 @@
 import { expect, test } from "@playwright/test";
 
 import { blend, color, parse, ratio } from "./contrast.ts";
+import { expectSoftFocus } from "./softFocus.ts";
 
 test("dark theme keeps controls, status and readable content distinct", async ({
   page,
@@ -17,7 +18,7 @@ test("dark theme keeps controls, status and readable content distinct", async ({
     page.getByTestId("control-border-reference"),
     "border-top-color",
   );
-  for (const name of ["普通按钮", "本地边框按钮", "新建会话"]) {
+  for (const name of ["普通按钮", "本地边框按钮", "新建任务"]) {
     const button = page.getByRole("button", { name });
     expect(await color(button, "border-top-color"), name).toEqual(
       controlBorder,
@@ -27,6 +28,20 @@ test("dark theme keeps controls, status and readable content distinct", async ({
       name,
     ).toBeGreaterThanOrEqual(4.5);
   }
+  // 项目树中的新建入口是无边框导航行，仍需验证两种背景下的可读性。
+  const createSession = page.getByRole("button", { name: "新建会话" });
+  await expect(createSession).toHaveCSS("border-top-width", "0px");
+  expect(ratio(await color(createSession, "color"), bg)).toBeGreaterThanOrEqual(4.5);
+  await createSession.hover();
+  await createSession.evaluate((node) =>
+    Promise.all(node.getAnimations().map((animation) => animation.finished)),
+  );
+  expect(
+    ratio(
+      await color(createSession, "color"),
+      blend(await color(createSession, "background-color"), bg),
+    ),
+  ).toBeGreaterThanOrEqual(4.5);
   for (const name of ["主按钮", "危险操作"]) {
     const action = page.getByRole("button", { name });
     expect(
@@ -110,15 +125,11 @@ test("dark theme keeps controls, status and readable content distinct", async ({
   const disabledText = await color(disabled, "color");
   disabledText[3] *= opacity;
   expect(ratio(blend(disabledText, bg), bg)).toBeGreaterThanOrEqual(4.5);
-  await page.keyboard.press("Tab");
-  await page.keyboard.press("Tab");
-  const focused = page.locator(":focus-visible");
-  await expect(focused).toBeVisible();
-  const ring = await color(focused, "--color-focus-ring");
-  expect(await focused.evaluate(el => getComputedStyle(el).boxShadow)).toContain(
-    `rgb(${ring.slice(0, 3).join(", ")}) 0px 0px 0px 2px`,
-  );
-  expect(ratio(ring, bg)).toBeGreaterThanOrEqual(3);
+  await page.getByRole("button", { name: "本地边框按钮" }).press("Tab");
+  const focused = select;
+  await expect(focused).toBeFocused();
+  await expectSoftFocus(focused);
+  expect(ratio(await color(focused, "--color-focus-ring"), bg)).toBeGreaterThanOrEqual(3);
 });
 
 for (const theme of ["dark", "warm"]) {
@@ -140,7 +151,7 @@ for (const theme of ["dark", "warm"]) {
   });
 }
 
-test("warm theme keeps original control and focus values", async ({ page }) => {
+test("warm theme keeps control borders distinct on the light surfaces", async ({ page }) => {
   await page.goto("/tests/visual/darkContrastFixture.html?warm");
   await expect(page.getByTestId("surface")).toHaveCSS(
     "background-color",
@@ -152,7 +163,7 @@ test("warm theme keeps original control and focus values", async ({ page }) => {
   );
   await expect(page.getByRole("button", { name: "本地边框按钮" })).toHaveCSS(
     "border-top-color",
-    "rgb(227, 227, 227)",
+    "rgb(228, 228, 231)",
   );
   await expect(page.getByRole("button", { name: "不可用按钮" })).toHaveCSS(
     "opacity",

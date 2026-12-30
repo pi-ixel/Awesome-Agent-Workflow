@@ -48,7 +48,7 @@ function seedQuestions(questions = QUESTIONS): {
       sessionId: "s1",
       requestId: "req-1",
       questions,
-      callerName: "skill-eval",
+      callerName: "code-review",
     })
     .then((value) => {
       box.value = value;
@@ -77,7 +77,7 @@ describe("QuestionDock", () => {
     expect(screen.queryByText("报告附录")).toBeNull();
     expect(screen.getByText("评审结论采用哪种严格度？")).toBeInTheDocument();
     expect(screen.getByText("阻塞级与建议级问题都列出")).toBeInTheDocument();
-    expect(screen.queryByText(/skill-eval/)).toBeNull();
+    expect(screen.queryByText(/code-review/)).toBeNull();
     expect(screen.getByText(/第 1／2 题/)).toBeInTheDocument();
     // 单选题是 radio 语义，多选题是 checkbox 语义；每问一个 note 输入
     expect(screen.getAllByRole("radio")).toHaveLength(2);

@@ -1,5 +1,127 @@
 import { expect, test } from "@playwright/test";
 import { color } from "./contrast.ts";
+import { expectSoftFocus } from "./softFocus.ts";
+
+for (const width of [1280, 780]) {
+  test(`设置项与当前版本共享左右内距（窗口 ${width}）`, async ({ page }) => {
+    await page.setViewportSize({ width, height: 900 });
+    await page.goto("/tests/visual/fixture.html?update-settings");
+    await page.getByRole("tab", { name: "更新", exact: true }).click();
+    const panel = page.getByRole("tabpanel", { name: "更新" });
+    const reference = (await panel
+      .getByText("当前版本", { exact: true })
+      .boundingBox())!;
+    const value = (await panel
+      .getByText("0.1.52", { exact: true })
+      .boundingBox())!;
+    const right = value.x + value.width;
+    for (const label of [
+      "自动检查更新",
+      "检查间隔（分钟）",
+      "自动下载更新",
+      "更新加速服务器",
+      "使用服务器加速下载",
+      "帮助分发更新",
+    ]) {
+      const title = (await panel
+        .getByText(label, { exact: true })
+        .boundingBox())!;
+      expect(Math.abs(title.x - reference.x), label).toBeLessThan(1);
+      const field = panel.getByLabel(label);
+      const visible =
+        (await field.getAttribute("role")) === "switch"
+          ? field.locator("+ span")
+          : field;
+      const control = (await visible.boundingBox())!;
+      if (width === 1280) {
+        expect(Math.abs(control.x + control.width - right), label).toBeLessThan(
+          1,
+        );
+      } else {
+        expect(Math.abs(control.x - reference.x), label).toBeLessThan(1);
+        expect(control.y, label).toBeGreaterThan(title.y);
+      }
+    }
+    const heading = page.getByRole("heading", {
+      name: "基础设置",
+      exact: true,
+    });
+    const line = await heading.evaluate((node) => {
+      const style = getComputedStyle(node, "::after");
+      return {
+        width: parseFloat(style.width),
+        height: parseFloat(style.height),
+      };
+    });
+    expect(line.width).toBeGreaterThan(0);
+    expect(line.height).toBe(1);
+  });
+}
+
+test("Agent 切换进度浮在设置上并阻塞输入，退出后保留 Agent 页签", async ({
+  page,
+}) => {
+  await page.goto("/tests/visual/fixture.html?agent-switch-modal");
+  const settings = page.getByRole("dialog", { name: "设置", exact: true });
+  const tab = settings.getByRole("tab", { name: "Agent", exact: true });
+  await tab.click();
+  const start = settings.getByRole("button", { name: "切换到 OpenCode" });
+  const confirm = page.getByRole("dialog", {
+    name: "切换 Agent 确认",
+    exact: true,
+  });
+  await start.click();
+  await confirm.getByRole("button", { name: "确认切换" }).click();
+
+  const progress = page.getByRole("dialog", { name: "Agent 切换进度" });
+  await expect(progress).toBeFocused();
+  const closeSettings = await settings
+    .getByRole("button", { name: "关闭设置" })
+    .boundingBox();
+  expect(closeSettings).not.toBeNull();
+  await page.mouse.click(
+    closeSettings!.x + closeSettings!.width / 2,
+    closeSettings!.y + closeSettings!.height / 2,
+  );
+  await page.keyboard.press("Escape");
+  // 焦点困在进度弹窗里：Tab 只在弹窗内的「取消切换」与弹窗之间移动，到不了背后的设置。
+  await page.keyboard.press("Tab");
+  await expect(
+    progress.getByRole("button", { name: "取消切换" }),
+  ).toBeFocused();
+  await page.keyboard.press("Tab");
+  await expect(
+    progress.getByRole("button", { name: "取消切换" }),
+  ).toBeFocused();
+  await expect(settings).toBeVisible();
+  await expect(progress.getByRole("button", { name: "最小化" })).toHaveCount(0);
+
+  await page.evaluate(() =>
+    window.dispatchEvent(
+      new CustomEvent("fixture-agent-switch-result", { detail: "failed" }),
+    ),
+  );
+  await expect(progress.getByRole("alert")).toHaveText(/测试连接失败/);
+  await progress.getByRole("button", { name: "重试" }).click();
+  const retry = page.getByRole("dialog", { name: "重试切换 Agent 确认" });
+  await expect(retry.getByRole("button", { name: "取消" })).toBeFocused();
+  await page.keyboard.press("Escape");
+  await expect(retry).toBeHidden();
+  await progress.getByRole("button", { name: "退出" }).click();
+  await expect(tab).toHaveAttribute("aria-selected", "true");
+  await expect(start).toBeFocused();
+
+  await start.press("Enter");
+  await confirm.getByRole("button", { name: "确认切换" }).click();
+  await expect(progress).toBeFocused();
+  await page.evaluate(() =>
+    window.dispatchEvent(new CustomEvent("fixture-agent-switch-result")),
+  );
+  await expect(progress.getByText("切换成功", { exact: true })).toBeVisible();
+  await expect(progress).toBeHidden();
+  await expect(tab).toHaveAttribute("aria-selected", "true");
+  await expect(start).toBeFocused();
+});
 
 test("会话设置的呈现方式卡片随双主题和三档字号更新，保留选择及键盘焦点", async ({
   page,
@@ -31,7 +153,8 @@ test("会话设置的呈现方式卡片随双主题和三档字号更新，保�
     await expect(selected).toHaveAttribute("aria-pressed", "true");
     await expect(selected).toBeFocused();
     await expect(selected).toHaveCSS("font-size", `${px}px`);
-    await expect(card).not.toHaveCSS("box-shadow", "none");
+    await expect(card).toHaveCSS("box-shadow", "none");
+    await expectSoftFocus(selected);
     expect(
       await selected.evaluate((el) => el.scrollWidth <= el.clientWidth),
     ).toBe(true);
@@ -192,9 +315,14 @@ test("勾选存储范围时保持设置弹窗和内容滚动位置", async ({ pa
   const dialog = page.getByRole("dialog", { name: "设置", exact: true });
   await dialog.getByRole("tab", { name: "存储", exact: true }).click();
   await dialog.getByRole("button", { name: "诊断日志", exact: true }).click();
-  const legacy = dialog.getByRole("button", { name: "迁移遗留数据", exact: true });
+  const legacy = dialog.getByRole("button", {
+    name: "迁移遗留数据",
+    exact: true,
+  });
   await legacy.click();
-  const details = dialog.locator(`[id="${await legacy.getAttribute("aria-controls")}"]`);
+  const details = dialog.locator(
+    `[id="${await legacy.getAttribute("aria-controls")}"]`,
+  );
   const checkbox = details.getByRole("checkbox", {
     name: "选择 应用数据 历史记录",
     exact: true,
@@ -217,8 +345,9 @@ test("勾选存储范围时保持设置弹窗和内容滚动位置", async ({ pa
         dialogScroll: panel.scrollTop,
         contentScroll: content.scrollTop,
         headerTop: panel.querySelector("header")!.getBoundingClientRect().top,
-        statusTop: panel.querySelector('[role="status"]')!.getBoundingClientRect()
-          .top,
+        statusTop: panel
+          .querySelector('[role="status"]')!
+          .getBoundingClientRect().top,
       };
     });
   const before = await layout();
@@ -280,5 +409,28 @@ for (const width of [1034, 710]) {
         .poll(() => table.evaluate((element) => element.scrollLeft))
         .toBeGreaterThan(0);
     }
+  });
+}
+
+for (const theme of ["warm", "dark"]) {
+  test(`增量资源在窄窗中可展开且没有横向溢出 ${theme}`, async ({ page }) => {
+    await page.setViewportSize({ width: 780, height: 810 });
+    await page.goto(
+      `/tests/visual/fixture.html?update-settings&delta&theme=${theme}`,
+    );
+    await page.getByRole("tab", { name: "更新", exact: true }).click();
+    const panel = page.getByRole("tabpanel", { name: "更新" });
+    await expect(panel.getByText(/增量更新.*节省/)).toBeVisible();
+    await panel.getByText("下载详情").click();
+    await expect(panel.getByText("已复用")).toHaveCount(2);
+    expect(
+      await panel.evaluate((el) => el.scrollWidth - el.clientWidth),
+    ).toBeLessThanOrEqual(1);
+    await page.getByRole("tab", { name: "语音输入", exact: true }).click();
+    const voice = page.getByRole("tabpanel", { name: "语音输入" });
+    await expect(voice.getByText("导入资源包")).toBeVisible();
+    expect(
+      await voice.evaluate((el) => el.scrollWidth - el.clientWidth),
+    ).toBeLessThanOrEqual(1);
   });
 }

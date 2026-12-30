@@ -1,0 +1,426 @@
+[
+  {
+    "at": "2026-12-17T12:17:25.488Z",
+    "message": {
+      "jsonrpc": "2.0",
+      "method": "session/update",
+      "params": {
+        "sessionId": "4b005b62-90df-4ad1-a809-3165aeeab4d1",
+        "update": {
+          "sessionUpdate": "tool_call",
+          "toolCallId": "chatcmpl-tool-b676208738b3b431",
+          "title": "TaskCreate",
+          "kind": "other",
+          "status": "pending",
+          "rawInput": {},
+          "_meta": {
+            "codeAgentCLI": {
+              "toolName": "TaskCreate"
+            }
+          }
+        }
+      }
+    }
+  },
+  {
+    "at": "2026-12-17T12:17:27.739Z",
+    "message": {
+      "jsonrpc": "2.0",
+      "method": "session/update",
+      "params": {
+        "sessionId": "4b005b62-90df-4ad1-a809-3165aeeab4d1",
+        "update": {
+          "sessionUpdate": "tool_call",
+          "toolCallId": "chatcmpl-tool-bc800248a44ee4cd",
+          "title": "TaskCreate",
+          "kind": "other",
+          "status": "pending",
+          "rawInput": {},
+          "_meta": {
+            "codeAgentCLI": {
+              "toolName": "TaskCreate"
+            }
+          }
+        }
+      }
+    }
+  },
+  {
+    "at": "2026-12-17T12:17:29.482Z",
+    "message": {
+      "jsonrpc": "2.0",
+      "method": "session/update",
+      "params": {
+        "sessionId": "4b005b62-90df-4ad1-a809-3165aeeab4d1",
+        "update": {
+          "sessionUpdate": "tool_call",
+          "toolCallId": "chatcmpl-tool-abc35aa58e8784b2",
+          "title": "TaskCreate",
+          "kind": "other",
+          "status": "pending",
+          "rawInput": {},
+          "_meta": {
+            "codeAgentCLI": {
+              "toolName": "TaskCreate"
+            }
+          }
+        }
+      }
+    }
+  },
+  {
+    "at": "2026-12-17T12:17:31.478Z",
+    "message": {
+      "jsonrpc": "2.0",
+      "method": "session/update",
+      "params": {
+        "sessionId": "4b005b62-90df-4ad1-a809-3165aeeab4d1",
+        "update": {
+          "toolCallId": "chatcmpl-tool-b676208738b3b431",
+          "sessionUpdate": "tool_call_update",
+          "title": "TaskCreate",
+          "status": "completed",
+          "content": [
+            {
+              "type": "content",
+              "content": {
+                "type": "text",
+                "text": "{\"task\":{\"id\":\"1\",\"subject\":\"确认 PowerShell 外网连通性\"}}"
+              }
+            }
+          ],
+          "_meta": {
+            "codeAgentCLI": {
+              "toolName": "TaskCreate"
+            }
+          }
+        }
+      }
+    }
+  },
+  {
+    "at": "2026-12-17T12:17:31.978Z",
+    "message": {
+      "jsonrpc": "2.0",
+      "method": "session/update",
+      "params": {
+        "sessionId": "4b005b62-90df-4ad1-a809-3165aeeab4d1",
+        "update": {
+          "toolCallId": "chatcmpl-tool-bc800248a44ee4cd",
+          "sessionUpdate": "tool_call_update",
+          "title": "TaskCreate",
+          "status": "completed",
+          "content": [
+            {
+              "type": "content",
+              "content": {
+                "type": "text",
+                "text": "{\"task\":{\"id\":\"2\",\"subject\":\"查询新加坡天气\"}}"
+              }
+            }
+          ],
+          "_meta": {
+            "codeAgentCLI": {
+              "toolName": "TaskCreate"
+            }
+          }
+        }
+      }
+    }
+  },
+  {
+    "at": "2026-12-17T12:17:32.979Z",
+    "message": {
+      "jsonrpc": "2.0",
+      "method": "session/update",
+      "params": {
+        "sessionId": "4b005b62-90df-4ad1-a809-3165aeeab4d1",
+        "update": {
+          "toolCallId": "chatcmpl-tool-abc35aa58e8784b2",
+          "sessionUpdate": "tool_call_update",
+          "title": "TaskCreate",
+          "status": "completed",
+          "content": [
+            {
+              "type": "content",
+              "content": {
+                "type": "text",
+                "text": "{\"task\":{\"id\":\"3\",\"subject\":\"查询北京天气\"}}"
+              }
+            }
+          ],
+          "_meta": {
+            "codeAgentCLI": {
+              "toolName": "TaskCreate"
+            }
+          }
+        }
+      }
+    }
+  },
+  {
+    "at": "2026-12-17T12:17:36.981Z",
+    "message": {
+      "jsonrpc": "2.0",
+      "method": "session/update",
+      "params": {
+        "sessionId": "4b005b62-90df-4ad1-a809-3165aeeab4d1",
+        "update": {
+          "sessionUpdate": "tool_call",
+          "toolCallId": "chatcmpl-tool-a4f7c19f81ae6f37",
+          "title": "TaskUpdate",
+          "kind": "other",
+          "status": "pending",
+          "rawInput": {},
+          "_meta": {
+            "codeAgentCLI": {
+              "toolName": "TaskUpdate"
+            }
+          }
+        }
+      }
+    }
+  },
+  {
+    "at": "2026-12-17T12:17:38.233Z",
+    "message": {
+      "jsonrpc": "2.0",
+      "method": "session/update",
+      "params": {
+        "sessionId": "4b005b62-90df-4ad1-a809-3165aeeab4d1",
+        "update": {
+          "toolCallId": "chatcmpl-tool-a4f7c19f81ae6f37",
+          "sessionUpdate": "tool_call_update",
+          "title": "TaskUpdate",
+          "status": "completed",
+          "content": [
+            {
+              "type": "content",
+              "content": {
+                "type": "text",
+                "text": "{\"success\":true,\"taskId\":\"1\",\"updatedFields\":[\"status\"],\"statusChange\":{\"from\":\"pending\",\"to\":\"in_progress\"},\"verificationNudgeNeeded\":false}"
+              }
+            }
+          ],
+          "_meta": {
+            "codeAgentCLI": {
+              "toolName": "TaskUpdate"
+            }
+          }
+        }
+      }
+    }
+  },
+  {
+    "at": "2026-12-17T12:18:10.243Z",
+    "message": {
+      "jsonrpc": "2.0",
+      "method": "session/update",
+      "params": {
+        "sessionId": "4b005b62-90df-4ad1-a809-3165aeeab4d1",
+        "update": {
+          "sessionUpdate": "tool_call",
+          "toolCallId": "chatcmpl-tool-96bdd938990506a0",
+          "title": "TaskUpdate",
+          "kind": "other",
+          "status": "pending",
+          "rawInput": {},
+          "_meta": {
+            "codeAgentCLI": {
+              "toolName": "TaskUpdate"
+            }
+          }
+        }
+      }
+    }
+  },
+  {
+    "at": "2026-12-17T12:18:10.732Z",
+    "message": {
+      "jsonrpc": "2.0",
+      "method": "session/update",
+      "params": {
+        "sessionId": "4b005b62-90df-4ad1-a809-3165aeeab4d1",
+        "update": {
+          "sessionUpdate": "tool_call",
+          "toolCallId": "chatcmpl-tool-9fb2c0991f5909da",
+          "title": "TaskUpdate",
+          "kind": "other",
+          "status": "pending",
+          "rawInput": {},
+          "_meta": {
+            "codeAgentCLI": {
+              "toolName": "TaskUpdate"
+            }
+          }
+        }
+      }
+    }
+  },
+  {
+    "at": "2026-12-17T12:18:12.730Z",
+    "message": {
+      "jsonrpc": "2.0",
+      "method": "session/update",
+      "params": {
+        "sessionId": "4b005b62-90df-4ad1-a809-3165aeeab4d1",
+        "update": {
+          "toolCallId": "chatcmpl-tool-9fb2c0991f5909da",
+          "sessionUpdate": "tool_call_update",
+          "title": "TaskUpdate",
+          "status": "completed",
+          "content": [
+            {
+              "type": "content",
+              "content": {
+                "type": "text",
+                "text": "{\"success\":true,\"taskId\":\"2\",\"updatedFields\":[\"owner\",\"status\"],\"statusChange\":{\"from\":\"pending\",\"to\":\"in_progress\"},\"verificationNudgeNeeded\":false}"
+              }
+            }
+          ],
+          "_meta": {
+            "codeAgentCLI": {
+              "toolName": "TaskUpdate"
+            }
+          }
+        }
+      }
+    }
+  },
+  {
+    "at": "2026-12-17T12:18:12.733Z",
+    "message": {
+      "jsonrpc": "2.0",
+      "method": "session/update",
+      "params": {
+        "sessionId": "4b005b62-90df-4ad1-a809-3165aeeab4d1",
+        "update": {
+          "toolCallId": "chatcmpl-tool-96bdd938990506a0",
+          "sessionUpdate": "tool_call_update",
+          "title": "TaskUpdate",
+          "status": "completed",
+          "content": [
+            {
+              "type": "content",
+              "content": {
+                "type": "text",
+                "text": "{\"success\":true,\"taskId\":\"1\",\"updatedFields\":[\"status\"],\"statusChange\":{\"from\":\"in_progress\",\"to\":\"completed\"},\"verificationNudgeNeeded\":false}"
+              }
+            }
+          ],
+          "_meta": {
+            "codeAgentCLI": {
+              "toolName": "TaskUpdate"
+            }
+          }
+        }
+      }
+    }
+  },
+  {
+    "at": "2026-12-17T12:19:23.987Z",
+    "message": {
+      "jsonrpc": "2.0",
+      "method": "session/update",
+      "params": {
+        "sessionId": "4b005b62-90df-4ad1-a809-3165aeeab4d1",
+        "update": {
+          "sessionUpdate": "tool_call",
+          "toolCallId": "chatcmpl-tool-b511a44fd456d25f",
+          "title": "TaskUpdate",
+          "kind": "other",
+          "status": "pending",
+          "rawInput": {},
+          "_meta": {
+            "codeAgentCLI": {
+              "toolName": "TaskUpdate"
+            }
+          }
+        }
+      }
+    }
+  },
+  {
+    "at": "2026-12-17T12:19:24.732Z",
+    "message": {
+      "jsonrpc": "2.0",
+      "method": "session/update",
+      "params": {
+        "sessionId": "4b005b62-90df-4ad1-a809-3165aeeab4d1",
+        "update": {
+          "sessionUpdate": "tool_call",
+          "toolCallId": "chatcmpl-tool-867613d67f4bfb5a",
+          "title": "TaskUpdate",
+          "kind": "other",
+          "status": "pending",
+          "rawInput": {},
+          "_meta": {
+            "codeAgentCLI": {
+              "toolName": "TaskUpdate"
+            }
+          }
+        }
+      }
+    }
+  },
+  {
+    "at": "2026-12-17T12:19:26.248Z",
+    "message": {
+      "jsonrpc": "2.0",
+      "method": "session/update",
+      "params": {
+        "sessionId": "4b005b62-90df-4ad1-a809-3165aeeab4d1",
+        "update": {
+          "toolCallId": "chatcmpl-tool-b511a44fd456d25f",
+          "sessionUpdate": "tool_call_update",
+          "title": "TaskUpdate",
+          "status": "completed",
+          "content": [
+            {
+              "type": "content",
+              "content": {
+                "type": "text",
+                "text": "{\"success\":true,\"taskId\":\"2\",\"updatedFields\":[\"status\"],\"statusChange\":{\"from\":\"in_progress\",\"to\":\"completed\"},\"verificationNudgeNeeded\":false}"
+              }
+            }
+          ],
+          "_meta": {
+            "codeAgentCLI": {
+              "toolName": "TaskUpdate"
+            }
+          }
+        }
+      }
+    }
+  },
+  {
+    "at": "2026-12-17T12:19:26.251Z",
+    "message": {
+      "jsonrpc": "2.0",
+      "method": "session/update",
+      "params": {
+        "sessionId": "4b005b62-90df-4ad1-a809-3165aeeab4d1",
+        "update": {
+          "toolCallId": "chatcmpl-tool-867613d67f4bfb5a",
+          "sessionUpdate": "tool_call_update",
+          "title": "TaskUpdate",
+          "status": "completed",
+          "content": [
+            {
+              "type": "content",
+              "content": {
+                "type": "text",
+                "text": "{\"success\":true,\"taskId\":\"3\",\"updatedFields\":[\"status\"],\"statusChange\":{\"from\":\"pending\",\"to\":\"completed\"},\"verificationNudgeNeeded\":false}"
+              }
+            }
+          ],
+          "_meta": {
+            "codeAgentCLI": {
+              "toolName": "TaskUpdate"
+            }
+          }
+        }
+      }
+    }
+  }
+]

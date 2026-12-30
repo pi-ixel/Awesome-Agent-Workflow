@@ -1,8 +1,10 @@
 /** 轮次工作区快照与受保护撤销与恢复的原生契约。路径始终相对于绑定的工作目录。 */
 export interface TurnFileChange {
+  readonly fragments?: readonly (readonly [string | null, string])[];
   readonly path: string;
   readonly oldPath?: string;
-  readonly kind: "modified" | "added" | "deleted" | "renamed" | "unknown";
+  readonly kind:
+    "written" | "modified" | "added" | "deleted" | "renamed" | "unknown";
   readonly before: string | null;
   readonly after: string | null;
   readonly added: number | null;
@@ -34,32 +36,33 @@ export interface TurnChangesRecord {
   readonly restored: readonly string[];
   readonly canUndo: boolean;
   readonly results: readonly TurnChangeResult[];
+  /** 列表只携带摘要，展开后按轮次读取文件内容。 */
+  readonly detailsDeferred?: boolean;
 }
 export interface TurnChangesRequest {
   readonly action:
-    | "begin"
+    | "readJournal"
     | "lock"
     | "list"
     | "get"
     | "check"
-    | "observe"
-    | "finish"
-    | "uncertain"
     | "restore"
     | "undo"
     | "clear";
   readonly cwd: string;
+  readonly excludedProjectRoots?: readonly string[];
+  readonly journalCwd?: string;
+  readonly workspacePath?: string;
   readonly agentKey: string;
   readonly sessionId: string;
   readonly id?: string;
   readonly userId?: string;
   readonly status?: TurnChangesRecord["status"];
-  readonly unknownReason?: TurnChangesRecord["unknownReason"];
   readonly paths?: readonly string[];
-  readonly changedPaths?: readonly string[];
+  readonly startedAt?: number;
+  readonly toolIds?: readonly string[];
   readonly undo?: boolean;
-  readonly hasOperations?: boolean;
-  readonly moves?: readonly { readonly from: string; readonly to: string }[];
+  readonly expiresAt?: number;
 }
 export interface TurnChangesHost {
   request(request: TurnChangesRequest): Promise<readonly TurnChangesRecord[]>;

@@ -1,5 +1,5 @@
 import { getAllByHint, findByHint } from "../helpers/hintQueries.ts";
-import type { GitSnapshot } from "../../src/plugins/host/types.ts";
+import type { FileSearchPage, FileSearchSession, GitSnapshot } from "../../src/plugins/host/types.ts";
 import { readTestLayout, useRightPanelStore } from "../helpers/layout.ts";
 import { openAnnotation } from "../../src/plugins/project/conversation/ui/openAnnotation.ts";
 import { createTestDocuments } from "../helpers/documents.ts";
@@ -35,6 +35,7 @@ import { createGitHost } from "../../src/plugins/host/filesystem/git.ts";
 import { panelService } from "../../src/plugins/host/filesystem/panelService.ts";
 import { webviewStorage } from "../../src/plugins/host/service.ts";
 import { pathKey } from "../../src/shared/panelPaths.ts";
+import { parseWorkspaceFileReference } from "../../src/shared/workspaceFileReference.ts";
 
 let documents: ReturnType<typeof createTestDocuments>;
 const readGitStatus = createGitHost(() => false).status;
@@ -119,6 +120,155 @@ beforeEach(() => {
 afterEach(() => documents.dispose());
 
 describe("文件树仓库根集成", () => {
+  it("选中的文件和目录用 Ctrl+C 写入结构化剪贴板", async () => {
+    const write = vi
+      .fn<(reference: string, path: string) => Promise<void>>()
+      .mockResolvedValue(undefined);
+    const root = "D:/program/Awesome-Agent-Workflow";
+    const clipboard = {
+      write,
+      read: () => Promise.resolve({ reference: null, paths: [] }),
+      listenDrop: () => Promise.resolve(() => {}),
+    };
+    render(
+      <DocumentFileTree
+        root={root}
+        onOpen={() => {}}
+        documents={{ ...documents, fileClipboard: clipboard }}
+        readGitStatus={readGitStatus}
+      />,
+    );
+    const file = await screen.findByText("README.md");
+    const directory = await screen.findByText("docs");
+    fireEvent.keyDown(file.closest("[role=treeitem]")!, {
+      key: "c",
+      ctrlKey: true,
+    });
+    fireEvent.keyDown(directory.closest("[role=treeitem]")!, {
+      key: "c",
+      ctrlKey: true,
+    });
+    await waitFor(() => expect(write).toHaveBeenCalledTimes(2));
+    expect(
+      write.mock.calls.map(([raw, path]) => {
+        const reference = parseWorkspaceFileReference(raw);
+        return [
+          reference?.type,
+          reference?.name,
+          pathKey(reference?.path ?? ""),
+          pathKey(path),
+        ];
+      }),
+    ).toEqual([
+      [
+        "file",
+        "README.md",
+        pathKey(`${root}/README.md`),
+        pathKey(`${root}/README.md`),
+      ],
+      ["directory", "docs", pathKey(`${root}/docs`), pathKey(`${root}/docs`)],
+    ]);
+  });
+
+  it("本地搜索先显示首批匹配，改词复用扫描并丢弃迟到的结果", async () => {
+    const root = "D:/program/Awesome-Agent-Workflow";
+    const close = vi.fn().mockResolvedValue(undefined);
+    const match = (name: string) => ({
+      path: `${root}/${name}`,
+      relativePath: name,
+      directory: false,
+    });
+    let resolveLate!: (page: FileSearchPage) => void;
+    const late = new Promise<FileSearchPage>((resolve) => {
+      resolveLate = resolve;
+    });
+    const page = vi.fn<FileSearchSession["page"]>((query, cursor) => {
+      if (query === "h") {
+        return cursor > 0
+          ? late
+          : Promise.resolve({
+              entries: [match("history.ts")],
+              next: 1,
+              more: false,
+              done: false,
+              notice: null,
+            });
+      }
+      return Promise.resolve({
+        entries: [match("demo.html")],
+        next: 2,
+        more: false,
+        done: true,
+        notice: "部分目录读取失败，搜索结果不完整。",
+      });
+    });
+    const open = vi.fn().mockResolvedValue({ page, close });
+    documents.openFileSearch = open;
+    render(<FileTree root={root} onOpen={() => {}} />);
+    const search = screen.getByRole("searchbox", { name: "搜索文件" });
+    fireEvent.change(search, { target: { value: "h" } });
+    expect(screen.getByRole("status", { name: "正在搜索文件" })).toBeVisible();
+    expect(screen.queryByText("没有匹配的文件。")).not.toBeInTheDocument();
+    expect(await screen.findByText("history.ts")).toBeVisible();
+    await waitFor(() => expect(page).toHaveBeenCalledWith("h", 1));
+    expect(screen.getByRole("status", { name: "正在搜索文件" })).toBeVisible();
+    fireEvent.change(search, { target: { value: "HTML" } });
+    expect(await screen.findByText("demo.html")).toBeVisible();
+    expect(page).toHaveBeenCalledWith("html", 0);
+    expect(screen.queryByRole("status", { name: "正在搜索文件" })).not.toBeInTheDocument();
+    expect(screen.getByText("部分目录读取失败，搜索结果不完整。")).toBeVisible();
+    await act(async () => {
+      resolveLate({
+        entries: [match("late.ts")],
+        next: 2,
+        more: false,
+        done: true,
+        notice: null,
+      });
+      await late;
+    });
+    expect(screen.queryByText("late.ts")).not.toBeInTheDocument();
+    expect(open).toHaveBeenCalledExactlyOnceWith(root);
+    fireEvent.click(screen.getByRole("button", { name: "清空文件搜索" }));
+    await waitFor(() => expect(close).toHaveBeenCalledTimes(1));
+  });
+
+  it("搜索完成才判定零结果，刷新重建索引并释放旧搜索", async () => {
+    const root = "D:/program/Awesome-Agent-Workflow";
+    const close = vi.fn().mockResolvedValue(undefined);
+    let finish!: (page: FileSearchPage) => void;
+    const pending = new Promise<FileSearchPage>((resolve) => {
+      finish = resolve;
+    });
+    const page = vi.fn<FileSearchSession["page"]>().mockReturnValueOnce(pending);
+    page.mockResolvedValue({
+      entries: [],
+      next: 21_000,
+      more: false,
+      done: true,
+      notice: "部分目录超过 24 层，搜索结果不完整。",
+    });
+    const open = vi.fn().mockResolvedValue({ page, close });
+    documents.openFileSearch = open;
+    const { unmount } = render(<FileTree root={root} onOpen={() => {}} />);
+    fireEvent.change(screen.getByRole("searchbox", { name: "搜索文件" }), {
+      target: { value: "missing" },
+    });
+    await waitFor(() => expect(page).toHaveBeenCalledTimes(1));
+    expect(screen.queryByText("没有匹配的文件。")).not.toBeInTheDocument();
+    await act(async () => {
+      finish({ entries: [], next: 1, more: false, done: true, notice: null });
+      await pending;
+    });
+    expect(screen.getByText("没有匹配的文件。")).toBeVisible();
+    fireEvent.click(screen.getByRole("button", { name: "刷新文件树" }));
+    expect(await screen.findByText("部分目录超过 24 层，搜索结果不完整。")).toBeVisible();
+    expect(open).toHaveBeenCalledTimes(2);
+    expect(close).toHaveBeenCalledTimes(1);
+    unmount();
+    await waitFor(() => expect(close).toHaveBeenCalledTimes(2));
+  });
+
   it("顶部菜单打开项目目录，与右键定位条目的动作区分", async () => {
     const open = vi.spyOn(documents, "openInFileManager").mockResolvedValue();
     const root = "D:/program/Awesome-Agent-Workflow";
@@ -128,6 +278,41 @@ describe("文件树仓库根集成", () => {
     await waitFor(() => expect(open).toHaveBeenCalledExactlyOnceWith(root, "open-directory"));
   });
 
+  it("行内追溯默认关闭，开启后可从行号旁跳转到提交",async()=>{
+    const root="D:/program/Awesome-Agent-Workflow";
+    const hash="a".repeat(40);
+    const openGitHistory=vi.fn();
+    const readBlame=vi.fn().mockResolvedValue([{id:hash,author:"Ming",text:"预览正文内容"}]);
+    render(<FileTree root={root} readBlame={readBlame} openGitHistory={openGitHistory} onOpen={()=>{}} latestFileTabPath={root+"/LICENSE"}/>);
+    await screen.findByLabelText("文件源码");
+    expect(readBlame).not.toHaveBeenCalled();
+    fireEvent.click(screen.getAllByRole("button",{name:"更多"})[0]!);
+    fireEvent.click(await screen.findByText("行内追溯"));
+    const author=await screen.findByText(/Ming/);
+    expect(author.closest("[data-code-gutter-line]")).toHaveAttribute("data-code-gutter-line", "1");
+    fireEvent.click(author);
+    expect(openGitHistory).toHaveBeenCalledWith(root,"LICENSE",false,hash);
+  });
+  it("编辑器更多菜单仅点击逐行追溯时请求 Git",async()=>{
+    const openGitHistory=vi.fn();
+    const root="D:/program/Awesome-Agent-Workflow";
+    render(<FileTree root={root} openGitHistory={openGitHistory} onOpen={()=>{}} latestFileTabPath={root+"/LICENSE"}/>);
+    await screen.findByLabelText("文件路径");
+    expect(openGitHistory).not.toHaveBeenCalled();
+    fireEvent.click(screen.getAllByRole("button",{name:"更多"})[0]!);
+    fireEvent.click(await screen.findByRole("menuitem",{name:"逐行追溯"}));
+    expect(openGitHistory).toHaveBeenCalledWith(root,"LICENSE",true);
+  });
+  it("本地文件可通过 Git 子菜单打开文件历史",async()=>{
+    const openGitHistory=vi.fn();
+    const root="D:/program/Awesome-Agent-Workflow";
+    render(<FileTree root={root} openGitHistory={openGitHistory} onOpen={()=>{}}/>);
+    const entry=await findByHint(document.body,"LICENSE");
+    fireEvent.contextMenu(entry.closest('[role="treeitem"]')!,{clientX:30,clientY:50});
+    fireEvent.click(await screen.findByRole("menuitem",{name:/Git/}));
+    fireEvent.click(await screen.findByRole("menuitem",{name:"文件历史"}));
+    expect(openGitHistory).toHaveBeenCalledWith(root,"LICENSE");
+  });
   it.each(["desktop", "LICENSE"])("右键显示 %s 时定位并选中条目，不进入目录或启动文件", async (name) => {
     const open = vi.spyOn(documents, "openInFileManager").mockResolvedValue();
     render(<FileTree root="D:/program/Awesome-Agent-Workflow" onOpen={() => {}} />);
@@ -202,7 +387,7 @@ describe("文件树仓库根集成", () => {
     directory.mockClear();
     directory.mockReturnValueOnce(delayed);
     fireEvent(window, new Event("focus"));
-    await waitFor(() => expect(directory).toHaveBeenCalledWith(root));
+    await waitFor(() => expect(directory).toHaveBeenCalledWith(root, expect.any(Function)));
 
     view.rerender(<DocumentFileTree documents={documents} root={root} onOpen={() => {}} />);
     await act(async () => {
@@ -395,6 +580,11 @@ describe("文件树仓库根集成", () => {
         .querySelector("[data-file-manager-header]")
         ?.querySelector("input"),
     ).toBeNull();
+    const search = screen.getByRole("searchbox", { name: "搜索文件" });
+    fireEvent.change(search, { target: { value: "experiments" } });
+    expect(search).toHaveValue("experiments");
+    fireEvent.click(screen.getByRole("button", { name: "清空文件搜索" }));
+    expect(search).toHaveValue("");
     const junk = getAllByHint(document.body,
       "programAwesome-Agent-Workflowout_r1_experiments.json",
     )[0]!;
@@ -585,9 +775,13 @@ it("批注在文件工具内定位，连续跳转不新建文件页签", async (
     layout,
     documents,
     currentTarget: () => target,
-    openFileTree: (path: string) => layout.panels.getState().tool(path, "files"),
+    openFileTree: (path: string, onOpened?: () => void) =>
+      layout.panels.getState().openTab(path, { id: "files", kind: "files" }, undefined, onOpened),
     isCurrent: () => true,
   };
+  const before = documents.annotationNavigation.getState();
+  act(() => openAnnotation({...navigation, openFileTree: () => {}}, a, false));
+  expect(documents.annotationNavigation.getState()).toBe(before);
   act(() => openAnnotation(navigation, a, false));
   await waitFor(() =>
     expect(panelService.preview).toHaveBeenCalledWith(a.path),

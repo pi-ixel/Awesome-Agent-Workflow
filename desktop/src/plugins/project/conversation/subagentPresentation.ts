@@ -1,5 +1,5 @@
-import { parseToolKind } from "../../../contracts/acp/tools.ts";
-import { parseToolLocations } from "../../../contracts/acp/toolLocations.ts";
+import { parseToolKind } from "../../../contracts/agent/tools.ts";
+import { parseToolLocations } from "../../../contracts/agent/toolLocations.ts";
 import { nonnegativeInteger } from "../../../shared/valueGuards.ts";
 import type {
   SubagentCompaction,
@@ -8,31 +8,13 @@ import type {
   SubagentToolEvidence,
   SubagentToolPresentation,
   SubagentToolRecord,
-} from "../../acpRuntime/types.ts";
+} from "../../agentRuntime/types.ts";
 
 /** Presentation is supplied by the owning adapter, never inferred by the UI. */
 export function subagentTool(
   item: SubagentToolEvidence,
 ): SubagentToolPresentation | null {
   return item.subagent ?? null;
-}
-
-/** Same deterministic type-name hash and eight colors as ZCode. */
-export function subagentColor(name: string): string {
-  const colors = [
-    "yellow",
-    "red",
-    "orange",
-    "green",
-    "cyan",
-    "blue",
-    "purple",
-    "pink",
-  ];
-  let hash = 0;
-  for (let index = 0; index < name.length; index++)
-    hash = (hash * 31 + name.charCodeAt(index)) >>> 0;
-  return colors[hash % colors.length]!;
 }
 
 export function parseSubagentProgress(

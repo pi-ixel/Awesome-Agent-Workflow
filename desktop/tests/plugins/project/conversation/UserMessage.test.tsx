@@ -18,6 +18,17 @@ const ITEM = {
 };
 
 describe("UserMessage 操作行", () => {
+  it("用户气泡悬浮时间显示本地日期和秒", () => {
+    const { container } = render(
+      <UserMessage item={{ ...ITEM, createdAt: "2024-01-02T03:04:05" }} />,
+    );
+    expect(
+      container.querySelector(
+        '[data-item-kind="user"] [data-hint="2024-01-02 03:04:05"]',
+      ),
+    ).toBeInTheDocument();
+  });
+
   it("replays selected skill references while preserving identical plain messages", () => {
     const text = "/grill-me 评审方案";
     const plain = { ...ITEM, text };
@@ -34,6 +45,40 @@ describe("UserMessage 操作行", () => {
     expect(screen.queryByText(/\/grill-me/)).not.toBeInTheDocument();
     rerender(<UserMessage item={plain} />);
     expect(screen.getByText(text)).toBeInTheDocument();
+  });
+
+  it("复制只复制用户说的；只说给 Agent 听的部分没有标题，不显示", async () => {
+    const user = userEvent.setup();
+    const item = {
+      ...ITEM,
+      text: "帮我跑下测试\n\n内部说明",
+      display: { source: "plugin", visible: "帮我跑下测试", foldLabel: "" },
+    };
+    const { rerender } = render(<UserMessage item={item} />);
+    expect(screen.queryByText("内部说明")).not.toBeInTheDocument();
+    await user.click(screen.getByRole("button", { name: "复制消息" }));
+    expect(await navigator.clipboard.readText()).toBe("帮我跑下测试");
+    rerender(
+      <UserMessage
+        item={{ ...item, display: { ...item.display, foldLabel: "说明" } }}
+      />,
+    );
+    expect(screen.getByText("说明")).toBeInTheDocument();
+    // 只看说过的话时，说明也不摆。
+    rerender(
+      <UserMessage
+        item={{ ...item, display: { ...item.display, foldLabel: "说明" } }}
+        showContext={false}
+      />,
+    );
+    expect(screen.queryByText("说明")).not.toBeInTheDocument();
+    rerender(
+      <UserMessage
+        item={{ ...item, display: { ...item.display, isNotice: true } }}
+      />,
+    );
+    expect(screen.getByText("帮我跑下测试")).toBeInTheDocument();
+    expect(screen.queryByText("内部说明")).not.toBeInTheDocument();
   });
 
   it("「再次发送」把消息文本预填进输入框（不自动发送）", async () => {

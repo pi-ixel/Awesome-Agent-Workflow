@@ -37,6 +37,10 @@ class ReleaseNotesTests(unittest.TestCase):
             self.assertEqual(data["notes"], "## 修复\n\n- 更新连接")
             self.assertEqual(data["published_at"], "2026-11-03")
 
+    def test_rejects_retired_offline_channel(self):
+        with self.assertRaisesRegex(ValueError, "filename"):
+            sign_update.sign(Path("AAW-Desktop-0.2.0-windows-x64-full-offline-setup.exe"), "0.2.0", "notes")
+
     def test_rejects_wrong_version_bad_date_or_empty_body(self):
         with TemporaryDirectory() as folder:
             path = Path(folder) / "notes.md"

@@ -90,7 +90,7 @@ realEngineTest.each([true, false])("real engine reconnects through the selected 
     open: async (options) => {
       const key = agents.selectionKey({});
       await protocol.prepare(agents.resolve()!, key, {});
-      const session = protocol.open(key, {
+      const session = await protocol.open(key, {
         onElicitation: () => Promise.resolve({ action: "cancel" }),
         onQuestion: () => Promise.resolve(null),
         onPermissionRequest: () => Promise.resolve({ outcome: "cancelled" }),

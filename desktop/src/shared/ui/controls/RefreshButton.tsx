@@ -10,6 +10,7 @@ export function RefreshButton({
   label = "刷新",
   disabled = false,
   showLabel = false,
+  iconSize = "standard",
   role,
   className = showLabel
     ? ""
@@ -22,6 +23,7 @@ export function RefreshButton({
   className?: string;
   iconClassName?: string;
   showLabel?: boolean;
+  iconSize?: "compact" | "standard";
   role?: "menuitem";
 }) {
   const [phase, setPhase] = useState<"idle" | "busy" | "done" | "error">(
@@ -101,14 +103,14 @@ export function RefreshButton({
           {...buttonProps}
           className={`min-w-0 max-w-full whitespace-normal! ${buttonClass}`}
           onClick={handleClick}
+          leadingIcon={glyph}
+          labelOverflow="wrap"
         >
-          {glyph}
-          <span className="min-w-0 text-left [overflow-wrap:anywhere]">
-            {feedback}
-          </span>
+          {feedback}
         </ActionButton>
       ) : (
         <IconButton
+          iconSize={iconSize}
           {...buttonProps}
           className={buttonClass}
           onClick={handleClick}

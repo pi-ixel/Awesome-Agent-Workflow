@@ -10,7 +10,10 @@ import type {
   DeskPilotHost,
   DeskPilotTakeoverEvent,
 } from "../../../src/plugins/host/adapters/deskpilot.ts";
-import type { SessionToolContext } from "../../../src/plugins/project/service.ts";
+import type {
+  SessionTarget,
+  SessionToolContext,
+} from "../../../src/plugins/project/service.ts";
 
 const eventListeners = vi.hoisted(
   () =>
@@ -209,13 +212,17 @@ describe("DeskPilot ACP 会话身份与审批", () => {
   it("sidecar 关闭后下一轮 started 自动重新 provision", async () => {
     const host = hostDouble();
     let turnListener: ((event: { type: string }) => void) | undefined;
-    const watchTurns = vi.fn((_sessionId: string, listener: (event: { type: string }) => void) => {
-      turnListener = listener;
-      return () => {};
-    });
-    await createDeskPilotSessionTools(host, () => true, watchTurns)(
-      context("session-a"),
+    const watchTurns = vi.fn(
+      (_target: SessionTarget, listener: (event: { type: string }) => void) => {
+        turnListener = listener;
+        return () => {};
+      },
     );
+    await createDeskPilotSessionTools(
+      host,
+      () => true,
+      watchTurns,
+    )(context("session-a"));
     expect(host.provision).toHaveBeenCalledTimes(1);
     turnListener!({ type: "ended" });
     expect(host.provision).toHaveBeenCalledTimes(1);

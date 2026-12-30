@@ -1,3 +1,4 @@
+import { liveWorkContext } from "./workMotion.ts";
 import { NavigationRow } from "../../../../shared/ui/NavigationRow.tsx";
 import { TurnChangesDock } from "../changes/TurnChangesDock.tsx";
 import { TurnUsageBadge } from "./TurnUsageBadge.tsx";
@@ -13,19 +14,23 @@ import {
 import type { ConversationTurn } from "./conversationTurns.ts";
 import { groupTurnWork, type TurnUnit } from "./turnGrouping.ts";
 import { WorkGroupCard } from "./WorkGroupCard.tsx";
-import { useExpansionState } from "./useExpansionState.ts";
+import { turnHistoryId, useExpansionState } from "./useExpansionState.ts";
 import { AssistantMessage } from "./AssistantMessage.tsx";
 import { ChevronRightIcon } from "../../../../shared/ui/icons.tsx";
 import { SessionRunningIndicator } from "../../ui/SessionRunningIndicator.tsx";
 import { formatWorkDuration } from "./clock.ts";
+import { toolStatistics } from "./workSummary.ts";
 
-/** 回合工作段时长：起点取用户消息落笔，终点取答案落笔（无答案则取最晚
- * 的工作条目时刻）；运行中按 now 实时计。无终点信号或亚秒跨度返回 null
- * （回落静态文案；回放夹具与瞬时回合不显示误导性时长）。 */
+/** 本机轮次使用发送到结轮的完整耗时。旧历史没有完整计时时仅按已有时间回放。 */
 function turnWorkDurationMs(
   turn: ConversationTurn,
   now: number,
 ): number | null {
+  const timing = turn.user?.performance;
+  if (timing && (turn.running || timing.endedAt != null)) {
+    const elapsed = (turn.running ? now : timing.endedAt!) - timing.startedAt;
+    return elapsed >= 0 ? elapsed : null;
+  }
   const starts: number[] = [];
   const ends: number[] = [];
   for (const item of turn.history) {
@@ -92,10 +97,16 @@ function ConversationTurnViewBase({
   readonly renderItem: (item: SessionItem) => ReactNode;
 }) {
   const units = useMemo(() => groupTurnWork(turn.history), [turn.history]);
-  const usage =
+  const statistics = useMemo(
+    () => toolStatistics(turn.history),
+    [turn.history],
+  );
+  const reported =
     turn.tokenCounts === undefined ? turn.user?.turnUsage : turn.tokenCounts;
+  const samples = turn.user?.messageUsage;
+  const usage = reported ?? (samples?.length ? { samples } : reported);
   const [historyExpanded, setHistoryExpanded] = useExpansionState(
-    `turn-history-${turn.id}`,
+    turnHistoryId(turn.id),
   );
   const canCollapse =
     collapseHistory && turn.canCollapseHistory && units.length > 0;
@@ -123,41 +134,64 @@ function ConversationTurnViewBase({
     return () => clearInterval(timer);
   }, [turn.running]);
   const workMs = turnWorkDurationMs(turn, now);
-  const status = turn.stopped
+  const duration = turn.stopped
     ? "已停止"
     : workMs !== null
-      ? `${turn.running ? "工作中" : "已工作"} ${formatWorkDuration(workMs)}`
+      ? `${turn.running ? "工作中" : "已工作"} ${workMs < 1000 ? "不足 1 秒" : formatWorkDuration(workMs)}`
       : turn.running
         ? "工作中"
         : "已处理";
-  const statusClass = "border-b border-line/50 pb-2 text-ui-base text-ink-soft";
-  const history = (units.length > 0 || turn.running) && (
-    <div className="space-y-4 pt-4">
-      {units.map((unit) =>
-        unit.kind === "item" ? (
-          <div key={unit.id}>{renderWorkItem(unit.item)}</div>
-        ) : (
-          <WorkGroup
-            key={unit.id}
-            unit={unit}
-            shimmer={
-              turn.running &&
-              !workGroupShimmerPaused &&
-              unit === latestWorkGroup
-            }
-            renderItem={renderItem}
-          />
-        ),
+  const status = (
+    <>
+      <span>{duration}</span>
+      {statistics && (
+        <span className="text-ui-sm">
+          {" · "}
+          {!turn.user && "可见 "}
+          {statistics}
+        </span>
       )}
-      {turn.running && <SessionRunningIndicator surface="conversation" />}
-    </div>
+    </>
+  );
+  const statusClass =
+    "turn-process-row border-b border-line/50 pb-2 text-ui-base";
+  const history = (units.length > 0 || turn.running) && (
+    <liveWorkContext.Provider value={turn.running && !workGroupShimmerPaused}>
+      <div className="space-y-4 pt-4">
+        {units.map((unit) =>
+          unit.kind === "item" ? (
+            <div key={unit.id}>{renderWorkItem(unit.item)}</div>
+          ) : (
+            <WorkGroup
+              key={unit.id}
+              unit={unit}
+              shimmer={
+                turn.running &&
+                !workGroupShimmerPaused &&
+                unit === latestWorkGroup
+              }
+              renderItem={renderItem}
+            />
+          ),
+        )}
+        {turn.running && (
+          <SessionRunningIndicator
+            surface="conversation"
+            paused={workGroupShimmerPaused}
+          />
+        )}
+      </div>
+    </liveWorkContext.Provider>
   );
   return (
     <div className="group/assistant-turn space-y-5">
       {turn.user && (
         <div data-query-id={turn.user.id}>{renderItem(turn.user)}</div>
       )}
-      {(units.length > 0 || turn.running || turn.stopped) && (
+      {(units.length > 0 ||
+        turn.running ||
+        turn.stopped ||
+        (turn.user && turn.answer)) && (
         <div>
           {canCollapse ? (
             <NavigationRow
@@ -191,12 +225,13 @@ function ConversationTurnViewBase({
           )}
         </div>
       )}
-      {turn.answer &&
-        (!turn.running && usage !== undefined ? (
-          <AssistantMessage item={turn.answer} usage={usage} />
-        ) : (
-          renderItem(turn.answer)
-        ))}
+      {/* 结轮只更新用量，保持最终回答的组件层级稳定。 */}
+      {turn.answer && (
+        <AssistantMessage
+          item={turn.answer}
+          usage={turn.running ? undefined : usage}
+        />
+      )}
       <TurnChangesDock userId={turn.id} />
       {!turn.answer && !turn.running && usage !== undefined && (
         <div className="opacity-0 transition-opacity focus-within:opacity-100 group-hover/assistant-turn:opacity-100 [@media(hover:none)]:opacity-100">

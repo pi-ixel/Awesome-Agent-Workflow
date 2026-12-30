@@ -1,4 +1,8 @@
+import { CodeDisplaySettings, EditorSettings } from "./EditorSettings.tsx";
+import { ShortcutSettings } from "./ShortcutSettings.tsx";
+import { CodeIntelligenceSettings } from "./CodeIntelligenceSettings.tsx";
 import { TextLink } from "../../../shared/ui/TextLink.tsx";
+import { ToggleSwitch } from "../../../shared/ui/controls.tsx";
 import { version as desktopVersion } from "../../../../package.json";
 import {
   SettingCard,
@@ -15,7 +19,7 @@ import {
 } from "../config.ts";
 import { translateWorkbenchSettings } from "./settingsText.ts";
 import {
-  SlidersHorizontalIcon,
+  CodeSlashIcon, SlidersHorizontalIcon, KeyboardIcon,
 } from "../../../shared/ui/icons";
 import { useOpenExternal, useWorkbenchAppearance, useWorkbenchEntries } from "./bindings/react.ts";
 
@@ -33,7 +37,7 @@ const fileTreePositionOptions = [
 
 function GeneralSettings() {
   const openExternal = useOpenExternal();
-  const { appearance, preferences: { language, theme, uiFontSize, fileTreePosition } } = useWorkbenchAppearance();
+  const { appearance, preferences: { language, theme, glassEnabled, uiFontSize, fileTreePosition } } = useWorkbenchAppearance();
   const about = useWorkbenchEntries("about");
   const t = translateWorkbenchSettings(language);
   return (
@@ -53,7 +57,7 @@ function GeneralSettings() {
           ) : (
             // 只有一项可选（English 预留未下发）：呈静态值，不渲染
             // 单选项选单——看得见却只有一个方向的选择器是伪控件
-            <span className="inline-flex min-h-8 items-center rounded-control bg-surface px-3 py-1 text-ui-base font-medium text-ink-mute">
+            <span className="inline-flex min-h-8 items-center rounded-control bg-surface-subtle px-3 py-1 text-ui-base font-medium text-ink-mute">
               {languageOptions[0]?.label ?? "中文"}
             </span>
           )}
@@ -65,6 +69,9 @@ function GeneralSettings() {
             options={themeOptions}
             onChange={(value) => appearance?.setTheme(value)}
           />
+        </SettingRow>
+        <SettingRow label="玻璃效果" desc="使用半透明材质与柔和高光，正文和代码保留更厚底色">
+          <ToggleSwitch checked={glassEnabled} onChange={(enabled) => appearance?.setGlassEnabled(enabled)} label="玻璃效果" />
         </SettingRow>
         <SettingRow label="界面字号" desc="调整界面文字和图标大小（12–20px）">
           <IntegerSettingInput
@@ -88,6 +95,8 @@ function GeneralSettings() {
           />
         </SettingRow>
       </SettingCard>
+
+      <CodeDisplaySettings />
 
       <SettingCard label="关于">
         <SettingRow label="版本">
@@ -116,6 +125,10 @@ function GeneralSettings() {
 }
 
 const spaced = "flex flex-col gap-5";
+export const editorSettings: WorkbenchContributions["settings"] =
+  { id: "editor", order: 4, label: "代码智能", Icon: CodeSlashIcon, View: EditorSettings, layoutClass: spaced };
 export const workbenchSettings: readonly WorkbenchContributions["settings"][] = [
+  { id: "shortcuts", order: 6, label: "快捷键", Icon: KeyboardIcon, View: ShortcutSettings, layoutClass: spaced },
+  { id: "code-intelligence", order: 5, label: "代码智能", Icon: CodeSlashIcon, View: CodeIntelligenceSettings, layoutClass: spaced },
   { id: "general", order: 0, label: "外观", Icon: SlidersHorizontalIcon, View: GeneralSettings, layoutClass: spaced },
 ];

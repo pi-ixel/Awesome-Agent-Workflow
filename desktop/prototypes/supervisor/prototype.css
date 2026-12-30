@@ -1,0 +1,45 @@
+@import "../../src/shared/styles/index.css";
+@source "../../src";
+
+/* 只管原型外围：给右侧验收面板让出位置，弹窗仍以应用区域居中。 */
+:root {
+  --case-panel: 320px;
+}
+#root {
+  position: fixed;
+  inset: 0 var(--case-panel) 0 0;
+}
+[data-modal-layer]:not(#cases) {
+  right: var(--case-panel) !important;
+}
+#cases {
+  position: relative;
+  z-index: 500;
+}
+.case-panel {
+  position: fixed;
+  inset: 0 0 0 auto;
+  width: 320px;
+}
+.case-tab {
+  position: fixed;
+  right: 12px;
+  bottom: 12px;
+}
+.case-pointer {
+  position: fixed;
+  z-index: 600;
+  width: 28px;
+  height: 28px;
+  margin: -14px 0 0 -14px;
+  pointer-events: none;
+  border: 2px solid var(--color-focus-ring);
+  border-radius: 999px;
+  animation: case-pointer 0.42s ease-out;
+}
+@keyframes case-pointer {
+  from {
+    opacity: 0;
+    transform: scale(2);
+  }
+}

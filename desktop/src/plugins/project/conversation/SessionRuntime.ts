@@ -1,13 +1,15 @@
-import type { McpServer } from "../../../contracts/acp/protocol.ts";
-import type { AcpSessionPort } from "../../acpRuntime/types.ts";
+import type { ApprovalMode } from "../types.ts";
+import { isTaskEvent } from "./sessionTasks.ts";
+import { sessionDomains } from "../../agentRuntime/service.ts";
+import type { McpServer } from "../../../contracts/agent/session.ts";
+import type { SessionPort } from "../../agentRuntime/types.ts";
 import { rememberUsageModels, type UsageScope } from "../usage/service.ts";
-import type { AcpSessionEvent } from "../../acpRuntime/events.ts";
+import type { SessionEvent } from "../../agentRuntime/events.ts";
 import { withDeadline } from "../../../shared/asyncDeadline.ts";
 import { createLogger } from "../../../shared/logging/logger.ts";
-import { supportsImagePrompt } from "../../../contracts/acp/content.ts";
-import type { SessionInfo } from "../../../contracts/acp/protocol.ts";
+import type { SessionInfo } from "../../../contracts/agent/session.ts";
 import type { AgentAdapter, AgentLaunch } from "../../agents/types.ts";
-import type { AcpProtocolResources } from "../../acpRuntime/types.ts";
+import type { RuntimeResources } from "../../agentRuntime/types.ts";
 import type { createSessionStore } from "./sessionStore.ts";
 import type { createApprovalStore } from "../interactions/approvalStore.ts";
 import type { createRuntimeStatusStore } from "./runtimeStatusStore.ts";
@@ -18,8 +20,10 @@ export interface SessionRuntimeResources {
   readonly cwd?: string;
   /** 插件这次打开时额外装的 MCP 工具。 */
   readonly openTools?: (
-    agent: AcpSessionPort["agentInfo"],
+    agent: SessionPort["agentInfo"],
   ) => readonly McpServer[];
+  /** 这次会话单独指定的授权方式；缺省跟随设置。 */
+  readonly approvalMode?: ApprovalMode;
   readonly agentKey: string;
   listed: readonly SessionInfo[];
   disposed: boolean;
@@ -28,13 +32,13 @@ export interface SessionRuntimeResources {
   recoveryControl?: {
     stopped: boolean;
     wake?: () => void;
-    replacement?: AcpSessionPort;
+    replacement?: SessionPort;
     task?: Promise<void>;
   };
   readonly adapter: AgentAdapter;
   readonly launch: AgentLaunch;
   readonly beforeUserPromptDispatch?: (sessionId: string) => Promise<void>;
-  session: AcpSessionPort;
+  session: SessionPort;
   detachViews: () => void;
   readonly store: ReturnType<typeof createSessionStore>;
   readonly approval: ReturnType<typeof createApprovalStore>;
@@ -45,6 +49,8 @@ export interface SessionRuntimeResources {
   scheduled?: boolean;
   /** 插件打开的会话（ADR 037）：轮次完成的提醒由打开它的插件负责。 */
   pluginOpened?: boolean;
+  /** 临时内置会话（如工作流草稿编辑）：不参与业务项目侧栏与全局未读红点计数。 */
+  ephemeral?: boolean;
 }
 
 export class RecoveryCleanupError extends Error {}
@@ -57,19 +63,20 @@ const REPLAYED_CONTENT = new Set([
   "tool_call",
   "tool_call_update",
   "plan",
+  "task_change",
 ]);
 
 interface SessionReloadOptions {
-  restore: AcpProtocolResources["restore"];
+  restore: RuntimeResources["restore"];
   attach: (runtime: SessionRuntime) => () => void;
 }
 
 interface SessionRecoveryOptions {
   immediate: boolean;
   isClosing: () => boolean;
-  release: (session: AcpSessionPort, force?: boolean) => Promise<void>;
-  recoverConnection: (session: AcpSessionPort) => Promise<void>;
-  restore: AcpProtocolResources["restore"];
+  release: (session: SessionPort, force?: boolean) => Promise<void>;
+  recoverConnection: (session: SessionPort) => Promise<void>;
+  restore: RuntimeResources["restore"];
   prepare: (
     runtime: SessionRuntime,
     isCurrent: () => boolean,
@@ -81,6 +88,7 @@ export class SessionRuntime {
   declare workspacePath: SessionRuntimeResources["workspacePath"];
   declare cwd: SessionRuntimeResources["cwd"];
   declare openTools: SessionRuntimeResources["openTools"];
+  declare readonly approvalMode: SessionRuntimeResources["approvalMode"];
   declare agentKey: SessionRuntimeResources["agentKey"];
   declare listed: SessionRuntimeResources["listed"];
   declare disposed: SessionRuntimeResources["disposed"];
@@ -99,6 +107,7 @@ export class SessionRuntime {
   declare scheduled: SessionRuntimeResources["scheduled"];
   declare pluginOpened: SessionRuntimeResources["pluginOpened"];
   declare beforeUserPromptDispatch: SessionRuntimeResources["beforeUserPromptDispatch"];
+  declare ephemeral: SessionRuntimeResources["ephemeral"];
   private closeTask?: Promise<void>;
   constructor(
     resources: SessionRuntimeResources,
@@ -112,50 +121,39 @@ export class SessionRuntime {
     return {
       agent,
       agentKey: this.agentKey,
+      ...(this.adapter.runtimeStores?.length && {
+        runtimeId: this.session.runtimeId ?? "acp",
+      }),
       workspace: this.workspacePath,
       accounting: this.adapter.promptUsage.accounting,
       sessionId: () => this.session.sessionId,
       selectedModel: () => this.session.models?.currentModelId ?? undefined,
     };
   }
-  bindDraft(ensureSession: () => Promise<void>): void {
+  bindDraft(ensureSession: () => Promise<void> | void): void {
     const session = this.session;
     this.store.getState().bindSession({
       steerAgentId: this.adapter.id,
-      supportsSteer: this.adapter.supportsSteer === true,
       promptUsageBasis:
         this.adapter.promptUsageBasis ?? this.adapter.turnUsageBasis,
       imageOnlyPromptFallback: this.adapter.imageOnlyPromptFallback,
       usageScope: this.usageScope(),
-      prompt: (text, beforeDispatch) =>
-        beforeDispatch
-          ? session.prompt(text, { beforeDispatch })
-          : session.prompt(text),
-      promptBlocks: (blocks, beforeDispatch) =>
-        beforeDispatch
-          ? session.prompt(blocks, { beforeDispatch })
-          : session.prompt(blocks),
-      supportsImages: supportsImagePrompt(session.agentInfo?.agentCapabilities),
-      cancel: () => session.cancel(),
+      ...sessionDomains(session).binding(this.adapter.supportsSteer === true),
       beforeUserPromptDispatch: () => {
-        const sessionId =
-          session.sessionId ?? this.store.getState().activeSessionId;
+        const sessionId = session.sessionId ?? this.store.getState().activeSessionId;
         if (sessionId) void this.beforeUserPromptDispatch?.(sessionId);
       },
-      listModels: () => Promise.resolve(session.models?.availableModels ?? []),
-      setModel: (id, options) => session.setModel(id, options),
-      setMode: (id) => session.setMode(id),
-      ensureSession: async () => {
-        await ensureSession();
-        const scope = this.usageScope();
-        if (scope && session.models)
-          rememberUsageModels(scope, session.models.availableModels);
-      },
+      ensureSession: () =>
+        ensureSession()?.then(() => {
+          const scope = this.usageScope();
+          if (scope && session.models)
+            rememberUsageModels(scope, session.models.availableModels);
+        }),
     });
   }
 
   close(options: {
-    release: (session: AcpSessionPort, force?: boolean) => Promise<void>;
+    release: (session: SessionPort, force?: boolean) => Promise<void>;
     onClosing?: () => void;
     onClosed?: () => Promise<void>;
     force?: boolean;
@@ -223,7 +221,8 @@ export class SessionRuntime {
     const desiredModel = state.getState().currentModelId;
     const desiredMode = this.session.modes?.currentModeId;
     const desiredConfig = this.session.configOptions ?? [];
-    const replayState: AcpSessionEvent[] = [];
+    const replayState: SessionEvent[] = [];
+    const replayTasks: SessionEvent[] = [];
     this.detachViews();
     try {
       await options.restore(this.session, {
@@ -234,12 +233,15 @@ export class SessionRuntime {
         configuration: desiredConfig,
         isCurrent: () => !this.disposed,
         onReplay: (event) => {
+          if (isTaskEvent(event)) replayTasks.push(event);
           if (!REPLAYED_CONTENT.has(event.type)) replayState.push(event);
         },
       });
     } finally {
       this.detachViews = options.attach(this);
     }
+    if (replayTasks.length)
+      state.getState().replayTasks(sessionId, replayTasks);
     for (const event of replayState) {
       state.getState().handleEvent(event);
       this.status.getState().handleSessionEvent(event);
@@ -258,6 +260,7 @@ export class SessionRuntime {
         models.availableModels,
         models.currentModelId ?? null,
       );
+    current.setSessionConfig(this.session.configOptions ?? []);
     const mode = this.session.modes;
     if (mode && current.approvalMode?.id !== mode.currentModeId)
       current.setSessionMeta({
@@ -272,7 +275,7 @@ export class SessionRuntime {
   }
 
   async stopRecovery(
-    release: (session: AcpSessionPort, force?: boolean) => Promise<void>,
+    release: (session: SessionPort, force?: boolean) => Promise<void>,
   ): Promise<void> {
     const control = this.recoveryControl;
     if (!control) return;
@@ -341,7 +344,7 @@ export class SessionRuntime {
     const run = async () => {
       try {
         try {
-          this.session.cancel();
+          sessionDomains(this.session).conversation.cancel();
         } catch {
           /* already closed */
         }
@@ -357,14 +360,13 @@ export class SessionRuntime {
             }),
           ]);
         } catch (error) {
-          this.logger.warn("恢复前终止旧 Agent 进程树", {
+          this.logger.warn("恢复前关闭旧 ACP 通道失败", {
             sessionId,
             reason: String(error),
           });
-          throw new RecoveryCleanupError(
-            "无法确认旧 Agent 进程树退出，停止恢复",
-            { cause: error },
-          );
+          throw new RecoveryCleanupError("无法确认旧连接已关闭，停止恢复", {
+            cause: error,
+          });
         } finally {
           clearTimeout(deadline);
         }
@@ -408,7 +410,8 @@ export class SessionRuntime {
               attempt,
             });
             // 保留本地历史和草稿，只投影回放中的运行状态。
-            const replayState: AcpSessionEvent[] = [];
+            const replayState: SessionEvent[] = [];
+            const replayTasks: SessionEvent[] = [];
             await options.restore(replacement.session, {
               sessionId,
               workspacePath: this.cwd ?? this.workspacePath,
@@ -418,6 +421,7 @@ export class SessionRuntime {
               isCurrent: () =>
                 !control.stopped && !this.disposed && !options.isClosing(),
               onReplay: (event) => {
+                if (isTaskEvent(event)) replayTasks.push(event);
                 if (!REPLAYED_CONTENT.has(event.type)) replayState.push(event);
               },
             });
@@ -426,6 +430,8 @@ export class SessionRuntime {
             control.replacement = undefined;
             this.session = replacement.session;
             this.detachViews = options.attach(this);
+            if (replayTasks.length)
+              state.getState().replayTasks(sessionId, replayTasks);
             for (const event of replayState) {
               this.store.getState().handleEvent(event);
               this.status.getState().handleSessionEvent(event);
@@ -436,6 +442,9 @@ export class SessionRuntime {
                 this.session.models?.availableModels ?? [],
                 this.session.models?.currentModelId ?? null,
               );
+            state
+              .getState()
+              .setSessionConfig(this.session.configOptions ?? []);
             if (this.session.modes) {
               const mode = this.session.modes;
               state.getState().setSessionMeta({

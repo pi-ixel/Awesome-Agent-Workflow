@@ -11,7 +11,15 @@ export function createAccountHost(
   >();
 
   return {
-    ssoOpenLogin(loginUrl, attemptId) {
+    ssoClearCookies: (loginUrl, endpoint) =>
+      resources.run(() => backend.ssoClearCookies(loginUrl, endpoint)),
+    listenForW3SignOut(receive) {
+      return resources.listen(
+        () =>
+          backend.listenForW3SignOut?.(receive) ?? Promise.resolve(() => {}),
+      );
+    },
+    ssoOpenLogin(loginUrl, attemptId, profileOnly) {
       if (!resources.isActive()) {
         return Promise.reject(new Error("宿主实例正在卸载"));
       }
@@ -26,7 +34,9 @@ export function createAccountHost(
       const previous = window.opening;
       const opening = resources.acquire(async () => {
         await previous;
-        return resources.run(() => backend.ssoOpenLogin(loginUrl, attemptId));
+        return resources.run(() =>
+          backend.ssoOpenLogin(loginUrl, attemptId, profileOnly),
+        );
       });
       window.opening = opening.catch(() => {});
       return opening;

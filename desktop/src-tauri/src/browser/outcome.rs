@@ -1,6 +1,5 @@
 use super::confirmation::{
-    ActionFacts, ActionKind, ExecutionFact, Expectation,
-    decide_confirmation, evaluate_expectation,
+    ActionFacts, ActionKind, ExecutionFact, Expectation, decide_confirmation, evaluate_expectation,
 };
 use super::host::{BrowserHost, find_webview};
 use serde_json::{Value, json};
@@ -45,9 +44,17 @@ fn sanitize_url(raw: &str) -> Option<String> {
         .query_pairs()
         .filter(|(key, _)| {
             let key = key.to_ascii_lowercase();
-            !["token", "secret", "pass", "password", "auth", "key", "credential"]
-                .iter()
-                .any(|sensitive| key.contains(sensitive))
+            ![
+                "token",
+                "secret",
+                "pass",
+                "password",
+                "auth",
+                "key",
+                "credential",
+            ]
+            .iter()
+            .any(|sensitive| key.contains(sensitive))
         })
         .map(|(key, value)| format!("{key}={value}"))
         .collect::<Vec<_>>()
@@ -87,7 +94,9 @@ pub(crate) async fn capture(
     let webview = find_webview(app, host, session_id, tab_id)?;
     let selector_json = serde_json::to_string(&selector).map_err(|error| error.to_string())?;
     let count_selector = expectation
-        .filter(|expectation| expectation.kind == super::confirmation::ExpectationKind::SelectorPresent)
+        .filter(|expectation| {
+            expectation.kind == super::confirmation::ExpectationKind::SelectorPresent
+        })
         .map(|expectation| expectation.value.as_str())
         .or(selector);
     let count_json = serde_json::to_string(&count_selector).map_err(|error| error.to_string())?;
@@ -105,7 +114,6 @@ pub(crate) async fn capture(
             facts.url = value["url"].as_str().map(str::to_owned).or(facts.url);
             facts.title = value["title"].as_str().map(str::to_owned);
             facts.visible_text = value["text"].as_str().map(str::to_owned);
-            html_length = value["htmlLength"].as_u64();
             facts.value = value["value"].as_str().map(str::to_owned);
             facts.readonly = value["readonly"].as_bool().unwrap_or(false);
             facts.disabled = value["disabled"].as_bool().unwrap_or(false);
@@ -171,18 +179,18 @@ fn compare(before: &Capture, after: &mut Capture, name: &str, arguments: &Value)
         .difference(&before.dialog_ids)
         .next()
         .is_some();
-    after.facts.navigation_started = after.facts.is_loading == Some(true)
-        || after.generation > before.generation;
+    after.facts.navigation_started =
+        after.facts.is_loading == Some(true) || after.generation > before.generation;
     after.facts.navigation_committed = after.generation > before.generation
         || (after.facts.url != before.facts.url && after.facts.is_loading == Some(false));
     after.facts.change_observed = after.facts.url != before.facts.url
         || after.facts.title != before.facts.title
         || after.visible_text != before.visible_text
         || after.html_length != before.html_length;
-    after.facts.visual_only = after.visible_text == before.visible_text
-        && after.html_length != before.html_length;
-    after.facts.target_removed = before.facts.target_connected == Some(true)
-        && after.facts.target_connected == Some(false);
+    after.facts.visual_only =
+        after.visible_text == before.visible_text && after.html_length != before.html_length;
+    after.facts.target_removed =
+        before.facts.target_connected == Some(true) && after.facts.target_connected == Some(false);
     after.facts.scroll_before = before.facts.scroll_after;
     after.facts.expected_value = arguments
         .get("value")
@@ -197,7 +205,6 @@ fn compare(before: &Capture, after: &mut Capture, name: &str, arguments: &Value)
     after.facts.condition_met = match name {
         "browser_press" => true,
         "browser_stop" => true,
-        "browser_reload" => after.facts.is_loading == Some(false),
         "browser_open" | "browser_select_tab" | "browser_close_tab" => true,
         "browser_navigate" | "browser_back" | "browser_forward" | "browser_reload" => {
             after.facts.navigation_committed
@@ -250,7 +257,15 @@ pub(crate) async fn finalize_tool_result(
         closed.facts.condition_met = true;
         closed
     } else {
-        capture(app, host, session_id, tab_id, selector, expectation.as_ref()).await?
+        capture(
+            app,
+            host,
+            session_id,
+            tab_id,
+            selector,
+            expectation.as_ref(),
+        )
+        .await?
     };
     if name != "browser_close_tab" {
         compare(&before, &mut after, name, arguments);
@@ -274,7 +289,12 @@ pub(crate) async fn finalize_tool_result(
             .map_err(|_| "BROWSER_LOCK_FAILED")?
             .begin_request(&request_id, session_id, tab_id)?;
         let budget = Duration::from_millis(expectation.as_ref().map_or_else(
-            || arguments.get("timeoutMs").and_then(Value::as_u64).unwrap_or(5000),
+            || {
+                arguments
+                    .get("timeoutMs")
+                    .and_then(Value::as_u64)
+                    .unwrap_or(5000)
+            },
             |expectation| expectation.timeout_ms,
         ));
         let action_generation = after.generation;
@@ -307,7 +327,10 @@ pub(crate) async fn finalize_tool_result(
             }
             if let Some(expectation) = expectation.as_ref() {
                 evaluation = Some(evaluate_expectation(expectation, &after.facts));
-                if evaluation.as_ref().is_some_and(|evaluation| evaluation.matched) {
+                if evaluation
+                    .as_ref()
+                    .is_some_and(|evaluation| evaluation.matched)
+                {
                     break;
                 }
             } else if navigation_family {
@@ -324,7 +347,15 @@ pub(crate) async fn finalize_tool_result(
                 break;
             }
             tokio::time::sleep(Duration::from_millis(100)).await;
-            after = capture(app, host, session_id, tab_id, selector, expectation.as_ref()).await?;
+            after = capture(
+                app,
+                host,
+                session_id,
+                tab_id,
+                selector,
+                expectation.as_ref(),
+            )
+            .await?;
             compare(&before, &mut after, name, arguments);
         }
         host.runtime
@@ -335,10 +366,17 @@ pub(crate) async fn finalize_tool_result(
 
     let mut execution = ExecutionFact::default();
     if let Ok(value) = &result {
-        if let Some(error) = value.pointer("/structuredContent/error/code").and_then(Value::as_str) {
+        if let Some(error) = value
+            .pointer("/structuredContent/error/code")
+            .and_then(Value::as_str)
+        {
             execution.error = Some(error.into());
         }
-        if value.pointer("/structuredContent/status").and_then(Value::as_str) == Some("cancelled") {
+        if value
+            .pointer("/structuredContent/status")
+            .and_then(Value::as_str)
+            == Some("cancelled")
+        {
             execution.cancelled = true;
         }
         if action == ActionKind::Wait {
@@ -354,12 +392,20 @@ pub(crate) async fn finalize_tool_result(
         .get_mut("structuredContent")
         .and_then(Value::as_object_mut)
         .ok_or("RESULT_SHAPE_INVALID")?;
-    content.insert("outcome".into(), serde_json::to_value(confirmation).map_err(|error| error.to_string())?);
-    content.insert("facts".into(), serde_json::to_value(after.facts).map_err(|error| error.to_string())?);
+    content.insert(
+        "outcome".into(),
+        serde_json::to_value(confirmation).map_err(|error| error.to_string())?,
+    );
+    content.insert(
+        "facts".into(),
+        serde_json::to_value(after.facts).map_err(|error| error.to_string())?,
+    );
     if let Some(evaluation) = evaluation {
-        content.insert("expectation".into(), serde_json::to_value(evaluation).map_err(|error| error.to_string())?);
+        content.insert(
+            "expectation".into(),
+            serde_json::to_value(evaluation).map_err(|error| error.to_string())?,
+        );
     }
     eprintln!("OUTCOME_RESULT {}", value);
     Ok(value)
 }
-

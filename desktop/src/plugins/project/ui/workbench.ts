@@ -1,31 +1,40 @@
 import type { Context } from "cordis";
-import { createElement, type ReactNode } from "react";
+import { createElement, useEffect, useMemo, type ReactNode } from "react";
 import { createStore } from "zustand";
 import { MessageCircleIcon } from "../../../shared/ui/icons.tsx";
+import hoverConversationsIcon from "../../../shared/assets/activity-rail/conversations.webp";
 import type { SkillsService } from "../../skills/service.ts";
 import type { SkillsSettingsView } from "../../skills/types.ts";
 import type { GitService } from "../../git/service.ts";
 import type { GitReviewNavigation } from "../../git/types.ts";
 import type { ProjectExtension } from "./extension.ts";
 import type { DocumentNavigation } from "../../documents/service.ts";
+import type {} from "../../wrapped/service.ts";
 import {
   createProjectSidebar,
+  createConversationPage,
   createProjectPages,
   projectOverlay,
+  type ConversationPageProps,
+  type ProjectPageDeps,
   ProjectExitDetails,
 } from "./workbenchViews.tsx";
 import { NewSessionHeaderAction, projectHeaders } from "./projectHeaders.tsx";
 import { createProjectSettings } from "./settings.tsx";
 import { createUsageSettingsEntry } from "../usage/settingsEntry.ts";
 import { createLegacyAgentDataView } from "./LegacyAgentDataSection.tsx";
-import { captureProjectStartup } from "./startup.ts";
+import { isPrivateWorkspace, knownWorkspacePaths } from "../workspace/knownPaths.ts";
 import { registerProjectExit } from "../lifecycle/lifecycle.ts";
-import { withProjectView } from "./bindings/projectView.tsx";
+import { ProjectViewContext, withProjectView } from "./bindings/projectView.tsx";
+import { withProjectPreferences } from "./preferencesView.tsx";
+import { createSnapshotView } from "../../../shared/state/readonlySnapshot.ts";
+import type { ProjectConversationViewProps } from "../service.ts";
 import { createProjectViewNavigation } from "./bindings/workbenchNavigation.ts";
 import { createProjectSidebarState } from "./sidebarState.ts";
 import { openAnnotation } from "../conversation/ui/openAnnotation.ts";
 import type { ConversationDocumentView } from "../conversation/ui/documentView.ts";
-import { insidePath } from "../../../shared/panelPaths.ts";
+import { projectFolderPath } from "../../../shared/panelPaths.ts";
+import { createExplorerProjectEntry } from "./explorerProject.tsx";
 
 export const name = "project-workbench";
 export const inject = ["project", "workbench", "agents", "host", "diagnostics"];
@@ -33,9 +42,14 @@ export const inject = ["project", "workbench", "agents", "host", "diagnostics"];
 export function apply(ctx: Context): void {
   const { project, workbench, agents, diagnostics } = ctx;
   const sidebar = createProjectSidebarState(ctx.host.storage);
+  const greetingProfile = createStore(() => ({ name: "" }));
   const gitReview = createStore<{
     query?: GitService["query"];
+    cloneLocations?: GitService["cloneLocations"];
+    cloneRepository?: GitService["cloneRepository"];
     open?: GitReviewNavigation["open"];
+    openWorktree?: GitReviewNavigation["openWorktree"];
+    annotationView?: GitReviewNavigation["annotationView"];
   }>(() => ({}));
   const skills = createStore<{
     readonly candidates?: SkillsService["candidates"];
@@ -48,24 +62,37 @@ export function apply(ctx: Context): void {
   /** 插件给项目界面的扩展（project:extension 绑定）；会话页、侧栏与总览共用。 */
   const extension = createStore<{ view?: ProjectExtension }>(() => ({}));
   let openAddRemoteProject: (() => void) | undefined;
-  let renderAddProjectForm: ((onClose: () => void) => ReactNode) | undefined;
+  let renderEditProjectForm:
+    ((path: string, onClose: () => void) => ReactNode) | undefined;
+  let renderAddProjectForm: ((onClose: () => void, history?: ReactNode) => ReactNode) | undefined;
+  let restoreRemoteProject: ((path: string) => Promise<boolean>) | undefined;
+  let repairRemoteProject: ((path: string) => void) | undefined;
   let active = true;
   const isCurrent = () => active && project.isActive();
   const navigation = createProjectViewNavigation(workbench, project, {
     isCurrent,
     openFileTree: (path) => documentView.getState().openFileTree?.(path),
+    openInFileManager: (path) => ctx.host.files.openInFileManager(path, "open-directory"),
     openAddRemoteProject: () => {
       if (!openAddRemoteProject) return false;
       openAddRemoteProject();
       return true;
     },
-    renderAddProjectForm: (onClose) => renderAddProjectForm?.(onClose) ?? null,
+    renderEditProjectForm: (path, onClose) =>
+      renderEditProjectForm?.(path, onClose) ?? null,
+    renderAddProjectForm: (onClose, history) => renderAddProjectForm?.(onClose, history) ?? null,
+    restoreRemoteProject: (path) => {
+      if (!restoreRemoteProject) throw new Error("远程项目服务不可用");
+      return restoreRemoteProject(path);
+    },
+    repairRemoteProject: (path) => repairRemoteProject?.(path),
   });
   const projectView = {
     project,
     sidebar: sidebar.snapshot,
     navigation: navigation.commands,
     gitReview,
+    greetingProfile,
     extension,
     isActive: isCurrent,
   };
@@ -74,6 +101,33 @@ export function apply(ctx: Context): void {
     navigation.dispose();
   }, "project:workbench-view");
   ctx.effect(() => () => sidebar.dispose(), "project:sidebar-state");
+  if (project.sessions.onSessionEntryOpened) {
+    const subscribe = project.sessions.onSessionEntryOpened;
+    ctx.effect(() =>
+      subscribe((path) => sidebar.snapshot.getState().revealProject(path)),
+      "project:sidebar-session-entry",
+    );
+  }
+  ctx.effect(() => {
+    const binding = ctx.inject(["account"], function projectGreetingProfile(scoped) {
+      const { state } = scoped.account;
+      scoped.effect(() => {
+        const update = () => {
+          const user = state.getState().currentUser;
+          greetingProfile.setState({
+            name: (user?.source === "dev" ? user.name : user?.displayName) ?? "",
+          });
+        };
+        const release = state.subscribe(update);
+        update();
+        return () => {
+          release();
+          greetingProfile.setState({ name: "" });
+        };
+      });
+    });
+    return () => binding.dispose();
+  }, "project:greeting-profile");
   ctx.effect(
     () => workbench.onViewOpened(() => sidebar.snapshot.getState().closeAddPanel()),
     "project:sidebar-navigation",
@@ -81,11 +135,7 @@ export function apply(ctx: Context): void {
   ctx.effect(() =>
     workbench.register("startup", {
       id: "project-preloading",
-      capture: () => captureProjectStartup({
-        workspace: project.projects.workspace,
-        catalog: project.sessions.catalog,
-        selection: agents.configuration,
-      }),
+      shouldPlay: () => knownWorkspacePaths(project.projects.workspace.getState()).length > 0,
     }),
   );
   ctx.effect(() => {
@@ -105,15 +155,28 @@ export function apply(ctx: Context): void {
   ctx.effect(() => {
     const binding = ctx.inject(["git", "gitUi"], function projectGitReview(scoped) {
       const { query } = scoped.git;
-      const { open } = scoped.gitUi;
+      const { open, openWorktree, annotationView } = scoped.gitUi;
       scoped.effect(() => {
-        gitReview.setState({ query, open });
+        gitReview.setState({ query, open, openWorktree, annotationView, cloneLocations:scoped.git.cloneLocations, cloneRepository:scoped.git.cloneRepository });
         return () => gitReview.setState({}, true);
       });
     });
     return () => binding.dispose();
   }, "project:git-review");
   const skillsSettings = createStore<{ view?: SkillsSettingsView }>(() => ({}));
+  const wrappedEntry = createStore<{ open?: () => void }>(() => ({}));
+  ctx.effect(() => {
+    const binding = ctx.inject(["wrapped"], function projectWrappedEntry(scoped) {
+      const wrapped = scoped.wrapped;
+      scoped.effect(() => {
+        wrappedEntry.setState({
+          open: wrapped.isSeason() ? () => void wrapped.open() : undefined,
+        });
+        return () => wrappedEntry.setState({ open: undefined });
+      });
+    });
+    return () => binding.dispose();
+  }, "project:wrapped-entry");
   ctx.effect(() => {
     const binding = ctx.inject(["skillsUi"], function projectSkillsSettings(scoped) {
       const view = scoped.skillsUi;
@@ -129,12 +192,16 @@ export function apply(ctx: Context): void {
       const ui = scoped.remoteProjectUi;
       scoped.effect(() => {
         openAddRemoteProject = ui ? () => ui.openAddRemoteProject() : undefined;
-        renderAddProjectForm = ui?.renderAddProjectForm
-          ? (onClose) => ui.renderAddProjectForm?.(onClose) ?? null
-          : undefined;
+        renderAddProjectForm = ui?.renderAddProjectForm?.bind(ui);
+        restoreRemoteProject = ui?.restoreRemovedProject?.bind(ui);
+        repairRemoteProject = ui?.repairRemovedProject?.bind(ui);
+        renderEditProjectForm = ui?.renderEditProjectForm?.bind(ui);
         return () => {
+          renderEditProjectForm = undefined;
           openAddRemoteProject = undefined;
           renderAddProjectForm = undefined;
+          restoreRemoteProject = undefined;
+          repairRemoteProject = undefined;
         };
       });
     });
@@ -154,6 +221,10 @@ export function apply(ctx: Context): void {
     const binding = ctx.inject(["documents", "documentsUi"], function projectDocumentView(scoped) {
       const { documents, documentsUi } = scoped;
       scoped.effect(() => {
+        const source: ConversationDocumentView["fileReferences"] = documents;
+        const releaseEditor = source.editorContext
+          ? project.conversation.registerEditorContext?.(source.editorContext)
+          : undefined;
         let active = true;
         const isCurrent = () => active && projectView.isActive();
         const annotationNavigation = {
@@ -163,40 +234,22 @@ export function apply(ctx: Context): void {
           currentTarget: project.drafts.annotationEditor.current,
           isCurrent,
         };
-        const lookups = new Map<string, ReturnType<typeof documents.stat>>();
-        function stat(path: string) {
-          const pending = lookups.get(path);
-          if (pending) return pending;
-          const request = documents.stat(path).finally(() => lookups.delete(path));
-          lookups.set(path, request);
-          return request;
-        }
         documentView.setState({
           openFileTree: documentsUi.openFileTree,
           view: {
+            fileReferences: documents,
             assetUrl: documents.assetUrl,
-            openPath: (path, target, line, shouldOpen) =>
-              documentsUi.openPath(path, target, line, () => isCurrent() && (shouldOpen?.() ?? true)),
-            verifyRelativeFile: async (root, path) => {
-              if (!insidePath(root, path)) return null;
-              try {
-                const [directory, entry] = await Promise.all([stat(root), stat(path)]);
-                return isCurrent() && directory.directory && !entry.directory &&
-                  insidePath(directory.path, entry.path) ? entry.path : null;
-              } catch {
-                return null;
-              }
-            },
             openAnnotation: (annotation, draft) => openAnnotation(annotationNavigation, annotation, draft),
             ownsFindShortcut: (event) => documents.fileFind.owner(event) !== null,
             fileCandidates: {
               isActive: () => documents.isActive(),
-              listWorkspaceFiles: (path) => documents.listWorkspaceFiles(path),
+              listWorkspaceFiles: (path) => documents.listWorkspaceFiles(projectFolderPath(path)),
             },
           },
         });
         return () => {
           active = false;
+          releaseEditor?.();
           documentView.setState({}, true);
         };
       });
@@ -212,10 +265,13 @@ export function apply(ctx: Context): void {
       default: true,
       keepMounted: true,
       Icon: MessageCircleIcon,
+      hoverIconSrc: hoverConversationsIcon,
       View: Sidebar,
       unread: {
+        // 私有工作区的会话不在项目树里，由登记它的插件自己提醒。
         getCount: () => Object.values(project.sessions.activity.getState().unreadReplies)
-          .filter((entry) => entry.agentId === agents.selectedId).length,
+          .filter((entry) => entry.agentId === agents.selectedId &&
+            !isPrivateWorkspace(project.projects.workspace.getState(), entry.project)).length,
         subscribe(listener) {
           const stopActivity = project.sessions.activity.subscribe(listener);
           const stopSelection = agents.subscribeSelection(listener);
@@ -244,22 +300,70 @@ export function apply(ctx: Context): void {
       View: () => createElement(ProjectExitDetails, { activity: project.sessions.activity }),
     }),
   );
-  for (const page of createProjectPages({
+  const pageDeps: ProjectPageDeps = {
     skills,
     gitReview,
     extension,
     documentView,
+    costume: project.conversation.costume,
     watchActivity: project.projects.subscribeWorkspaceActivity,
     openDiagnostics: () => {
-      if (projectView.isActive()) diagnostics.open();
+      if (projectView.isActive()) diagnostics.open((details) => workbench.showToast({message:"无法打开诊断",details,variant:"danger",dedupeKey:"diagnostics-open"}));
     },
     openArchiveSettings: () => {
       workbench.navigation.getState().openSettingsTab("archive", projectView.isActive);
     },
-    openExternal: (url) => projectView.isActive()
-      ? workbench.openExternal(url)
-      : Promise.resolve(),
-  }))
+    workbench,
+  };
+  const ConversationPage = withProjectPreferences(
+    createConversationPage(pageDeps),
+    project.preferences,
+  );
+  /** 插件页面上的主会话视图：会话页本身，只是把“当前所在页”看成这个工作区的会话页。 */
+  function ConversationView({
+    workspacePath,
+    extension: override,
+    draftPrompts,
+    lead,
+    tail,
+    isPlain,
+    draftOwner,
+    placeholder,
+    composerDecoration,
+    approvalNote,
+  }: ProjectConversationViewProps) {
+    const page = useMemo(
+      () => createSnapshotView(workbench.navigation, (state) => Object.freeze({
+        contextPath: workspacePath,
+        conversationPage: true,
+        overlayOpen: state.overlay !== null,
+      })),
+      [workspacePath],
+    );
+    useEffect(() => () => page.dispose(), [page]);
+    const binding = useMemo(
+      () => ({ ...projectView, navigation: { ...projectView.navigation, page: page.snapshot } }),
+      [page],
+    );
+    const props: ConversationPageProps = {
+      ...(override === undefined ? {} : { extension: override }),
+      ...(draftPrompts ? { draftPrompts } : {}),
+      ...(lead ? { lead } : {}),
+      ...(tail ? { tail } : {}),
+      ...(isPlain ? { isPlain } : {}),
+      ...(draftOwner === undefined ? {} : { draftOwner }),
+      ...(placeholder === undefined ? {} : { placeholder }),
+      ...(composerDecoration === undefined ? {} : { composerDecoration }),
+      ...(approvalNote === undefined ? {} : { approvalNote }),
+    };
+    return createElement(
+      ProjectViewContext.Provider,
+      { value: binding },
+      createElement(ConversationPage, props),
+    );
+  }
+  ctx.provide("projectViews", { ConversationView });
+  for (const page of createProjectPages(pageDeps))
     ctx.effect(() =>
       workbench.register("pages", {
         ...page,
@@ -272,10 +376,21 @@ export function apply(ctx: Context): void {
       View: withProjectView(projectOverlay.View, projectView),
     }),
   );
+  const explorerProject = createExplorerProjectEntry(project, workbench, ctx.host);
+  ctx.effect(() =>
+    workbench.register("overlays", {
+      id: "explorer-project",
+      scope: "window",
+      View: explorerProject.View,
+    }),
+  );
+  if (ctx.host.notifications.isAvailable())
+    ctx.effect(explorerProject.attach, "project:explorer-open");
   const LegacyAgentData = createLegacyAgentDataView(agents, project.projects);
   if (ctx.host.storage.managed?.available()) ctx.effect(() =>
     workbench.register("settings", createUsageSettingsEntry(
       agents.listBuiltins().filter((agent) => agent.promptUsage),
+      wrappedEntry,
     )),
   );
   for (const settings of createProjectSettings(LegacyAgentData, skillsSettings, agents))

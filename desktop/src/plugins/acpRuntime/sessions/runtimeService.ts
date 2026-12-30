@@ -24,10 +24,12 @@ export class DesktopAcpRuntime {
     );
     const connections = this.connections;
     this.service = {
+      openIsolated: connections.openIsolated.bind(connections),
       protocol: {
         get selection() { return connections.selection; },
         prepare: connections.prepare.bind(connections),
         prepareSwitch: connections.prepareSwitch.bind(connections),
+        openCandidate: connections.openCandidate.bind(connections),
         commitSwitch: connections.commitSwitch.bind(connections),
         abortSwitch: connections.abortSwitch.bind(connections),
         setSelection: connections.setSelection.bind(connections),
@@ -45,6 +47,8 @@ export class DesktopAcpRuntime {
       shutdown: this.shutdown.bind(this),
     };
   }
+
+  retireAgent = (id: string) => this.connections.retireAgent(id);
 
   createProbeLease: AgentProbeSessionFactory = (transport, capacity, options, diagnosticPrivacy) => {
     if (this.stopping) throw new Error("ACP runtime is stopping");

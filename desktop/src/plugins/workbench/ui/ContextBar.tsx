@@ -1,5 +1,5 @@
 import { IconButton } from "../../../shared/ui/IconButton.tsx";
-import { focusVisibleRing } from "../../../shared/ui/controls.tsx";
+import { keyboardFocusClass } from "../../../shared/ui/controls.tsx";
 import { useWorkbenchUiValue, useRightPanelValue, readRightPanel, useWorkbenchLayout } from "./bindings/layoutView.ts";
 import { emptyPanel } from "../layout/rightPanelStore.ts";
 import { useContext } from "react";
@@ -16,7 +16,7 @@ import { HeaderIndicators } from "./HeaderIndicators.tsx";
 import { WindowControls } from "./WindowControls.tsx";
 
 const BAR_BUTTON_CLASS =
-  `flex shrink-0 items-center justify-center rounded-control text-ink transition-colors hover:bg-hover hover:text-ink focus-visible:ring-inset ${focusVisibleRing}`;
+  `flex shrink-0 items-center justify-center rounded-control text-ink transition-colors hover:bg-hover hover:text-ink ${keyboardFocusClass}`;
 
 function HelpMenuButton() {
   const items = useWorkbenchEntries("helpItems");
@@ -33,7 +33,7 @@ function HelpMenu({ items }: { readonly items: WorkbenchSnapshot["helpItems"] })
   const entries = items.map((item) => ({
     id: item.id,
     label: item.label,
-    icon: item.Icon && <item.Icon className="ui-icon-16" />,
+    icon: <item.Icon className="ui-icon-16" />,
     onSelect: () => {
       if (workbench?.getSnapshot().helpItems.includes(item)) item.run();
     },
@@ -135,6 +135,7 @@ function SidePaneToggle({ project }: { readonly project: string }) {
  * 空态（未选中项目的总览）左段留空。
  */
 export function ContextBar() {
+  const feedback = useContext(WorkbenchContext);
   const basePage = useWorkbenchBasePage();
   const overlay = useWorkbenchUiValue((state) => state.overlay === "settings" ? null : state.overlay);
   const sidebarCollapsed = useWorkbenchUiValue(
@@ -145,6 +146,7 @@ export function ContextBar() {
   const sidebarPage = useWorkbenchEntries("sidebar").find((entry) => entry.id === sidebarId && entry.WorkArea);
   const header = useWorkbenchEntries("headers").find(({ id }) => id === basePage?.id);
   const collapsedActions = useWorkbenchEntries("collapsedHeaderActions");
+  const rightIndicators = useWorkbenchEntries("rightHeaderIndicators");
   const docks = useWorkbenchEntries("docks");
   const Title = header?.View;
   const Banner = header?.Banner;
@@ -178,6 +180,9 @@ export function ContextBar() {
           </div>
         )}
         <div className="flex shrink-0 items-center gap-0.5">
+          {rightIndicators.map(({ id, View }) => (
+            <View key={id} />
+          ))}
           <HelpMenuButton />
           {overlay === null && !sidebarPage && docks.map(({ id, launcher }) =>
             launcher && <DockToggle key={id} id={id} launcher={launcher} />,
@@ -189,7 +194,7 @@ export function ContextBar() {
         </div>
       </div>
       {overlay === null && !sidebarPage && Banner && contextPath !== null && (
-        <Banner project={contextPath} />
+        <Banner project={contextPath} feedback={feedback ?? undefined} />
       )}
     </header>
   );

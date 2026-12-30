@@ -1,4 +1,5 @@
 import { createRoot } from "react-dom/client";
+import { useState } from "react";
 import { PerformanceFixture } from "./performanceFixture.tsx";
 import { HintTooltip } from "../../src/shared/ui/controls/HintTooltip.tsx";
 import { HintMotionFixture } from "./hintMotionFixture.tsx";
@@ -6,8 +7,12 @@ import { ImageAttachments } from "../../src/plugins/project/conversation/ui/Imag
 import { MessageAttachments } from "../../src/plugins/project/conversation/ui/MessageAttachments.tsx";
 import "../../src/shared/styles/index.css";
 import SettingsPage from "../../src/plugins/workbench/ui/SettingsPage.tsx";
+import { ArrowDownToLineIcon } from "../../src/shared/ui/icons.tsx";
 import { WorkbenchContext } from "../../src/plugins/workbench/ui/bindings/react.ts";
 import type { WorkbenchService } from "../../src/plugins/workbench/service.ts";
+import { createNavigationGuard } from "../../src/plugins/workbench/navigation/navigationGuard.ts";
+import { createWorkbenchNavigation } from "../../src/plugins/workbench/navigation/navigationStore.ts";
+import { webviewStorage } from "../../src/plugins/host/storage/storage.ts";
 import { createUsageSettingsEntry } from "../../src/plugins/project/usage/settingsEntry.ts";
 import { bindProjectStorage } from "../../src/plugins/project/lifecycle/persistence.ts";
 import type { HostManagedStorage } from "../../src/plugins/host/types.ts";
@@ -27,6 +32,59 @@ import {
 } from "./protocolFixture.tsx";
 
 const params = new URLSearchParams(location.search);
+const VoiceSettings = params.has("delta") ? (await import("../../src/plugins/voiceInput/ui/Settings.tsx")).Settings : undefined;
+const voiceHost = {
+  devices: () => Promise.resolve([]),
+  control: () => Promise.resolve(),
+  start: () => Promise.resolve(),
+  resources: () => Promise.resolve("TinyASR 中文 1.0.0 · 内置词典 1.1.0 · 新版资源已就绪，下次启动语音服务时生效"),
+};
+const updateTab = params.has("update-settings")
+  ? {
+      id: "updates",
+      label: "更新",
+      Icon: ArrowDownToLineIcon,
+      View: (await import("./updateButtonFixture.tsx")).UpdateSettingsFixture,
+    }
+  : undefined;
+const agentSwitch = params.has("agent-switch-modal")
+  ? await (async () => {
+      const { createAgentSwitchProgress } = await import("../../src/plugins/agents/ui/agentSwitchProgress.ts");
+      const { AgentSwitchPanel } = await import("../../src/plugins/agents/ui/AgentSwitchPanel.tsx");
+      const { ActionButton } = await import("../../src/shared/ui/controls.tsx");
+      const { ConfirmationDialog } = await import("../../src/shared/ui/ConfirmationDialog.tsx");
+      const controller = createAgentSwitchProgress({
+        switchAgent: () => new Promise<void>((resolve, reject) => {
+          window.addEventListener("fixture-agent-switch-result", (event) => {
+            if (event instanceof CustomEvent && event.detail === "failed") {
+              reject(new Error("测试连接失败"));
+            } else resolve();
+          }, { once: true });
+        }),
+      }, { resolve: () => null, selectedId: "iCode" });
+      function View() {
+        const [confirm, setConfirm] = useState(false);
+        return (
+          <>
+            <ActionButton tone="secondary" onClick={() => setConfirm(true)}>切换到 OpenCode</ActionButton>
+            {confirm && <ConfirmationDialog
+              label="切换 Agent 确认"
+              title="切换到 OpenCode？"
+              confirmLabel="确认切换"
+              onCancel={() => setConfirm(false)}
+              onConfirm={() => {
+                setConfirm(false);
+                void controller.start("OpenCode").catch(() => {});
+              }}
+            >
+              <p>当前任务将停止。</p>
+            </ConfirmationDialog>}
+          </>
+        );
+      }
+      return { View, panel: <AgentSwitchPanel controller={controller} /> };
+    })()
+  : null;
 const DiagnosticsWindowFixture = params.has("diagnostics-window")
   ? (await import("./diagnosticsWindowFixture.tsx")).DiagnosticsWindowFixture
   : undefined;
@@ -126,8 +184,21 @@ const usageEntry = createUsageSettingsEntry([
   { id: "chrys", displayName: "iCode" },
   { id: "codeagent", displayName: "CodeAgent" },
 ]);
+const runtimeTab = params.has("agent-runtime")
+  ? await (async () => {
+      const { createDesktopRuntime } = await import("../../src/bootstrap/bootstrap.ts");
+      const { installDesktopWorkbench } = await import("../../src/bootstrap/installDesktopWorkbench.ts");
+      const runtime = createDesktopRuntime(undefined, undefined, undefined, installDesktopWorkbench);
+      const { workbench } = await runtime.ready;
+      return workbench.getSnapshot().settings.find((entry) => entry.id === "agents");
+    })()
+  : undefined;
 const fixture = {
   settings: [
+    ...(runtimeTab ? [runtimeTab] : []),
+    ...(updateTab ? [updateTab] : []),
+    ...(VoiceSettings ? [{id:"voiceInput",label:"语音输入",Icon:ArrowDownToLineIcon,View:()=><VoiceSettings host={voiceHost} />}] : []),
+    ...(agentSwitch ? [{ id: "agents", label: "Agent", Icon: () => null, View: agentSwitch.View }] : []),
     ...(sessionSettings ? [sessionSettings] : []),
     ...(params.has("settings-keyboard") ? [{
       id: "general",
@@ -156,13 +227,19 @@ const fixture = {
   ],
 };
 const workbench = {
+  navigation: createWorkbenchNavigation(webviewStorage, createNavigationGuard()).snapshot,
   getSnapshot: () => fixture,
   subscribe: () => () => {},
 } as unknown as WorkbenchService;
 performance.mark("usage-fixture-mount");
 if (params.has("protocol")) void initializeUsage();
 
-function renderAttachmentFixture() {
+export function AttachmentFixture() {
+  const [names, setNames] = useState(
+    params.get("image-attachments") === "multiple"
+      ? ["screenshot.png", "detail.png"]
+      : ["screenshot.png"],
+  );
   const canvas = document.createElement("canvas");
   canvas.width = 1200;
   canvas.height = 900;
@@ -194,8 +271,8 @@ function renderAttachmentFixture() {
   }
   return (
     <ImageAttachments
-      images={[{ name: "screenshot.png", block }]}
-      onRemove={() => {}}
+      images={names.map((name) => ({ name, block }))}
+      onRemove={(index) => setNames(names.filter((_, i) => i !== index))}
     />
   );
 }
@@ -209,7 +286,7 @@ createRoot(document.querySelector("#root")!).render(
     {DiagnosticsWindowFixture ? (
       <DiagnosticsWindowFixture />
     ) : params.has("image-attachments") ? (
-      renderAttachmentFixture()
+      <AttachmentFixture />
     ) : MarkdownPreview ? (
       <MarkdownAppearance.Provider
         value={{ theme: params.get("theme") === "dark" ? "dark" : "warm", uiFontSize: 14 }}
@@ -233,6 +310,7 @@ createRoot(document.querySelector("#root")!).render(
     ) : (
       <WorkbenchContext.Provider value={workbench}>
         <SettingsPage />
+        {agentSwitch?.panel}
       </WorkbenchContext.Provider>
     )}
   </div>,

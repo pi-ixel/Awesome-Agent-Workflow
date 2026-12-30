@@ -1,6 +1,84 @@
 use super::model::{Controller, PageSource, RequestStatus, TabLifecycle};
 use super::runtime::BrowserRuntime;
 
+#[cfg(windows)]
+#[tokio::test]
+async fn desktop_exit_releases_only_its_own_browser_daemon() {
+    use std::os::windows::process::CommandExt;
+    use std::process::{Command, Stdio};
+    use std::time::{Duration, Instant};
+
+    let can_update =
+        |file: &std::path::Path| std::fs::OpenOptions::new().write(true).open(file).is_ok();
+    if let Some(file) = std::env::var_os("AAW_TEST_BROWSER_DAEMON") {
+        // 模拟 Desktop。命令返回后后台进程仍须可供后续命令复用。
+        super::agent_browser::run_json(None, "test", None, &[], &["tab".into(), "list".into()])
+            .await
+            .unwrap();
+        assert!(!can_update(std::path::Path::new(&file)));
+        std::fs::write(
+            std::path::Path::new(&file).with_extension("ready"),
+            b"ready",
+        )
+        .unwrap();
+        if std::env::var_os("AAW_TEST_BROWSER_SHUTDOWN").is_some() {
+            super::agent_browser::shutdown();
+            let late =
+                super::agent_browser::run_json(None, "test", None, &[], &["close".into()]).await;
+            assert!(late.is_err(), "退出时到达的关闭请求不应再启动浏览器命令");
+        }
+        return;
+    }
+
+    let dir = tempfile::tempdir().unwrap();
+    let cli = dir.path().join("agent-browser.cmd");
+    let daemon = dir.path().join("agent-browser.exe");
+    let other = dir.path().join("other/agent-browser.exe");
+    std::fs::create_dir(other.parent().unwrap()).unwrap();
+    let ping =
+        std::path::PathBuf::from(std::env::var_os("SystemRoot").unwrap()).join("System32/ping.exe");
+    std::fs::copy(&ping, &daemon).unwrap();
+    std::fs::copy(&ping, &other).unwrap();
+    // 临时命令模拟 agent-browser 的进程边界，启动后台程序后立即返回。
+    std::fs::write(
+        &cli,
+        r#"@echo off
+python -c "import os,subprocess as sp; sp.Popen([os.environ['AAW_TEST_BROWSER_DAEMON'],'-n','12','127.0.0.1'],stdin=sp.DEVNULL,stdout=sp.DEVNULL,stderr=sp.DEVNULL,creationflags=sp.DETACHED_PROCESS|sp.CREATE_NEW_PROCESS_GROUP)" || exit /b 1
+echo {"success":true,"data":{"tabs":[]}}
+"#,
+    ).unwrap();
+    let mut independent = Command::new(&other)
+        .args(["-n", "30", "127.0.0.1"])
+        .creation_flags(0x0800_0000)
+        .stdout(Stdio::null())
+        .spawn()
+        .unwrap();
+    let mut host = Command::new(std::env::current_exe().unwrap());
+    host.args([
+        "--exact",
+        "browser::tests::desktop_exit_releases_only_its_own_browser_daemon",
+    ])
+    .env("AGENT_BROWSER_BIN", &cli)
+    .env("AAW_TEST_BROWSER_DAEMON", &daemon);
+    for shutdown in [false, true] {
+        if shutdown {
+            host.env("AAW_TEST_BROWSER_SHUTDOWN", "1");
+        }
+        let status = host.status().unwrap();
+        assert!(status.success());
+        std::fs::remove_file(daemon.with_extension("ready")).unwrap();
+        let deadline = Instant::now() + Duration::from_secs(3);
+        while !can_update(&daemon) && Instant::now() < deadline {
+            std::thread::sleep(Duration::from_millis(25));
+        }
+        assert!(can_update(&daemon), "Desktop 退出后后台进程仍占用安装文件");
+    }
+    let other_running = independent.try_wait().unwrap().is_none();
+    let _ = independent.kill();
+    independent.wait().unwrap();
+    assert!(other_running);
+}
+
 fn runtime_with_tab() -> (BrowserRuntime, String) {
     let mut runtime = BrowserRuntime::default();
     runtime
@@ -10,6 +88,49 @@ fn runtime_with_tab() -> (BrowserRuntime, String) {
         .create_tab("session-a", "https://local.test/a")
         .unwrap();
     (runtime, tab.tab_id)
+}
+
+#[test]
+fn voluntary_handoff_cancels_browser_work_and_waits_for_user_resume() {
+    let (mut runtime, tab) = runtime_with_tab();
+    assert!(runtime.handoff_to_user("session-a", &tab).is_err());
+    runtime.begin_agent_activity("session-a").unwrap();
+    runtime.begin_request("click", "session-a", &tab).unwrap();
+    let handed_off = runtime.handoff_to_user("session-a", &tab).unwrap();
+    assert!(handed_off.agent_handoff && !handed_off.agent_active);
+    assert_eq!(runtime.requests["click"].status, RequestStatus::Cancelled);
+    assert!(runtime.begin_agent_activity("session-a").is_err());
+    assert!(
+        runtime
+            .resume_agent("session-a", handed_off.generation - 1)
+            .is_err()
+    );
+    let resumed = runtime
+        .resume_agent("session-a", handed_off.generation)
+        .unwrap();
+    assert!(resumed.agent_active && !resumed.agent_handoff);
+    assert!(runtime.assert_agent_control("session-a", &tab).is_ok());
+}
+
+#[test]
+fn tab_presentation_is_projected_for_desktop_and_reset_on_recovery() {
+    let (mut runtime, tab_id) = runtime_with_tab();
+    let space = runtime.spaces.get_mut("session-a").unwrap();
+    let tab = space.tabs.get_mut(&tab_id).unwrap();
+    tab.presentation.title = Some("页面标题".into());
+    tab.presentation.favicon = Some("data:image/png;base64,iVBORw0KGgo=".into());
+
+    let raw = serde_json::to_value(&tab).unwrap();
+    assert!(raw.get("title").is_none() && raw.get("favicon").is_none());
+    let snapshot = serde_json::to_value(super::host::BrowserSpaceSnapshot::from(&*space)).unwrap();
+    assert_eq!(snapshot["tabs"][0]["title"], "页面标题");
+    assert_eq!(
+        snapshot["tabs"][0]["favicon"],
+        "data:image/png;base64,iVBORw0KGgo="
+    );
+
+    let recovered = runtime.recover_tab("session-a", &tab_id).unwrap();
+    assert_eq!(recovered.presentation, Default::default());
 }
 
 #[test]
@@ -130,10 +251,13 @@ fn td_024_u01e_source_control_is_fail_closed() {
 }
 
 #[test]
-fn td_024_u03a_input_bridge_defaults_idle_and_distinguishes_trusted_input() {
+fn td_024_u03a_takeover_bridge_requires_trusted_current_activity() {
     let script = super::host::control_bridge_script("session-a", "tab-1");
     assert!(script.contains("__aawAgentActive=false"));
-    assert!(script.contains("event.isTrusted"));
+    assert!(script.contains("window.__aawRequestUserTakeover"));
+    assert!(script.contains(
+        "if(!event.isTrusted||!window.__aawAgentActive||window.__aawManualTakeover)return"
+    ));
     assert!(script.contains("preventDefault"));
     assert!(script.contains("stopImmediatePropagation"));
     assert!(script.contains("user-takeover"));
@@ -529,7 +653,8 @@ fn td_04_b06_revoked_endpoint_never_enters_new_session() {
         "ENDPOINT_INVALIDATED"
     );
     assert_eq!(
-        super::mcp::bind_endpoint(&mut registry, &endpoint.endpoint_id, "session-b", None).unwrap_err(),
+        super::mcp::bind_endpoint(&mut registry, &endpoint.endpoint_id, "session-b", None)
+            .unwrap_err(),
         "ENDPOINT_INVALIDATED"
     );
 }
@@ -738,24 +863,33 @@ fn td_06_i04_global_control_switch_is_fail_closed_and_does_not_restore_bindings(
     )
     .unwrap();
     host.set_agent_control(false).unwrap();
+    assert!(!host.agent_control_enabled());
     assert_eq!(
         host.runtime.lock().unwrap().requests["request-a"].status,
         RequestStatus::Cancelled
     );
-    assert!(host.mcp.lock().unwrap().endpoints[&endpoint.endpoint_id].revoked);
+    // 软开关：关闭控制期间拒绝工具调用，但不再永久吊销端点，重开后原会话立即可恢复。
+    assert!(!host.mcp.lock().unwrap().endpoints[&endpoint.endpoint_id].revoked);
     host.set_agent_control(true).unwrap();
-    assert!(host.mcp.lock().unwrap().endpoints[&endpoint.endpoint_id].revoked);
+    assert!(host.agent_control_enabled());
+    assert!(!host.mcp.lock().unwrap().endpoints[&endpoint.endpoint_id].revoked);
 }
 
 #[test]
 fn td_032_u03_session_mcp_status_uses_native_endpoint_facts() {
     let mut registry = super::mcp::McpRegistry::default();
-    assert_eq!(super::mcp::session_status(&registry, "session-a"), "not_bound");
+    assert_eq!(
+        super::mcp::session_status(&registry, "session-a"),
+        "not_bound"
+    );
     let old = super::mcp::create_endpoint(&mut registry, 41016).unwrap();
     super::mcp::bind_endpoint(&mut registry, &old.endpoint_id, "session-a", None).unwrap();
     assert_eq!(super::mcp::session_status(&registry, "session-a"), "active");
     super::mcp::revoke_endpoint(&mut registry, &old.endpoint_id).unwrap();
-    assert_eq!(super::mcp::session_status(&registry, "session-a"), "revoked");
+    assert_eq!(
+        super::mcp::session_status(&registry, "session-a"),
+        "revoked"
+    );
     let current = super::mcp::create_endpoint(&mut registry, 41017).unwrap();
     super::mcp::bind_endpoint(&mut registry, &current.endpoint_id, "session-a", None).unwrap();
     assert_eq!(super::mcp::session_status(&registry, "session-a"), "active");
@@ -957,15 +1091,39 @@ fn td_026_u01_element_picker_exposes_complete_selection_mode_contract() {
 }
 
 #[test]
-fn td_06_u06_browser_pages_restore_native_script_dialogs() {
-    let capture = super::native_dialog::capture_script();
-    let restore = super::native_dialog::restore_script();
-    assert!(capture.contains("alert:window.alert"));
-    assert!(capture.contains("confirm:window.confirm"));
-    assert!(capture.contains("prompt:window.prompt"));
-    assert!(restore.contains("window.alert=window.__aawNativeDialogs.alert"));
-    assert!(restore.contains("window.confirm=window.__aawNativeDialogs.confirm"));
-    assert!(restore.contains("window.prompt=window.__aawNativeDialogs.prompt"));
+fn td_06_u06_agent_browser_selector_and_session_key_normalization() {
+    assert_eq!(super::agent_browser::normalize_selector("@e2"), "@e2");
+    assert_eq!(super::agent_browser::normalize_selector("e2"), "@e2");
+    assert_eq!(super::agent_browser::normalize_selector("ref:3"), "@e3");
+    assert_eq!(super::agent_browser::normalize_selector("ref:e4"), "@e4");
+    assert_eq!(
+        super::agent_browser::normalize_selector("css:button:first-child"),
+        "button:first-child"
+    );
+    assert_eq!(
+        super::agent_browser::normalize_selector("button:first-child"),
+        "button:first-child"
+    );
+    assert_eq!(
+        super::agent_browser::session_key("sess:abc/123"),
+        "s-sess_abc_123"
+    );
+    assert_eq!(
+        super::agent_browser::wrap_eval_script("document.title"),
+        "document.title"
+    );
+    assert!(
+        super::agent_browser::wrap_eval_script("const x = 1; return x;")
+            .starts_with("(async () => {")
+    );
+    assert!(
+        super::agent_browser::wrap_eval_script("await new Promise(r => setTimeout(r, 10));")
+            .starts_with("(async () => {")
+    );
+    assert_eq!(
+        super::agent_browser::wrap_eval_script("(async () => { return 1; })()"),
+        "(async () => { return 1; })()"
+    );
 }
 
 #[test]
@@ -984,10 +1142,6 @@ fn td_02_u11_viewport_budget_is_enforced() {
 #[test]
 fn td_03_u11_restricted_script_rejects_privilege_bypass() {
     assert!(super::security::validate_restricted_script("document.title").is_ok());
-    let lockdown = super::native_dialog::ipc_lockdown_script();
-    assert!(lockdown.contains("HOST_COMMAND_DENIED"));
-    assert!(lockdown.contains("'postMessage'"));
-    assert!(lockdown.contains("'invoke'"));
     for script in [
         "process.exit()",
         "require('fs')",
@@ -1209,7 +1363,6 @@ fn td_07_u02_cleanup_plan_covers_every_owned_resource() {
     assert_eq!(
         plan,
         vec![
-            "session-storage".to_owned(),
             "session-permissions".to_owned(),
             "session-pages".to_owned(),
             "session-evidence".to_owned(),
@@ -1418,92 +1571,7 @@ fn td_04_i08_session_cancellation_covers_main_and_children_only_in_target_sessio
     );
 }
 
-#[test]
-fn td_05_u01_locator_strategies_are_explicit_and_bounded() {
-    for (input, strategy) in [
-        ("#target", "css"),
-        ("role:button", "role"),
-        ("text:保存", "text"),
-        ("label:账号", "label"),
-        ("placeholder:输入", "placeholder"),
-        ("test-id:submit", "test-id"),
-        ("ref:0", "ref"),
-    ] {
-        let locator = super::action::parse_locator(input).unwrap();
-        assert_eq!(locator.strategy, strategy);
-        assert!(!super::action::locator_query(&locator).unwrap().is_empty());
-    }
-    for input in ["role:", "unknown:value", "ref:old"] {
-        assert_eq!(
-            super::action::parse_locator(input).unwrap_err(),
-            "INVALID_LOCATOR"
-        );
-    }
-}
-
-#[test]
-fn td_05_u02_text_normalization_is_whitespace_only() {
-    assert_eq!(
-        super::action::normalize_text("  Hello\n\t世界  "),
-        "Hello 世界"
-    );
-    assert_eq!(super::action::normalize_text("Aa"), "Aa");
-}
-
-#[test]
-fn td_05_u03_semantic_roles_prefer_explicit_values() {
-    assert_eq!(
-        super::action::infer_role("input", None, Some("checkbox")),
-        "checkbox"
-    );
-    assert_eq!(super::action::infer_role("a", None, None), "link");
-    assert_eq!(
-        super::action::infer_role("button", Some("menuitem"), None),
-        "menuitem"
-    );
-}
-
-#[test]
-fn td_05_u04_u05_target_checks_use_current_facts() {
-    assert!(super::action::validate_action_target(true, false).is_ok());
-    assert_eq!(
-        super::action::validate_action_target(false, false).unwrap_err(),
-        "NOT_VISIBLE"
-    );
-    assert_eq!(
-        super::action::validate_action_target(true, true).unwrap_err(),
-        "ELEMENT_DISABLED"
-    );
-    assert!(super::action::stable_position(
-        &[(10.0, 20.0), (10.5, 20.5)],
-        0.6
-    ));
-    assert!(!super::action::stable_position(
-        &[(10.0, 20.0), (12.0, 20.0)],
-        0.6
-    ));
-    assert!(!super::action::stable_position(&[(10.0, 20.0)], 0.6));
-}
-
-#[test]
-fn td_05_u09_action_result_does_not_equate_execution_with_business_success() {
-    assert_eq!(
-        super::action::classify_action_result("satisfied")["status"],
-        "completed"
-    );
-    assert_eq!(
-        super::action::classify_action_result("executed")["status"],
-        "unconfirmed"
-    );
-    assert_eq!(
-        super::action::classify_action_result("executed")["sideEffect"],
-        "confirmed"
-    );
-    assert_eq!(
-        super::action::classify_action_result("cancelled")["sideEffect"],
-        "unknown"
-    );
-}
+// 旧自研 action.rs 定位器与裁判测试已随迁移至 agent-browser（原生 CDP）移除。
 
 #[test]
 fn td_015_a01_turn_cancellation_preserves_user_approvals() {
@@ -1897,7 +1965,13 @@ fn td_040_u03_wait_returns_invalidated() {
     let other_id = id.clone();
     std::thread::spawn(move || {
         std::thread::sleep(std::time::Duration::from_millis(50));
-        other.lock().unwrap().records.get_mut(&other_id).unwrap().status = "invalidated".into();
+        other
+            .lock()
+            .unwrap()
+            .records
+            .get_mut(&other_id)
+            .unwrap()
+            .status = "invalidated".into();
     });
     let result = tauri::async_runtime::block_on(super::security::wait_for_approval(
         &registry,
@@ -1936,4 +2010,141 @@ fn td_040_u05_wait_rejects_missing_approval() {
         std::time::Duration::from_millis(10),
     ));
     assert_eq!(result.unwrap_err(), "APPROVAL_NOT_FOUND");
+}
+
+#[test]
+fn adopt_session_migrates_draft_tabs_and_cdp_targets() {
+    let host = super::host::BrowserHost::default();
+    host.runtime
+        .lock()
+        .unwrap()
+        .create_space("main", "workspace", "manual:proj-a")
+        .unwrap();
+    let tab = host
+        .runtime
+        .lock()
+        .unwrap()
+        .create_tab("manual:proj-a", "https://example.com")
+        .unwrap();
+    host.labels.lock().unwrap().insert(
+        format!("manual:proj-a::{}", tab.tab_id),
+        "browser-tab-1".into(),
+    );
+    host.set_cdp_target_id("manual:proj-a", &tab.tab_id, "TARGET_ABC".into());
+
+    let migrated = super::host::adopt_session_impl(&host, "manual:proj-a", "sess-real-1").unwrap();
+    assert!(migrated.is_some());
+    assert!(
+        host.runtime
+            .lock()
+            .unwrap()
+            .spaces
+            .get("manual:proj-a")
+            .is_none()
+    );
+    let real_space = host
+        .runtime
+        .lock()
+        .unwrap()
+        .spaces
+        .get("sess-real-1")
+        .cloned()
+        .unwrap();
+    assert_eq!(real_space.tabs[&tab.tab_id].session_id, "sess-real-1");
+    assert_eq!(
+        host.labels
+            .lock()
+            .unwrap()
+            .get(&format!("sess-real-1::{}", tab.tab_id))
+            .map(String::as_str),
+        Some("browser-tab-1")
+    );
+    assert_eq!(
+        host.cdp_target_id("sess-real-1", &tab.tab_id).as_deref(),
+        Some("TARGET_ABC")
+    );
+    // 再次调用应幂等返回 None
+    assert!(
+        super::host::adopt_session_impl(&host, "manual:proj-a", "sess-real-1")
+            .unwrap()
+            .is_none()
+    );
+}
+
+#[test]
+fn select_frame_and_get_text_tool_contracts_are_valid() {
+    assert!(
+        super::tool::validate_tool_arguments(
+            "browser_select",
+            &serde_json::json!({"tabId": "tab-1", "selector": "#dropdown", "value": "Option 2"})
+        )
+        .is_ok()
+    );
+    assert!(
+        super::tool::validate_tool_arguments(
+            "browser_frame",
+            &serde_json::json!({"tabId": "tab-1", "selector": "main"})
+        )
+        .is_ok()
+    );
+    assert!(
+        super::tool::validate_tool_arguments(
+            "browser_get_text",
+            &serde_json::json!({"tabId": "tab-1"})
+        )
+        .is_ok()
+    );
+    assert!(
+        super::tool::validate_tool_arguments(
+            "browser_get_text",
+            &serde_json::json!({"tabId": "tab-1", "selector": ".todo-list", "maxChars": 4000})
+        )
+        .is_ok()
+    );
+    let defs = super::tool::tool_definitions();
+    let tools = defs["tools"].as_array().unwrap();
+    let get_text = tools
+        .iter()
+        .find(|t| t["name"] == "browser_get_text")
+        .unwrap();
+    assert_eq!(
+        get_text["annotations"]["readOnlyHint"],
+        serde_json::json!(true)
+    );
+    assert!(tools.iter().any(|t| t["name"] == "browser_select"));
+    assert!(tools.iter().any(|t| t["name"] == "browser_frame"));
+}
+
+#[cfg(windows)]
+#[test]
+fn popup_takeover_revokes_inflight_action_and_preserves_a_diagnostic_receipt() {
+    let host = super::host::BrowserHost::default();
+    let (mut runtime, tab) = runtime_with_tab();
+    let space = runtime.begin_agent_activity("session-a").unwrap();
+    *host.runtime.lock().unwrap() = runtime;
+    let _action = super::popup::begin(&host, "session-a", &tab, "browser_click")
+        .unwrap()
+        .unwrap();
+    let mut runtime = host.runtime.lock().unwrap();
+    runtime
+        .user_takeover("session-a", &tab, space.tabs[&tab].control.generation)
+        .unwrap();
+    assert!(
+        super::popup::receive(
+            &mut runtime,
+            "session-a",
+            &tab,
+            1,
+            true,
+            "https://example.test/".into()
+        )
+        .is_none()
+    );
+    assert!(
+        runtime
+            .popups
+            .events("session-a", &tab)
+            .iter()
+            .any(|row| row["event"] == "popup.revoked" && row["reason"] == "USER_TAKEOVER")
+    );
 }

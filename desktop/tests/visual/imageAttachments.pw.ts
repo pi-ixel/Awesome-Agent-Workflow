@@ -20,7 +20,8 @@ for (const { mode, context, buttonName, imageName } of [
     imageName: "消息图片",
   },
 ]) {
-  test(`${context}里的大图保持 64 像素缩略图，点击可以打开大图`, async ({
+  const size = mode === "draft" ? 120 : 64;
+  test(`${context}里的大图保持 ${size} 像素缩略图，点击可以打开大图`, async ({
     page,
   }) => {
     await page.setViewportSize({ width: 680, height: 760 });
@@ -30,8 +31,8 @@ for (const { mode, context, buttonName, imageName } of [
       "naturalWidth",
       1200,
     );
-    await expect(thumbnail).toHaveCSS("width", "64px");
-    await expect(thumbnail).toHaveCSS("height", "64px");
+    await expect(thumbnail).toHaveCSS("width", size + "px");
+    await expect(thumbnail).toHaveCSS("height", size + "px");
 
     await thumbnail.click();
     const preview = page.getByRole("dialog", { name: "图片预览" });
@@ -126,4 +127,18 @@ test("Markdown 画廊可滚轮缩放并保留翻页、下载和原来的缩放�
   await page.keyboard.press("Escape");
   await expect(preview).toBeHidden();
   await expect(thumbnail).toBeFocused();
+});
+
+test("多图草稿移除到一张后恢复大缩略图", async ({ page }) => {
+  await page.goto("/tests/visual/fixture.html?image-attachments=multiple");
+  const first = page.getByRole("button", { name: "预览 screenshot.png" });
+  const second = page.getByRole("button", { name: "预览 detail.png" });
+  for (const thumb of [first, second]) {
+    await expect(thumb).toHaveCSS("width", "80px", { timeout: 1500 });
+    await expect(thumb).toHaveCSS("height", "80px");
+  }
+  await second.hover();
+  await page.getByRole("button", { name: "移除 detail.png" }).click();
+  await expect(first).toHaveCSS("width", "120px");
+  await expect(second).toHaveCount(0);
 });

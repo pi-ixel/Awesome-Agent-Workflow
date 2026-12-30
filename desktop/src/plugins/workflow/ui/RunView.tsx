@@ -84,7 +84,7 @@ function candidateOf(value: unknown): ResultCandidate | null {
   };
 }
 
-export function RunView({ service, runId, onRunAgain, onOpenWorkflow, onOpenSession, onOpenFile }: {
+export function RunView({ service, runId, onRunAgain, onOpenWorkflow, onOpenSession: openSession, onOpenFile }: {
   service: WorkflowService;
   runId: string;
   /** 「再次运行」：回到启动表单，预选这次运行的工作流与起点。 */
@@ -106,6 +106,8 @@ export function RunView({ service, runId, onRunAgain, onOpenWorkflow, onOpenSess
   const [busy, setBusy] = useState(false);
   const [tab, setTab] = useState<InspectorPage | undefined>();
   const [confirmStop, setConfirmStop] = useState(false);
+  // 早先的运行没记下所属 Agent：继续前请人确认用当前的。
+  const [confirmAgent, setConfirmAgent] = useState(false);
   // 运行总结（ADR 035）：和画布二选一显示。
   const [showSummary, setShowSummary] = useState(false);
   const [showRequirement, setShowRequirement] = useState(false);
@@ -118,6 +120,7 @@ export function RunView({ service, runId, onRunAgain, onOpenWorkflow, onOpenSess
   const [reveal, setReveal] = useState<FlowReveal | undefined>();
   const store = useMemo(() => (runId === "" ? undefined : service.snapshot(runId)), [service, runId]);
   const snapshot = useRegisteredSnapshot(store, (value) => value ?? null);
+  const onOpenSession = snapshot?.unassigned ? undefined : openSession;
   // 节点在会话里正在干什么：和会话视图读同一份会话状态（ADR 040）。
   const session = useSessionLookup(service);
 
@@ -173,6 +176,7 @@ export function RunView({ service, runId, onRunAgain, onOpenWorkflow, onOpenSess
   if (renderedRunId !== runId) {
     setRenderedRunId(runId);
     setDoneDismissed(false);
+    setConfirmAgent(false);
     clearSelection();
   }
 
@@ -209,7 +213,7 @@ export function RunView({ service, runId, onRunAgain, onOpenWorkflow, onOpenSess
     ? `${formatStart(timing.startedAt, now)}开始 · ${durationPhrase(timing.finished || !clock.active ? "用时" : "已运行", timing.elapsedMs)}${timing.waitedMs >= 60_000 ? `（其中等你 ${formatDuration(timing.waitedMs)}）` : ""}`
     : "";
   // 处置只在运行停着、没有别的进程占用时可做。
-  const disposable = !!record && !snapshot?.hasLease && disposeActions(snapshot, record, candidates.length).length > 0;
+  const disposable = !!record && !snapshot?.unassigned && !snapshot?.hasLease && disposeActions(snapshot, record, candidates.length).length > 0;
   const page: InspectorPage = tab === "dispose" && record ? "dispose" : "detail";
   const described = describeResult(record?.result, node?.labels, snapshot?.artifacts);
   // 发现已由流程接手（或运行已落定）：结论照写，但不再用警示色。
@@ -252,6 +256,18 @@ export function RunView({ service, runId, onRunAgain, onOpenWorkflow, onOpenSess
     } finally {
       setBusy(false);
     }
+  }
+
+  async function resume(useCurrentAgent = false): Promise<void> {
+    setConfirmAgent(false);
+    await commit(async () => {
+      try {
+        await service.resume(runId, useCurrentAgent ? { useCurrentAgent } : undefined);
+      } catch (cause) {
+        if (describeError(cause).code !== "RUN_AGENT_UNCONFIRMED") throw cause;
+        setConfirmAgent(true);
+      }
+    });
   }
 
   function select(site: string, path: string[], phase?: string): void {
@@ -297,7 +313,6 @@ export function RunView({ service, runId, onRunAgain, onOpenWorkflow, onOpenSess
           : snapshot.run.status === "completed" ? "done"
             : snapshot.run.status === "failed" ? "failed" : "pending";
   const stopping = snapshot?.active === true && snapshot.run?.stopping === true;
-  const runWord = !snapshot?.run ? "" : stopping ? "正在停止" : interrupted ? "已中断" : statusLabel(snapshot.run, catalog);
   const stages = progressStages(catalog, snapshot);
   // 要你去会话里做点什么的节点（等回复、你打断了、出错、等你处理）：说法与会话一致（ADR 040）。
   const attentionRecords = snapshot?.active && !stopping
@@ -314,6 +329,11 @@ export function RunView({ service, runId, onRunAgain, onOpenWorkflow, onOpenSess
     more: awaitingRecords.length - 1,
     activities: attentionRecords.map(({ activity }) => activity),
   };
+  const runWord = !snapshot?.run ? ""
+    : stopping ? "正在停止"
+    : interrupted ? "已中断"
+    : awaiting ? ACTIVITY_WORD[awaiting.activities[0]!]
+    : statusLabel(snapshot.run, catalog);
   const waitingItems = awaitingRecords.map((item) => {
     const label = byId.get(item.siteId)?.label ?? item.siteId;
     const peers = awaitingRecords.filter((other) => (byId.get(other.siteId)?.label ?? other.siteId) === label);
@@ -365,16 +385,18 @@ export function RunView({ service, runId, onRunAgain, onOpenWorkflow, onOpenSess
         <span className="workflow-run-action">
           {snapshot?.run && <ActionButton type="button" tone="secondary" size="compact" onClick={() => setShowSummary(!showSummary)} aria-pressed={showSummary} data-hint="这次运行的概况、各节点做了什么和产出文件">{showSummary ? "返回流程图" : "总结"}</ActionButton>}
           {snapshot?.active && <DangerButton className={dangerSize} onClick={() => setConfirmStop(true)} disabled={confirmStop || stopping}>停止</DangerButton>}
-          {snapshot?.run && !snapshot.active && snapshot.hasLease && <ActionButton type="button" tone="primary" size="compact" onClick={() => void run(() => service.recover(runId, "Desktop：确认服务进程退出后解除占用"))}>检查并解除占用</ActionButton>}
-          {snapshot?.run && !snapshot.active && !snapshot.hasLease && snapshot.run.status === "stopped" && withoutAuthorization.length === 0 && <ActionButton type="button" tone="primary" size="compact" disabled={busy} onClick={() => void run(() => service.resume(runId))}>继续运行</ActionButton>}
+          {snapshot?.unassigned && <span className="text-ink-mute">待关联项目</span>}
+          {snapshot?.run && !snapshot.unassigned && !snapshot.active && snapshot.hasLease && <ActionButton type="button" tone="primary" size="compact" onClick={() => void run(() => service.recover(runId, "Desktop：确认服务进程退出后解除占用"))}>检查并解除占用</ActionButton>}
+          {snapshot?.run && !snapshot.unassigned && !snapshot.active && !snapshot.hasLease && snapshot.run.status === "stopped" && withoutAuthorization.length === 0 && <ActionButton type="button" tone="primary" size="compact" disabled={busy || confirmAgent} onClick={() => void resume()}>继续运行</ActionButton>}
           <MoreMenu entries={[
-            ...(onRunAgain && summary?.workflowId ? [{ id: "again", label: "再次运行", onSelect: onRunAgain }] : []),
+            ...(onRunAgain && summary?.workflowId && !snapshot?.unassigned ? [{ id: "again", label: "再次运行", onSelect: onRunAgain }] : []),
             ...(onOpenWorkflow && summary?.workflowId ? [{ id: "workflow", label: "查看工作流", onSelect: () => onOpenWorkflow(summary.workflowId) }] : []),
             { id: "refresh", label: "刷新", onSelect: () => void reload() },
           ]} />
         </span>
       </div>
       {snapshot?.active && confirmStop && <InlineConfirm className="workflow-stop-confirm" label="确认停止" message="正在执行的节点会被中断，之后可以继续运行或处置。确定停止？" confirmLabel="停止" getReturnFocus={() => stopButton.current} onConfirm={() => { setConfirmStop(false); void run(() => service.stop(runId)); }} onCancel={() => setConfirmStop(false)} />}
+      {!snapshot?.active && confirmAgent && <InlineConfirm tone="neutral" label="确认 Agent" message="这次运行没有记下用的是哪个 Agent。用当前选中的 Agent 继续？如果当时用的是另一个，请先切换过去。" confirmLabel="继续运行" onConfirm={() => void resume(true)} onCancel={() => setConfirmAgent(false)} />}
       <div className="workflow-head-row workflow-run-meta">
         {snapshot?.run && <StatusWord state={runState} waiting={awaiting !== undefined} label={runWord} />}
         {stages.length > 0 && <span className="workflow-progress" aria-label={`阶段进度 ${stages.filter((s) => isSettled(s.state)).length}/${stages.length}`}>
@@ -444,7 +466,11 @@ export function RunView({ service, runId, onRunAgain, onOpenWorkflow, onOpenSess
       <div className="workflow-inspector-head">
         <b data-hint={node.label}>{node.label}</b>
         {node.kind !== "agent" && <Badge>{kindBadge(node.kind)}</Badge>}
-        <StatusWord state={state.state} waiting={needsYou(state.activity ?? null)} />
+        <StatusWord
+          state={state.state}
+          waiting={needsYou(state.activity ?? null)}
+          label={needsYou(state.activity ?? null) && state.activity ? ACTIVITY_WORD[state.activity] : undefined}
+        />
         {<IconButton iconSize="compact" type="button" className={iconButton} onClick={() => { setSelected(""); clearSelection(); }} aria-label="关闭节点详情"><XIcon className="ui-icon-14" /></IconButton>}
       </div>
       {(selectedRecords.length > 1 || (recordSession && onOpenSession)) && <div className="workflow-inspector-actions">
@@ -453,7 +479,7 @@ export function RunView({ service, runId, onRunAgain, onOpenWorkflow, onOpenSess
           {[...selectedRecords].reverse().map((item) => {
             const selected = item.ordinal === record?.ordinal;
             return (
-              <ActionButton
+              <ActionButton contentLayout="custom"
                 key={item.ordinal}
                 tone="ghost"
                 aria-pressed={selected}

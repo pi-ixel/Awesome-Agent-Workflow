@@ -1,6 +1,8 @@
+import { useFeedback } from "../../../../shared/ui/feedback.ts";
+import { useSlidingSelection } from "../../../../shared/ui/controls/useSlidingSelection.ts";
 import { IconButton } from "../../../../shared/ui/IconButton.tsx";
 import { NavigationRow } from "../../../../shared/ui/NavigationRow.tsx";
-import { focusVisibleRing } from "../../../../shared/ui/controls.tsx";
+import { ActionButton, keyboardFocusClass } from "../../../../shared/ui/controls.tsx";
 import type { PanelTab } from "../../layout/types.ts";
 import { emptyPanel } from "../../layout/rightPanelStore.ts";
 import type { PanelTabPresentation } from "../../types.ts";
@@ -49,11 +51,11 @@ import {
 
 /** 完整视图对话 tab（ZCode ConversationTab.tsx:17-38 类串，token 换 desktop）。 */
 const CONVERSATION_TAB_CLASS =
-  "group relative inline-flex! min-h-7 max-w-60 shrink-0 items-center justify-start gap-1.5 overflow-hidden whitespace-nowrap rounded-control! border px-1.5 pr-2 text-ui-base font-medium cursor-default border-transparent bg-transparent text-ink-subtle hover:text-ink hover:bg-hover data-active:bg-selected data-active:text-ink";
+  "group relative inline-flex! min-h-7 max-w-60 shrink-0 items-center justify-start gap-1.5 overflow-hidden whitespace-nowrap rounded-control! border px-1.5 pr-2 text-ui-base font-medium cursor-default border-transparent bg-transparent text-ink-subtle hover:text-ink hover:bg-hover data-active:bg-tab-selected data-active:text-ink";
 
 /** tab 触发器根类串（ZCode SidePaneTabTrigger.tsx:144-155，token 换 desktop）。 */
 const TAB_TRIGGER_CLASS =
-  `group relative inline-flex h-7 min-w-15 max-w-39 flex-[1_1_9.75rem] items-center justify-start gap-1 overflow-hidden whitespace-nowrap rounded-control border px-1.5 pr-2 text-ui-base font-medium transition-colors cursor-default border-transparent bg-transparent text-ink-subtle hover:text-ink hover:bg-hover data-active:bg-selected data-active:text-ink focus-visible:ring-inset ${focusVisibleRing}`;
+  `group relative inline-flex h-7 min-w-15 max-w-39 flex-[1_1_9.75rem] items-center justify-start gap-1 overflow-hidden whitespace-nowrap rounded-control border px-1.5 pr-2 text-ui-base font-medium cursor-default border-transparent bg-transparent text-ink-subtle hover:text-ink hover:bg-hover data-active:bg-tab-selected data-active:text-ink ${keyboardFocusClass}`;
 
 /** tab 标题行：向 × 区域 8px 渐隐防重叠（ZCode :240-247 原文）。 */
 const TAB_CONTENT_CLASS =
@@ -61,7 +63,7 @@ const TAB_CONTENT_CLASS =
 
 /** ×关闭钮（ZCode :164-184；基色 text-ink 对齐 ghost text-foreground 100%）。 */
 const TAB_CLOSE_CLASS =
-  `absolute right-1 top-1/2 flex -translate-y-1/2 items-center justify-center rounded-control text-ink transition-opacity hover:bg-hover hover:text-ink focus-visible:ring-inset ${focusVisibleRing}`;
+  `absolute right-1 top-1/2 flex -translate-y-1/2 items-center justify-center rounded-control text-ink transition-opacity hover:bg-hover hover:text-ink ${keyboardFocusClass}`;
 
 const EMPTY_MASK_EDGES = { left: false, right: false } as const;
 
@@ -123,6 +125,7 @@ function PanelTabTrigger({
   readonly suppressClickRef: RefObject<boolean>;
 }) {
   const workbenchLayout = useWorkbenchLayout();
+  const notify = useFeedback();
   const { menu, closing, open, dismiss } = useContextMenuState();
   const { title, tooltip, badge } = presentation;
   const activate = (): void => {
@@ -140,8 +143,14 @@ function PanelTabTrigger({
         aria-selected={active}
         tabIndex={active ? 0 : -1}
         data-side-pane-tab-id={tab.id}
+        data-selection-key={tab.id}
         data-active={active ? "" : undefined}
-        data-hint={tooltip ?? title}
+        data-hint={tab.temporary ? (tooltip ?? title) + " · 双击固定" : tooltip ?? title}
+        onDoubleClick={event => {
+          if (tab.temporary && event.button === 0 && !(event.target as Element).closest("button")) {
+            readRightPanel(workbenchLayout).pinTab?.(project,tab.id);
+          }
+        }}
         className={`${TAB_TRIGGER_CLASS}${
           isDragged ? " relative z-50 bg-selected! shadow-lg will-change-transform" : ""
         }${
@@ -186,7 +195,7 @@ function PanelTabTrigger({
           <span className="flex size-4 shrink-0 items-center justify-center">
             <PanelTabIcon presentation={presentation} />
           </span>
-          <span className="shrink-0 whitespace-nowrap">{title}</span>
+          <span className={`shrink-0 whitespace-nowrap${tab.temporary ? " italic" : ""}`}>{title}</span>
           {badge && (
             <span className="ml-0.5 shrink-0 rounded-pill border border-border bg-surface px-1 py-0 text-ui-xs leading-3 text-ink-subtle">
               {badge}
@@ -237,6 +246,7 @@ function PanelTabTrigger({
                 onSelect: () =>
                   readRightPanel(workbenchLayout).closeAll(project),
               },
+              ...(presentation.menuActions?.(project, notify) ?? []),
             ] satisfies ContextMenuEntry[]
           }
           placement={{ x: menu.x, y: menu.y, side: "bottom" }}
@@ -250,9 +260,10 @@ function PanelTabTrigger({
 
 export function PanelTabStrip({
   project,
+  visible,
 }: {
   readonly project: string;
-  /** 与 ProjectPanel 同参；aside hidden 时按钮本就不可交互，仅作 API 对齐。 */
+  /** 右栏隐藏时暂停选中底色动画。 */
   readonly visible: boolean;
 }) {
   const workbenchLayout = useWorkbenchLayout();
@@ -262,6 +273,9 @@ export function PanelTabStrip({
   );
   const tabs = panel?.tabs ?? emptyPanel.tabs;
   const fullView = panel?.open ? panel.fullView : undefined;
+  const isFullView = fullView !== undefined;
+  const fullViewToggleRef = useRef<HTMLButtonElement>(null);
+  const restoreToggleFocus = useRef(false);
   const viewportRef = useRef<HTMLDivElement | null>(null);
   const contentRef = useRef<HTMLDivElement | null>(null);
   const addTabRef = useRef<HTMLButtonElement | null>(null);
@@ -270,6 +284,19 @@ export function PanelTabStrip({
   const [maskEdges, setMaskEdges] = useState<{ left: boolean; right: boolean }>(
     EMPTY_MASK_EDGES,
   );
+
+  useLayoutEffect(() => {
+    if (!restoreToggleFocus.current) return;
+    restoreToggleFocus.current = false;
+    fullViewToggleRef.current?.focus({ preventScroll: true });
+  }, [isFullView]);
+
+  const toggleFullView = () => {
+    restoreToggleFocus.current = document.activeElement === fullViewToggleRef.current;
+    const store = readRightPanel(workbenchLayout);
+    if (isFullView) store.fullViewExit(project);
+    else store.fullViewOpen(project, "side-pane");
+  };
 
   useEffect(() => {
     const viewport = viewportRef.current;
@@ -281,41 +308,40 @@ export function PanelTabStrip({
       );
       return;
     }
+    let previousOverflow: boolean | undefined;
+    let previousEdges: { left: boolean; right: boolean } | undefined;
     const updateOverflowState = (): void => {
+      const viewportWidth = viewport.clientWidth;
       const maxScrollLeft = Math.max(
         0,
-        viewport.scrollWidth - viewport.clientWidth,
+        viewport.scrollWidth - viewportWidth,
       );
-      const addButton = viewport.parentElement?.querySelector<HTMLElement>(
-        "[data-side-pane-add-trigger]",
-      );
-      const addButtonWidth = addButton?.getBoundingClientRect().width ?? 0;
+      const addButton = addTabRef.current;
+      const scrollLeft = viewport.scrollLeft;
       const isOverflowing = resolveTabsOverflow({
         addButtonInside: Boolean(addButton && content.contains(addButton)),
-        addButtonWidth,
+        addButtonWidth: addButton?.getBoundingClientRect().width ?? 0,
         tabCount: tabs.length,
-        viewportWidth: viewport.clientWidth,
+        viewportWidth,
       });
-      setOverflowing(isOverflowing);
-      setMaskEdges((current) => {
-        const next = {
-          left: isOverflowing && viewport.scrollLeft > 1,
-          right: isOverflowing && viewport.scrollLeft < maxScrollLeft - 1,
-        };
-        if (current.left === next.left && current.right === next.right) {
-          return current;
-        }
-        return next;
-      });
+      const left = isOverflowing && scrollLeft > 1;
+      const right = isOverflowing && scrollLeft < maxScrollLeft - 1;
+      if (previousOverflow !== isOverflowing) {
+        previousOverflow = isOverflowing;
+        setOverflowing(isOverflowing);
+      }
+      if (previousEdges?.left !== left || previousEdges?.right !== right) {
+        previousEdges = { left, right };
+        setMaskEdges(previousEdges);
+      }
     };
     // RAF 去抖合并 resize 批次（ZCode :680-689）
     let rafId: number | null = null;
-    let latestCallback = updateOverflowState;
     const debouncedUpdate = (): void => {
       if (rafId !== null) return;
       rafId = requestAnimationFrame(() => {
         rafId = null;
-        latestCallback();
+        updateOverflowState();
       });
     };
     updateOverflowState();
@@ -330,10 +356,7 @@ export function PanelTabStrip({
         if (rafId !== null) cancelAnimationFrame(rafId);
       };
     }
-    const resizeObserver = new ResizeObserver(() => {
-      latestCallback = updateOverflowState;
-      debouncedUpdate();
-    });
+    const resizeObserver = new ResizeObserver(debouncedUpdate);
     resizeObserver.observe(viewport);
     resizeObserver.observe(content);
     window.addEventListener("resize", debouncedUpdate);
@@ -406,6 +429,7 @@ export function PanelTabStrip({
     dx: number;
     width: number;
   } | null>(null);
+  const selection = useSlidingSelection(panel?.active, project, visible && !tabDrag);
   const tabDragRef = useRef<{
     id: string;
     from: number;
@@ -518,7 +542,7 @@ export function PanelTabStrip({
       type="button"
       aria-label="新增标签"
       data-side-pane-add-trigger=""
-      className={`${GHOST_ICON_MD} focus-visible:ring-inset ${focusVisibleRing}`}
+      className={`${GHOST_ICON_MD} ${keyboardFocusClass}`}
       onClick={() => {
         const store = readRightPanel(workbenchLayout);
         if (fullView) store.fullViewPatch(project, { surface: "side-pane" });
@@ -586,7 +610,7 @@ export function PanelTabStrip({
             role="tablist"
             aria-label="内容标签"
             data-side-pane-tabs-content=""
-            className="flex w-full gap-1 py-2.5"
+            className="relative isolate flex w-full gap-1 py-2.5"
             onKeyDown={(event) => {
               const { target, key } = event;
               if (!(target instanceof HTMLElement) || !target.dataset.sidePaneTabId ||
@@ -613,6 +637,7 @@ export function PanelTabStrip({
               Array.from(triggers).find(trigger => trigger.dataset.sidePaneTabId === tab.id)?.focus();
             }}
           >
+            <span ref={selection} hidden aria-hidden="true" className="selection-slide bg-tab-selected" />
             {tabs.map((tab, index) => {
               const isDragged = tabDrag?.id === tab.id;
               let dragTransform: string | null = null;
@@ -660,25 +685,30 @@ export function PanelTabStrip({
             important 压过 ghost 的 hover:bg-hover）） */}
         <div className="ml-auto flex h-full shrink-0 items-center gap-1 px-2">
           {overflowing && plusButton}
-          <IconButton
-            type="button"
-            data-testid="full-view-toggle"
-            aria-label={fullView ? "退出完整视图" : "进入完整视图"}
-            aria-pressed={fullView !== undefined}
-            data-active={fullView !== undefined ? "true" : "false"}
-            className={GHOST_ICON_MD}
-            onClick={() => {
-              const store = readRightPanel(workbenchLayout);
-              if (fullView) store.fullViewExit(project);
-              else store.fullViewOpen(project, "side-pane");
-            }}
-          >
-            {fullView ? (
-              <Minimize2Icon className="ui-icon-16" />
-            ) : (
+          {isFullView ? (
+            <ActionButton
+              ref={fullViewToggleRef}
+              data-testid="full-view-toggle"
+              tone="secondary"
+              aria-pressed={true}
+              className="order-last min-h-7 shrink-0 whitespace-nowrap rounded-pill! px-2.5 text-ui-base"
+              leadingIcon={<Minimize2Icon className="ui-icon-16" />}
+              onClick={toggleFullView}
+            >
+              退出全屏视图
+            </ActionButton>
+          ) : (
+            <IconButton
+              ref={fullViewToggleRef}
+              data-testid="full-view-toggle"
+              aria-label="进入完整视图"
+              aria-pressed={false}
+              className={GHOST_ICON_MD}
+              onClick={toggleFullView}
+            >
               <Maximize2Icon className="ui-icon-16" />
-            )}
-          </IconButton>
+            </IconButton>
+          )}
           <IconButton
             type="button"
             aria-label="关闭右栏"

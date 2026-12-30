@@ -10,7 +10,8 @@
  *   发起页）；
  * - `projectExtension` 服务（ADR 037）：项目界面的通用扩展位——会话输入框的
  *   工作流斜杠命令、空会话的工作流入口、会话状态卡里的运行、节点会话顶部的
- *   回指条、项目树上的工作流按钮；`workflowUi` 只供插件内部用（通知打开运行）；
+ *   回指条、项目树上的工作流按钮；`workflowUi` 给通知打开运行，也让 Supervisor
+ *   把事情交给工作流做（ui/delegation.ts）；
  * - 工作区作用域：订阅 workbench 导航的 contextPath，把当前项目路径经
  *   `service.bindWorkspace` 绑定为引擎请求作用域（list/snapshot 的 cwd）；
  * - 侧栏会话分组：一次运行的节点会话收进一组（ADR 027）；
@@ -26,11 +27,14 @@ import type { WorkbenchContributions } from "../../workbench/types.ts";
 import type { WorkbenchService } from "../../workbench/service.ts";
 import type { PanelViewProps } from "../../workbench/types.ts";
 import { openRunFromNotification } from "../status/notifications.ts";
-import { errorLine } from "../status/errorText.ts";
-import { pathKey } from "../../../shared/panelPaths.ts";
+import { describeError, errorLine } from "../status/errorText.ts";
+import { pathKey, projectFolderPath } from "../../../shared/panelPaths.ts";
 import { WorkflowIcon } from "../../../shared/ui/icons.tsx";
-import type { ProjectActivities, ProjectExtension, ProjectQuickAction, ProjectService } from "../../project/service.ts";
+import hoverWorkflowIcon from "../../../shared/assets/activity-rail/workflow.webp";
+import type { ProjectActivities, ProjectActivity, ProjectExtension, ProjectQuickAction, ProjectService } from "../../project/service.ts";
+import { prepareProjectLauncher } from "../../project/service.ts";
 import type { WorkflowDraftEditor, WorkflowEntry, WorkflowFileTransfer,
+  RunSessionLink,
   RunSessionLinks,
   WorkflowEntryCommand,
   WorkflowProjectStatus,
@@ -43,6 +47,7 @@ import { WorkflowPanel } from "./WorkflowPanel.tsx";
 import { SplitStorageContext } from "./SplitPane.tsx";
 import { WorkflowSidebar } from "./WorkflowSidebar.tsx";
 import { WorkflowWorkspace } from "./WorkflowWorkspace.tsx";
+import { createWorkflowDelegation } from "./delegation.ts";
 import { createTemplateNavigation } from "./templateNavigation.ts";
 import { WorkflowSessionBanner } from "./WorkflowSessionBanner.tsx";
 import { AWAITING_CONFIRM_CHIP, BLOCKED_CHIP, STOPPING_CHIP, linkActivity, runSessionGroups } from "./sessionGroups.ts";
@@ -87,6 +92,81 @@ export function runBriefs(runs: readonly RunSessionLinks[], session?: SessionLoo
       };
     })
     .sort((a, b) => Number(b.waiting) - Number(a.waiting));
+}
+
+function ownNodeState(
+  latest: RunSessionLink["nodes"][number] | undefined,
+  active: boolean,
+): { word: string; tone: NonNullable<ProjectActivity["tone"]> } {
+  if (!latest) return { word: "未开始", tone: "wait" };
+  if (latest.status === "running") return active ? { word: "运行中", tone: "running" } : { word: "已中断", tone: "wait" };
+  if (latest.status === "failed") return { word: "失败", tone: "alert" };
+  if (latest.status === "skipped") return { word: "已跳过", tone: "done" };
+  return { word: "已完成", tone: "done" };
+}
+
+/** 这次运行里各步骤的状态色调序列（用于状态浮层的迷你流程图胶囊条）。 */
+function runStepTones(
+  run: RunSessionLinks,
+  session?: SessionLookup,
+): NonNullable<ProjectActivity["steps"]> {
+  const tones: NonNullable<ProjectActivity["tone"]>[] = [];
+  const stopping = run.active && run.stopping === true;
+  for (const link of run.links) {
+    const activity = stopping ? null : linkActivity(link, run.active, session);
+    const waiting = needsYou(activity);
+    const working = activity === "working";
+    for (let i = 0; i < link.nodes.length; i++) {
+      const node = link.nodes[i]!;
+      const isLatest = i === link.nodes.length - 1;
+      if (isLatest && activity) {
+        tones.push(stopping || activity === "interrupted" ? "wait" : waiting ? "alert" : working ? "running" : "wait");
+      } else {
+        tones.push(ownNodeState(node, run.active && !stopping).tone);
+      }
+    }
+  }
+  return tones;
+}
+
+/** 节点会话 → 右上角会话状态胶囊的活动描述（含已结束运行，方便回看与直达运行面板）。 */
+function sessionActivitiesOf(
+  runs: readonly RunSessionLinks[],
+  session?: SessionLookup,
+): Record<string, ProjectActivity> {
+  const bySession: Record<string, ProjectActivity> = {};
+  for (const run of runs) {
+    if (run.archived) continue;
+    const stopping = run.active && run.stopping === true;
+    const steps = runStepTones(run, session);
+    for (const link of run.links) {
+      if (link.sessionId in bySession) continue;
+      const latest = link.nodes[link.nodes.length - 1];
+      const activity = stopping ? null : linkActivity(link, run.active, session);
+      const waiting = needsYou(activity);
+      const working = activity === "working";
+      const own = activity ? null : ownNodeState(latest, run.active);
+      const word = stopping ? STOPPING_CHIP : activity ? ACTIVITY_WORD[activity] : own!.word;
+      const tone: NonNullable<ProjectActivity["tone"]> =
+        stopping || activity === "interrupted" ? "wait" : waiting ? "alert" : working ? "running" : own?.tone ?? "wait";
+      const stepName = latest
+        ? (latest.ordinal > 1 ? `${latest.label} · 第 ${latest.ordinal} 轮` : latest.label)
+        : (link.actorName || run.workflowName || "工作流");
+      bySession[link.sessionId] = {
+        id: run.runId,
+        title: stepName,
+        label: word,
+        attention: waiting || latest?.status === "failed",
+        tone,
+        ...(steps.length > 0 ? { steps } : {}),
+        detail: run.title || run.workflowName,
+        summary: `${stepName} · ${word}`,
+        openLabel: `查看工作流运行：${run.title}`,
+        sessionIds: [link.sessionId],
+      };
+    }
+  }
+  return bySession;
 }
 
 /**
@@ -144,6 +224,8 @@ export function createWorkflowWorkbench(
   editor?: WorkflowDraftEditor,
   /** 面板里分屏尺寸等界面偏好的存储（宿主存储）。 */
   layoutStorage?: { getItem(key: string): string | null; setItem(key: string, value: string): void },
+  /** 全局入口（启动器）打开本面板前，先把项目上下文准备好。 */
+  prepareGlobalOpen?: () => Promise<string | null>,
 ) {
   let disposed = false;
   const active = () => !disposed && workflow.isActive() && workbench.navigationGuard.isActive();
@@ -163,14 +245,17 @@ export function createWorkflowWorkbench(
 
   /** 节点会话 → 中央 SessionView：走 openSessionFromEntry（所属工作区即
    * 当前面板绑定的项目路径；会话未收养时如实静默——列表里没有条目）。 */
-  function openNodeSession(sessionId: string, projectPath?: string): void {
+  function openNodeSession(sessionId: string, projectPath?: string, runId?: string): void {
     if (!active()) return;
     const path = projectPath ?? workbench.navigation.getState().contextPath;
     if (!path) return;
     void (async () => {
       // 完整视图会盖住中间的会话：打开会话时退回普通布局，会话才看得见。
       workbench.panels.getState().fullViewExit(path);
-      await project.sessions.openSessionFromEntry(path, sessionId);
+      const agentId = runId ? workflow.runAgentId?.(runId) : undefined;
+      const agentKey = agentId ? workflow.sessionAgentKey?.(agentId) : undefined;
+      if (agentKey) await project.sessions.openSessionFromEntry(path, sessionId, agentKey);
+      else await project.sessions.openSessionFromEntry(path, sessionId);
     })().catch((error: unknown) => {
       workbench.showToast({ message: error instanceof Error ? error.message : String(error), variant: "warn" });
     });
@@ -180,7 +265,8 @@ export function createWorkflowWorkbench(
   function openResultFile(projectPath: string, path: string): void {
     if (!active()) return;
     const absolute = /^(?:[A-Za-z]:[\\/]|[\\/])/.test(path);
-    const target = absolute ? path : `${projectPath.replace(/[\\/]+$/, "")}/${path.replace(/^\.[\\/]/, "")}`;
+    const root = projectFolderPath(projectPath);
+    const target = absolute ? path : `${root.replace(/[\\/]+$/, "")}/${path.replace(/^\.[\\/]/, "")}`;
     workbench.openPath(projectPath, target).then((opened) => {
       if (!opened) workbench.showToast({ message: `无法打开 ${path}`, variant: "warn" });
     }).catch((cause: unknown) => {
@@ -235,21 +321,30 @@ export function createWorkflowWorkbench(
   };
   const publishStatus = () => {
     const { workspace, runs } = workflow.sessionLinks();
-    const briefs = runBriefs(runs, sessionLookup());
+    const lookup = sessionLookup();
+    const briefs = runBriefs(runs, lookup);
     const sessionsOf = new Map(runs.map((run) => [run.runId, run.links.map((link) => link.sessionId)]));
+    const stepsOf = new Map(runs.map((run) => [run.runId, runStepTones(run, lookup)]));
+    const bySession = sessionActivitiesOf(runs, lookup);
     status.setState({ workspacePath: workspace, runs: briefs }, true);
     activities.setState({
       workspacePath: workspace,
-      items: briefs.map((run) => ({
-        id: run.runId,
-        title: run.title,
-        label: run.label,
-        attention: run.waiting,
-        detail: `${run.workflowName}${run.step ? ` · ${run.step}` : ""}`,
-        summary: `${run.title} · ${run.label}${run.step ? ` · ${run.step}` : ""}`,
-        openLabel: `查看工作流运行：${run.title}`,
-        sessionIds: sessionsOf.get(run.runId) ?? [],
-      })),
+      items: briefs.map((run) => {
+        const steps = stepsOf.get(run.runId);
+        return {
+          id: run.runId,
+          title: run.title,
+          label: run.label,
+          attention: run.waiting,
+          tone: run.waiting ? "alert" : "running",
+          ...(steps && steps.length > 0 ? { steps } : {}),
+          detail: `${run.workflowName}${run.step ? ` · ${run.step}` : ""}`,
+          summary: `${run.title} · ${run.label}${run.step ? ` · ${run.step}` : ""}`,
+          openLabel: `查看工作流运行：${run.title}`,
+          sessionIds: sessionsOf.get(run.runId) ?? [],
+        };
+      }),
+      ...(Object.keys(bySession).length > 0 ? { bySession } : {}),
     }, true);
     const lead = briefs[0];
     quickAction.setState(
@@ -265,7 +360,7 @@ export function createWorkflowWorkbench(
   const startFromSession = (workflowId: string, entry: WorkflowEntry): NonNullable<WorkflowEntryCommand["submit"]> =>
     async ({ session, text }) => {
       if (!active()) throw new Error("工作流服务还没准备好");
-      const request = { workflowId, entry: entry.id, ...entryInputsOf(entry, text), entrySession: session.sessionId };
+      const request = { workflowId, entry: entry.id, ...entryInputsOf(entry, text), entrySession: session.sessionId, workspacePath: session.workspacePath, entryAgentKey: session.agentKey };
       const report = await workflow.preflight(request).catch((cause: unknown) => { throw new Error(errorLine(cause)); });
       const failed = report.items.find((item) => item.status === "fail");
       if (failed) throw new Error(`没能开始：${failed.label}，${errorLine(failed.message)}${failed.hint ? `。${failed.hint}` : ""}`);
@@ -321,7 +416,7 @@ export function createWorkflowWorkbench(
           if (event.type === "session-task-sent") {
             const target = typeof event.sessionId === "string" ? event.sessionId : sessionId;
             finish(() => {
-              if (target !== sessionId) openNodeSession(target, projectPath);
+              if (target !== sessionId) openNodeSession(target, projectPath, runId);
               resolve();
             });
           } else if (event.type === "run-error") {
@@ -335,6 +430,12 @@ export function createWorkflowWorkbench(
     };
   }
 
+  const delegation = createWorkflowDelegation({
+    workflow,
+    sessionLookup,
+    openRun: (path, runId) => openRunFromNotification(workbench, openRun, path, runId),
+    openSession: (path, sessionId, runId) => openNodeSession(sessionId, path, runId),
+  });
   let entriesSeq = 0;
   const loadEntries = () => {
     const seq = ++entriesSeq;
@@ -342,6 +443,7 @@ export function createWorkflowWorkbench(
       .then((list) => {
         if (disposed || seq !== entriesSeq) return;
         entries.setState(entryCommands(list, startFromSession), true);
+        delegation.setLibrary(list);
       })
       .catch(() => {});
   };
@@ -349,6 +451,7 @@ export function createWorkflowWorkbench(
     status,
     entries,
     openRun,
+    delegate: delegation.delegate,
     SessionBanner: function SessionBanner({ project: projectPath, sessionId }) {
       return <WorkflowSessionBanner
         service={workflow}
@@ -365,6 +468,7 @@ export function createWorkflowWorkbench(
     label: "工作流",
     order: 10,
     Icon: WorkflowIcon,
+    hoverIconSrc: hoverWorkflowIcon,
     View: function WorkflowSidebarView() {
       return <WorkflowSidebar service={workflow} navigation={templates} canCompose={editor !== undefined} />;
     },
@@ -384,6 +488,7 @@ export function createWorkflowWorkbench(
       searchHint: "aaw workflow",
       Icon: WorkflowIcon,
       open: (projectPath) => show(projectPath),
+      prepareGlobalOpen,
     },
     View: function WorkflowPanelView({ visible, project: projectPath }: PanelViewProps) {
       return (
@@ -398,7 +503,7 @@ export function createWorkflowWorkbench(
               target,
               runId,
             )}
-            onOpenSession={openNodeSession}
+            onOpenSession={(sessionId, runId) => openNodeSession(sessionId, projectPath, runId)}
             onOpenFile={(path) => openResultFile(projectPath, path)}
             onOpenWorkflow={openWorkflow}
             onRunAgain={(runId) => runAgain(projectPath, runId)}
@@ -438,7 +543,8 @@ export function createWorkflowWorkbench(
 
 /**
  * 切换 Agent 的闸（ADR 037）：节点会话与普通会话同池，切换前先停下进行中的
- * 运行（运行中或停在确认关卡，不含已归档）。
+ * 运行（运行中或停在确认关卡，不含已归档）。引擎已不在执行的运行（停在关卡后
+ * 应用重启过）不占会话，也停不了，不算在内。
  */
 export function workflowSwitchGuard(workflow: Pick<WorkflowService, "runsAcrossProjects" | "stop">): AgentSwitchGuard {
   return {
@@ -447,7 +553,7 @@ export function workflowSwitchGuard(workflow: Pick<WorkflowService, "runsAcrossP
         .runsAcrossProjects()
         .then((runs) =>
           runs
-            .filter((run) => run.archivedAt == null && (run.status === "running" || run.status === "waiting"))
+            .filter((run) => run.archivedAt == null && run.active !== false && (run.status === "running" || run.status === "waiting"))
             .map((run) => ({ id: run.runId, title: run.title })),
         ),
     describe: (work) => {
@@ -455,8 +561,22 @@ export function workflowSwitchGuard(workflow: Pick<WorkflowService, "runsAcrossP
       const titles = names.length <= 3 ? names.join("、") : `${names.slice(0, 3).join("、")} 等`;
       return `有 ${work.length} 个工作流正在运行（${titles}），切换会先停止它们；之后可在工作流面板重跑。`;
     },
-    stopAll: (work) => Promise.all(work.map((item) => workflow.stop(item.id))).then(() => undefined),
+    stopAll: async (work) => {
+      // 引擎说「没有在跑」就是已经停了，切换照常进行；其余失败说人话。
+      const results = await Promise.allSettled(work.map((item) => workflow.stop(item.id)));
+      const failure = results.find(
+        (result): result is PromiseRejectedResult =>
+          result.status === "rejected" && describeError(result.reason).code !== "RUN_NOT_ACTIVE",
+      );
+      if (failure) throw new Error(errorLine(failure.reason));
+    },
   };
+}
+
+/** 中间显示的是会话，而不是 Supervisor、看板这类占满中间的页面：人在别的页面时不把人拉走。 */
+export function isSessionInView(workbench: Pick<WorkbenchService, "navigation" | "getSnapshot">): boolean {
+  const { sidebarId } = workbench.navigation.getState();
+  return !workbench.getSnapshot().sidebar.some((entry) => entry.id === sidebarId && entry.WorkArea);
 }
 
 export const name = "workflow-workbench";
@@ -480,7 +600,7 @@ export function apply(ctx: Context): void {
       const [path] = await host.dialogs.pickFiles("选择要导入的工作流文件");
       return path ? host.archives.readTextFile(path) : null;
     },
-  }, draftEditor, host.storage);
+  }, draftEditor, host.storage, () => prepareProjectLauncher(project, workbench, host, true));
   ctx.effect(() => () => ui.dispose(), "workflow:resources");
   ctx.effect(() => {
     // 工作区作用域：只在当前项目路径真的变化时重绑引擎请求作用域（run
@@ -491,7 +611,6 @@ export function apply(ctx: Context): void {
       const next = workbench.navigation.getState().contextPath;
       if (next === boundPath) return;
       boundPath = next;
-      unbind();
       unbind = workflow.bindWorkspace(next);
     });
     return () => {
@@ -503,7 +622,7 @@ export function apply(ctx: Context): void {
   ctx.effect(() => workbench.register("sidebar", ui.sidebar));
   ctx.effect(() => {
     // 侧栏会话分组与会话区状态：运行列表刷新（含引擎事件触发的刷新）后整体重发；
-    // 切项目时清掉旧项目的分组。工作流库变化时重读斜杠命令。
+    // 切项目时继续使用各项目已确认的分组。工作流库变化时重读斜杠命令。
     // 其他项目的节点会话同样分组：打开运行时先切到那个项目。
     const publisher = project.sessions.registerSessionGroups();
     const archiveRun = (runId: string, path?: string) => {
@@ -511,21 +630,33 @@ export function apply(ctx: Context): void {
         workbench.showToast({ message: `归档失败：${errorLine(cause)}`, variant: "warn" });
       });
     };
-    let published = new Set<string>();
-    const publish = () => {
+    let published = new Map<string, { path: string; runs: ReturnType<WorkflowService["sessionLinks"]>["runs"] }>();
+    const publish = (refreshActivity = false) => {
       const { workspace, runs } = workflow.sessionLinks();
-      const next = new Set<string>();
-      if (workspace !== null) {
-        publisher.publish(workspace, runSessionGroups(runs, (runId) => ui.openRun(workspace, runId), (sessionId) => ui.openNodeSession(sessionId, workspace), (runId) => archiveRun(runId), ui.sessionLookup()));
-        next.add(workspace);
-      }
+      const next = new Map<string, { path: string; runs: typeof runs }>();
+      const publishProject = (path: string, projectRuns: typeof runs) => {
+        const key = pathKey(path);
+        next.set(key, { path, runs: projectRuns });
+        if (!refreshActivity && published.get(key)?.runs === projectRuns) return;
+        publisher.publish(path, runSessionGroups(
+          projectRuns,
+          (runId) => {
+            if (pathKey(workbench.navigation.getState().contextPath ?? "") === key)
+              ui.openRun(path, runId);
+            else
+              openRunFromNotification(workbench, ui.openRun, path, runId);
+          },
+          (sessionId, runId) => ui.openNodeSession(sessionId, path, runId),
+          (runId) => archiveRun(runId, path),
+          ui.sessionLookup(),
+        ));
+      };
+      if (workspace !== null) publishProject(workspace, runs);
       for (const other of workflow.otherSessionLinks()) {
         if (workspace !== null && pathKey(other.project) === pathKey(workspace)) continue;
-        const path = other.project;
-        publisher.publish(path, runSessionGroups(other.runs, (runId) => openRunFromNotification(workbench, ui.openRun, path, runId), (sessionId) => ui.openNodeSession(sessionId, path), (runId) => archiveRun(runId, path), ui.sessionLookup()));
-        next.add(path);
+        publishProject(other.project, other.runs);
       }
-      for (const path of published) if (!next.has(path)) publisher.publish(path, []);
+      for (const [key, { path }] of published) if (!next.has(key)) publisher.publish(path, []);
       published = next;
       ui.publishStatus();
     };
@@ -534,9 +665,22 @@ export function apply(ctx: Context): void {
     const unsubscribe = workflow.subscribe((event) => {
       if (event.type === "runs-changed") publish();
       else if (event.type === "library-changed") ui.loadEntries();
+      else if (event.type === "session-task-sent") {
+        // 用户当前正在看同一次工作流运行里的前序步骤会话时，自动跟随切到新推进的活跃步骤。
+        const nextSessionId = typeof event.sessionId === "string" ? event.sessionId : "";
+        const runId = typeof event.runId === "string" ? event.runId : "";
+        if (!nextSessionId || !runId || !isSessionInView(workbench)) return;
+        const activeSessionId = project.conversation.foreground.session.getState().activeSessionId;
+        if (!activeSessionId || activeSessionId === nextSessionId) return;
+        const { workspace, runs } = workflow.sessionLinks();
+        const run = runs.find((item) => item.runId === runId);
+        if (workspace && run && run.links.some((link) => link.sessionId === activeSessionId)) {
+          ui.openNodeSession(nextSessionId, workspace, runId);
+        }
+      }
     });
     // 会话状态一变（工作中、你打断了、出错……）就按同一份重发（ADR 040）。
-    const unsubscribeSessions = workflow.sessionActivity?.subscribe(() => publish()) ?? (() => {});
+    const unsubscribeSessions = workflow.sessionActivity?.subscribe(() => publish(true)) ?? (() => {});
     return () => {
       unsubscribe();
       unsubscribeSessions();

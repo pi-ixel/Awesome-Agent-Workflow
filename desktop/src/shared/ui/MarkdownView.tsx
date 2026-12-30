@@ -1,4 +1,11 @@
+import { FileDisplayIcon } from "./file-icons/fileDisplay.tsx";
+import { resolveIconName } from "./file-icons/fileDisplayHelpers.ts";
+import { useHintImage, type ReadHintImage } from "./controls/hintImage.ts";
+import { ReferenceLink, referenceClass } from "./ReferenceLink.tsx";
 import { TextLink } from "./TextLink.tsx";
+import { copyText } from "./clipboard.ts";
+import { ContextMenu } from "./ContextMenu.tsx";
+import { remarkWebReferences } from "./markdown/webLinks.ts";
 /**
  * Markdown 渲染(移植 ZCode 的管线形态):streamdown 流式 markdown 组件
  * + 官方插件族(@streamdown/cjk 中日韩排版、code shiki 双主题高亮、math
@@ -23,10 +30,13 @@ import {
   cloneElement,
   Component,
   createContext,
+  Fragment,
   isValidElement,
   memo,
+  useCallback,
   useContext,
   useEffect,
+  useId,
   useMemo,
   useRef,
   useState,
@@ -34,10 +44,13 @@ import {
   type ReactNode,
   type ContextType,
 } from "react";
-import type { Components } from "streamdown";
+import type { Element } from "hast";
+import type { BlockProps, Components } from "streamdown";
 import {
+  Block,
   defaultRehypePlugins,
   defaultRemarkPlugins,
+  parseMarkdownIntoBlocks,
   Streamdown,
   useIsCodeFenceIncomplete,
 } from "streamdown";
@@ -48,25 +61,51 @@ import remarkCjkFriendlyGfmStrikethrough from "remark-cjk-friendly-gfm-strikethr
 import type { Logger } from "../logging/logger.ts";
 import { LoggerContext, useLogger } from "../logging/react.ts";
 import { MarkdownAppearance } from "./markdown/theme.ts";
+import { MarkdownSystemBrowser } from "./markdown/systemBrowser.ts";
 import {
   isAbsolutePath,
+  pathKey,
   resolveFileReference,
-  resolveRelativeFileReference,
+  workspaceTargetPath,
   type FileReference,
 } from "../panelPaths.ts";
-import { FileIcon } from "./icons.tsx";
+import { basenameOf } from "../workspaceText.ts";
+import {
+  CircleHelpIcon,
+  FolderGlyph,
+  TriangleAlertIcon,
+} from "./icons.tsx";
+import { Checkbox } from "./controls.tsx";
+import { IconButton } from "./IconButton.tsx";
+import { useFeedback } from "./feedback.ts";
+import {
+  rehypeReadingMarkup,
+  scrollToMarkdownHeading,
+} from "./markdown/readingMarkup.ts";
+import "./markdown/reading.css";
 import { CodeBlock } from "./markdown/CodeBlock.tsx";
-import { deferredCodePlugin } from "./markdown/deferredCodePlugin.ts";
+import {
+  findMarkdownCodeRenderer,
+  MarkdownCodeRenderers,
+  type MarkdownCodeRenderer,
+} from "./markdown/codeRenderers.ts";
+import { shouldRenderMermaidCodeBlock } from "./markdown/mermaidLanguage.ts";
 import {
   MarkdownImage,
   MarkdownImageParagraph,
   normalizeConsecutiveMarkdownImageBlocks,
 } from "./markdown/MarkdownImage.tsx";
 import { MarkdownTable } from "./markdown/MarkdownTable.tsx";
+import {
+  bareReplyFileTargetPrefix,
+  decodeReplyTarget,
+  linkReplyFileTargets,
+  replyFileTargetPrefix,
+  resolveReplyFile,
+} from "./markdown/replyFileTargets.ts";
+import { observeOnceVisible } from "./markdown/visibleReference.ts";
 
 
-// 视口门控的 shiki 插件(会话首载只高亮首屏可见块,滚动到才补高亮)
-const codePlugin = deferredCodePlugin;
 const mathPlugin = createMathPlugin({ singleDollarTextMath: true });
 
 // ------------------------------------------------- 单美元公式启发式(移植)
@@ -151,6 +190,21 @@ function normalizeSingleDollarMathInText(text: string): string {
   if (!text.includes("$")) {
     return text;
   }
+  // 网址里的美元符号属于原始参数，不能补上公式转义符。
+  if (text.includes("://")) {
+    let cursor = 0;
+    let result = "";
+    for (const match of text.matchAll(/https?:\/\/[^\s<>`]+/giu)) {
+      result += normalizeDollarSegment(text.slice(cursor, match.index), true) + match[0];
+      cursor = match.index + match[0].length;
+    }
+    return result + normalizeDollarSegment(text.slice(cursor));
+  }
+  return normalizeDollarSegment(text);
+}
+
+function normalizeDollarSegment(text: string, beforeUrl = false): string {
+  if (!text.includes("$")) return text;
   let output = "";
   for (let index = 0; index < text.length; index++) {
     if (!isSingleDollarDelimiter(text, index)) {
@@ -159,7 +213,8 @@ function normalizeSingleDollarMathInText(text: string): string {
     }
     const closingIndex = findClosingSingleDollarDelimiter(text, index + 1);
     if (closingIndex === -1) {
-      output += text[index];
+      // 不让未闭合的价格符号和后面网址中的美元符号配成公式。
+      output += beforeUrl ? "\\$" : text[index];
       continue;
     }
     const content = text.slice(index + 1, closingIndex);
@@ -207,8 +262,13 @@ function normalizeSingleDollarMathOutsideInlineCode(line: string): string {
 
 /** 围栏外的伪 `$...$` 转义,真 LaTeX 才放行给 KaTeX。 */
 function normalizeMessageSingleDollarMath(markdown: string): string {
-  if (!markdown.includes("$")) {
-    return markdown;
+  if (!markdown.includes("$")) return markdown;
+  // 仅网址带有美元符号时，无需逐行扫描代码围栏、公式再重建整条消息。
+  if (markdown.includes("://")) {
+    const parts = /https?:\/\/[^\s<>\x60]+|\$/gi;
+    let part = parts.exec(markdown);
+    while (part && part[0] !== "$") part = parts.exec(markdown);
+    if (!part) return markdown;
   }
   let output = "";
   let cursor = 0;
@@ -278,6 +338,7 @@ const markdownRemarkPlugins: PluggableList = Object.entries(
 ).map(([name, plugin]) =>
   name === "gfm" ? disableSingleTilde(plugin) : plugin,
 );
+markdownRemarkPlugins.push(remarkWebReferences);
 
 // CJK 删除线扩展(singleTilde 缺省 true)随 cjk 插件的 remarkPluginsAfter
 // 注入,须重建 cjk 插件对象替换该条目。
@@ -299,7 +360,6 @@ const markdownCjkPlugin: typeof cjk = {
 // 块级 mermaid 由 pre → CodeBlock 拦截后自渲染
 const streamdownPlugins = {
   cjk: markdownCjkPlugin,
-  code: codePlugin,
   math: mathPlugin,
 };
 
@@ -345,6 +405,7 @@ function parseFileUrlTargetPath(href: string): string | null {
  * 带扩展名的裸相对路径。锚点、外链 scheme(https:、mailto:)不动。
  */
 function shouldRewriteMarkdownFileTarget(href: string): boolean {
+  if (/^https?:\/\//i.test(href)) return false;
   const path = decodeMarkdownHref(href);
   if (fileUrlProtocolPattern.test(path)) {
     return parseFileUrlTargetPath(path) !== null;
@@ -417,28 +478,11 @@ function rewriteLocalFileTargetsRehypePlugin() {
 const markdownRehypePlugins: PluggableList = [
   rewriteLocalFileTargetsRehypePlugin,
   ...Object.values(defaultRehypePlugins),
+  rehypeReadingMarkup,
 ];
 
 // URL 安全层会归一化点段。先保留原相对目标，避免把越界路径误读为项目内同名文件。
-const relativeTargetPrefix = "/__aaw_reply_file__/";
-function preserveReplyFileTargets() {
-  return (tree: HastElementLike) => {
-    const visit = (node: HastElementLike): void => {
-      const properties = node.properties;
-      const href = node.tagName === "a" ? properties?.href : undefined;
-      if (properties && typeof href === "string" && href && !href.startsWith("#")) {
-        const decoded = decodeMarkdownHref(href);
-        if (!isAbsolutePath(decoded) &&
-            (!urlSchemePattern.test(decoded) || /\.[\w-]+:\d+(?::\d+)?$/.test(decoded))) {
-          properties.href = relativeTargetPrefix + encodeURIComponent(href);
-        }
-      }
-      node.children?.forEach(visit);
-    };
-    visit(tree);
-  };
-}
-const replyRehypePlugins: PluggableList = [preserveReplyFileTargets, ...markdownRehypePlugins];
+const replyRehypePlugins: PluggableList = [linkReplyFileTargets, ...markdownRehypePlugins];
 
 /**
  * harden/URL 归一后的 href 还原:盘符形态(/D:/x)剥前导 / 保住大小写;
@@ -485,53 +529,170 @@ function isExternalWebHref(href: string): boolean {
 const BlockCodeContext = createContext(false);
 const LinkLabelContext = createContext(false);
 interface ReplyFiles {
+  readonly preview?: ReadHintImage;
+  readonly canOpenUrl?: (url: string) => boolean;
   readonly root?: string;
-  readonly verify?: (root: string, path: string) => Promise<string | null>;
-  readonly open?: (path: string, line?: number) => void;
+  readonly verify?: (
+    root: string,
+    path: string,
+    signal: AbortSignal,
+  ) => Promise<{ path: string; kind: "file" | "directory" | "url" } | null>;
+  readonly open?: (path: string, line?: number, anchor?: HTMLElement) => void | Promise<void>;
 }
-const ReplyFilesContext = createContext<ReplyFiles | undefined>(undefined);
+type FileCheck = ReturnType<NonNullable<ReplyFiles["verify"]>>;
 
-function VerifiedReplyFile({ reference, children }: {
+function createReplyChecks(files: ReplyFiles | undefined) {
+  if (!files?.verify || !files.open) return undefined;
+  const verify = files.verify;
+  const results = new Map<string, FileCheck>();
+  let controller: AbortController | undefined;
+  return {
+    root: files.root,
+    open: files.open,
+    preview: files.preview,
+    check(path: string) {
+      controller ??= new AbortController();
+      const key = pathKey(workspaceTargetPath(files.root ?? "", path) ?? path);
+      let result = results.get(key);
+      if (!result) {
+        result = verify(files.root ?? "", path, controller.signal).catch(() => null);
+        results.set(key, result);
+      }
+      return result;
+    },
+    dispose() {
+      controller?.abort();
+      controller = undefined;
+      results.clear();
+    },
+  };
+}
+
+const ReplyFilesContext = createContext<ReturnType<typeof createReplyChecks>>(undefined);
+const ReplyStreamEnd = createContext(Number.POSITIVE_INFINITY);
+const IsStreamingTail = createContext(false);
+
+const ReplyMarkdownBlock = memo(function ReplyMarkdownBlock(props: BlockProps) {
+  const checks = useContext(ReplyFilesContext);
+  const openBlock = useContext(ReplyStreamEnd);
+  const isComplete = !props.isIncomplete && props.index < openBlock;
+  return (
+    <ReplyFilesContext.Provider value={isComplete ? checks : undefined}>
+      <IsStreamingTail.Provider value={props.index >= openBlock}>
+        <Block {...props} />
+      </IsStreamingTail.Provider>
+    </ReplyFilesContext.Provider>
+  );
+});
+
+/** 正文里写成 [[名称]] 的，认出来是什么就显示成能点开的引用，样子和文件一样。 */
+export interface MarkdownReference {
+  readonly icon: ReactNode;
+  readonly hint?: string;
+  readonly open: () => void;
+}
+export const MarkdownReferences = createContext<
+  ((name: string) => MarkdownReference | undefined) | null
+>(null);
+
+const namePrefix = "#aaw-name-";
+/** 代码里的方括号不动。 */
+const linkNames = (text: string) =>
+  text.replace(
+    /(```[\s\S]*?(?:```|$)|`[^`\n]*`)|\[\[([^[\]\n]{1,60})\]\]/g,
+    (whole, code: string | undefined, name: string) =>
+      code === undefined
+        ? `[${name}](${namePrefix}${encodeURIComponent(name.trim())})`
+        : whole,
+  );
+
+function NamedReference({ name }: { readonly name: string }) {
+  const found = useContext(MarkdownReferences)?.(name);
+  return found ? (
+    <ReferenceLink icon={found.icon} hint={found.hint} onClick={found.open}>
+      {name}
+    </ReferenceLink>
+  ) : (
+    name
+  );
+}
+
+
+function fileLabel(text: string) {
+  const suffix = /\.[a-z0-9]{1,12}(?:(?::\d+){1,2}|#L\d+(?:-L?\d+)?)?$/i.exec(text);
+  if (!suffix || !suffix.index) return text;
+  return (
+    <>
+      <span className="truncate">{text.slice(0, suffix.index)}</span>
+      <span className="shrink-0">{suffix[0]}</span>
+    </>
+  );
+}
+
+function VerifiedReplyFile({
+  reference,
+  children,
+  fileName,
+  isCode = false,
+  inTextBlock = false,
+}: {
   readonly reference: FileReference;
   readonly children: ReactNode;
+  readonly fileName?: string;
+  readonly isCode?: boolean;
+  readonly inTextBlock?: boolean;
 }) {
-  const { root, verify, open } = useContext(ReplyFilesContext) ?? {};
-  const path = reference.path;
-  const lookup = useMemo(() =>
-    root && verify && open ? { root, verify, open, path } : null,
-  [root, verify, open, path]);
-  const [available, setAvailable] = useState<typeof lookup>(null);
-  const active = useRef<AbortController | null>(null);
+  const checks = useContext(ReplyFilesContext);
+  const { path } = reference;
+  const node = useRef<HTMLSpanElement>(null);
+  const lookup = useMemo(() => checks ? { checks, path } : null, [checks, path]);
+  const [available, setAvailable] = useState<{ lookup: typeof lookup; target: Awaited<FileCheck> } | null>(null);
   useEffect(() => {
-    if (!lookup) return;
-    const controller = new AbortController();
-    active.current = controller;
-    void lookup.verify(lookup.root, lookup.path).then((file) => {
-      if (!controller.signal.aborted) setAvailable(file ? lookup : null);
-    }).catch(() => {});
-    return () => controller.abort();
+    if (!lookup || !node.current) return;
+    let active = true;
+    const stop = observeOnceVisible(node.current, () => {
+      void lookup.checks.check(lookup.path).then((target) => {
+        if (active) setAvailable(target ? { lookup, target } : null);
+      });
+    });
+    return () => {
+      active = false;
+      stop();
+    };
   }, [lookup]);
-  if (!lookup || available !== lookup) return <>{children}</>;
+  const target = available?.lookup === lookup ? available?.target : null;
+  const hintImageRef = useHintImage(target?.kind === "file" ? target.path : undefined, checks?.preview);
+  if (!lookup) return <>{children}</>;
   return (
-    <TextLink
-      type="button"
-      className="inline-flex max-w-full items-baseline gap-1 wrap-anywhere align-baseline"
-      data-hint={path}
-      onClick={() => {
-        const request = active.current;
-        if (!request || request.signal.aborted) return;
-        void lookup.verify(lookup.root, path).then((file) => {
-          if (request.signal.aborted) return;
-          if (file) lookup.open(file, reference.line);
-          else setAvailable(null);
-        }).catch(() => {
-          if (!request.signal.aborted) setAvailable(null);
-        });
-      }}
-    >
-      <FileIcon className="ui-icon-16 shrink-0 self-center" />
-      <span className="min-w-0 self-baseline">{children}</span>
-    </TextLink>
+    <span ref={node}>
+      {available?.lookup !== lookup ? children : (
+        <TextLink
+          type="button"
+          className={inTextBlock ? "[white-space:inherit]" : referenceClass}
+          aria-label={fileName}
+          ref={hintImageRef}
+          data-hint={path}
+          onClick={(event) => {
+            void Promise.resolve(lookup.checks.open(path, reference.line, event.currentTarget)).catch(() => {
+              setAvailable((current) => current?.lookup === lookup ? null : current);
+            });
+          }}
+        >
+          {inTextBlock ? children : (
+            <>
+              {target?.kind === "directory" ? (
+                <FolderGlyph isExpanded={false} className="ui-icon-16 shrink-0 self-center" />
+              ) : (
+                <FileDisplayIcon name={resolveIconName(reference.path)} className="ui-icon-16 shrink-0 self-center" />
+              )}
+              <span className="min-w-0 truncate">
+                {fileName === undefined ? children : isCode ? <code>{fileLabel(fileName)}</code> : fileLabel(fileName)}
+              </span>
+            </>
+          )}
+        </TextLink>
+      )}
+    </span>
   );
 }
 
@@ -575,6 +736,37 @@ function inspectCodeChildren(children: ReactNode): {
   return { language, text };
 }
 
+const nonPathCharacters = /[\p{Cc}`|<>*?]/u;
+const standaloneRelativePath =
+  /^(?:\.\.?[/\\]|[^\s:/\\]+[/\\]|[\p{L}\p{N}_.][\p{L}\p{N}_.%#:-]*$)/u;
+
+function renderTextBlockReferences(text: string, root?: string): ReactNode {
+  return text.split("\n").map((line, index) => {
+    const newline = index === 0 ? "" : "\n";
+    const target = line.trim();
+    if (!target || nonPathCharacters.test(target) || /\s-[\w-]/.test(target))
+      return newline + line;
+    const reference = isAbsolutePath(target) || fileUrlProtocolPattern.test(target) ||
+      standaloneRelativePath.test(target)
+      ? resolveReplyFile(target.replaceAll("%", "%25"), root)
+      : null;
+    if (!reference) return newline + line;
+    return (
+      <Fragment key={index}>
+        {newline}
+        {line.slice(0, line.length - line.trimStart().length)}
+        <VerifiedReplyFile
+          reference={reference}
+          inTextBlock
+        >
+          {target}
+        </VerifiedReplyFile>
+        {line.slice(line.trimEnd().length)}
+      </Fragment>
+    );
+  });
+}
+
 /**
  * 行内/块级 code 双态渲染:BlockCodeContext 为真(pre → CodeBlock 拦截链内)
  * 即块级,继承正文色;否则行内药丸。
@@ -590,27 +782,44 @@ function MarkdownCode({
   const isLinkLabel = useContext(LinkLabelContext);
   const files = useContext(ReplyFilesContext);
   if (isBlock) {
+    const language = (languageClassNamePattern.exec(className ?? "")?.[1] ?? "").toLowerCase();
+    const text = files?.open && (language === "" || language === "text")
+      ? inspectCodeChildren(children).text
+      : "";
     return (
       <code className={`font-mono text-ui-base text-ink ${className ?? ""}`}>
-        {children}
+        {text && !shouldRenderMermaidCodeBlock(language, text)
+          ? renderTextBlockReferences(text, files?.root)
+          : children}
       </code>
     );
   }
+  const codeClassName = `markdown-inline-code mx-0.5 rounded-control bg-inline-code px-1.5 py-0.5 font-mono text-ui-sm ${className ?? ""}`;
   const code = (
-    <code
-      className={`mx-0.5 rounded-control bg-raised px-1.5 py-0.5 font-mono text-ui-sm ${className ?? ""}`}
-      {...props}
-    >
+    <code className={codeClassName} {...props}>
       {children}
     </code>
   );
-  const text = !isLinkLabel && files?.root ? inspectCodeChildren(children).text : "";
+  const text = !isLinkLabel && files
+    ? inspectCodeChildren(children).text
+    : "";
+  const absolute = isAbsolutePath(text.trim()) || fileUrlProtocolPattern.test(text.trim());
   const inlinePath = text.length > 0 && !/[\n\r`|<>*?]/.test(text) &&
     (/^(?:\.\.?[/\\]|[^\s/\\]+[/\\])/.test(text) ||
       /^[^\s]+\.[\w-]+(?::\d+(?::\d+)?|#L\d+(?:-L?\d+)?)?$/.test(text));
-  if (!inlinePath || !files?.root) return code;
-  const reference = resolveRelativeFileReference(files.root, text.replaceAll("%", "%25"));
-  return reference ? <VerifiedReplyFile key={reference.path} reference={reference}>{code}</VerifiedReplyFile> : code;
+  if (!absolute && !inlinePath) return code;
+  const reference = resolveReplyFile(text.replaceAll("%", "%25"), files?.root);
+  if (!reference) return code;
+  return (
+    <VerifiedReplyFile
+      key={reference.path}
+      reference={reference}
+      fileName={absolute ? basenameOf(reference.path) : text}
+      isCode
+    >
+      {code}
+    </VerifiedReplyFile>
+  );
 }
 
 /** 递归裁剪代码子树末尾的空行:只动最后一个字符串叶子,shiki span 树安全。 */
@@ -644,33 +853,158 @@ function trimTrailingNewlinesInCodeTree(node: ReactNode): ReactNode {
   return node;
 }
 
+type MarkupProps = { children?: ReactNode; node?: Element };
+type TaskChange = (line: number, source: string, checked: boolean) => void;
+// 正文不变时 Streamdown 会复用旧的组件映射，链接和图片需从上下文读取当前文档的路径和操作。
+interface MarkdownActionProps {
+  readonly fileRoot?: string;
+  readonly fileBase?: string;
+  readonly onOpenFile?: (
+    path: string,
+    line?: number,
+    anchor?: HTMLElement,
+  ) => void;
+  readonly assetUrl?: (path: string) => string | undefined;
+  readonly renderLocalImage?: (src: string, alt: string) => ReactNode;
+  readonly onToggleTask?: TaskChange;
+  readonly onOpenExternal?: (url: string) => Promise<void>;
+  readonly canOpenUrl?: ReplyFiles["canOpenUrl"];
+}
+const MarkdownActions = createContext<MarkdownActionProps & { isSystemBrowser: boolean }>({
+  isSystemBrowser: false,
+});
+
+function MarkdownHeading({
+  level: Heading,
+  children,
+  node,
+}: MarkupProps & {
+  level: "h1" | "h2" | "h3" | "h4" | "h5" | "h6";
+}) {
+  const notify = useFeedback();
+  const slug = node?.properties["data-markdown-slug"];
+  const titleId = useId();
+  return (
+    <Heading aria-labelledby={titleId} data-markdown-slug={slug}>
+      <span id={titleId} data-markdown-heading-text>
+        {children}
+      </span>
+      {typeof slug === "string" && (
+        <IconButton
+          className="markdown-anchor rounded-control text-ink-mute hover:bg-surface-hover"
+          aria-label={"复制章节锚点 #" + slug}
+          iconSize="compact"
+          data-markdown-count-ignore
+          data-file-find-ignore
+          onClick={(event) => {
+            const heading = event.currentTarget.parentElement;
+            if (heading) scrollToMarkdownHeading(heading);
+            const clipboard = navigator.clipboard;
+            if (typeof clipboard?.writeText !== "function")
+              notify?.({ message: "剪贴板不可用", variant: "danger" });
+            else
+              void clipboard.writeText("#" + slug).then(
+                () => notify?.({ message: "已复制章节锚点", variant: "ok" }),
+                () =>
+                  notify?.({ message: "复制章节锚点失败", variant: "danger" }),
+              );
+          }}
+        >
+          <span aria-hidden="true" className="font-mono text-ui-base">
+            #
+          </span>
+        </IconButton>
+      )}
+    </Heading>
+  );
+}
+
+const calloutLabels = {
+  note: "备注",
+  tip: "提示",
+  important: "重要",
+  warning: "警告",
+  caution: "注意",
+};
+
+function MarkdownQuote({ node, children }: MarkupProps) {
+  const callout = node?.properties["data-markdown-callout"];
+  const label =
+    typeof callout === "string" && Object.hasOwn(calloutLabels, callout)
+      ? calloutLabels[callout as keyof typeof calloutLabels]
+      : undefined;
+  const Icon =
+    callout === "warning" || callout === "caution"
+      ? TriangleAlertIcon
+      : CircleHelpIcon;
+  return (
+    <blockquote
+      data-markdown-callout={label ? callout : undefined}
+      className="my-4 rounded-popover border border-line bg-surface px-3 py-2 [&_p]:my-0 [&_p+p]:mt-2"
+    >
+      {label && (
+        <div
+          className="markdown-callout-title mb-1 flex items-center gap-1.5 text-ui-caption font-semibold"
+          data-markdown-count-ignore
+          data-file-find-ignore
+        >
+          <Icon className="ui-icon-14" />
+          {label}
+        </div>
+      )}
+      {children}
+    </blockquote>
+  );
+}
+
+function MarkdownTask({
+  node,
+  checked,
+  type,
+}: ComponentProps<"input"> & { node?: Element }) {
+  const { onToggleTask: change } = useContext(MarkdownActions);
+  const line = node?.properties["data-task-line"];
+  const source = node?.properties["data-task-source"];
+  if (type !== "checkbox") return null;
+  const canToggle =
+    !!change && typeof line === "number" && typeof source === "string";
+  return (
+    <Checkbox
+      label={null}
+      accessibleName={checked ? "取消勾选任务" : "勾选任务"}
+      className="markdown-task-control inline-flex align-middle"
+      checked={Boolean(checked)}
+      disabled={!canToggle}
+      onChange={(value) => {
+        if (canToggle) change(line, source, value);
+      }}
+    />
+  );
+}
+
 function buildMarkdownComponents(options: {
   logger: Logger;
-  fileRoot?: string;
-  fileBase?: string;
-  replyFileRoot?: string;
-  onOpenFile?: (path: string, line?: number) => void;
-  onOpenExternal?: (url: string) => Promise<void>;
-  assetUrl?: (path: string) => string | undefined;
-  renderLocalImage?: (src: string, alt: string) => ReactNode;
+  canRenderMedia: boolean;
   /** 消息级 streaming 透传 CodeBlock:流式期跳过 mermaid 分支。 */
   streaming: boolean;
 }): Components {
-  const {
-    fileRoot,
-    fileBase,
-    replyFileRoot,
-    onOpenFile,
-    onOpenExternal,
-    assetUrl,
-    renderLocalImage,
-    streaming,
-    logger,
-  } = options;
+  const { canRenderMedia, streaming, logger } = options;
   return {
-    pre: function MarkdownPre({ children }) {
+    pre: function MarkdownPre({ children, node }) {
       const isIncomplete = useIsCodeFenceIncomplete();
+      const renderers = useContext(MarkdownCodeRenderers);
       const { language, text } = inspectCodeChildren(children);
+      const renderer = findMarkdownCodeRenderer(renderers, language);
+      if (renderer !== undefined) {
+        return (
+          <renderer.View
+            code={text.replace(/\n+$/, "")}
+            language={language}
+            isComplete={!(streaming && isIncomplete)}
+            isStreaming={streaming}
+          />
+        );
+      }
       if (streaming && isIncomplete) {
         return (
           <pre className="overflow-x-auto whitespace-pre-wrap break-words font-mono text-ui-sm">
@@ -682,7 +1016,13 @@ function buildMarkdownComponents(options: {
         <CodeBlock
           code={text}
           language={language}
+          meta={
+            typeof node?.properties?.["data-code-meta"] === "string"
+              ? node.properties["data-code-meta"]
+              : undefined
+          }
           streaming={streaming}
+          canRenderDiagram={canRenderMedia}
         >
           <BlockCodeContext.Provider value={true}>
             {trimTrailingNewlinesInCodeTree(children)}
@@ -691,8 +1031,11 @@ function buildMarkdownComponents(options: {
       );
     },
     code: MarkdownCode,
-    p: MarkdownImageParagraph,
-    img: ({ src, alt, ...props }) => {
+    ...(canRenderMedia ? { p: MarkdownImageParagraph } : {}),
+    img: function MarkdownImageContent({ src, alt, ...props }) {
+      const { fileRoot, fileBase, renderLocalImage, assetUrl } =
+        useContext(MarkdownActions);
+      if (!canRenderMedia) return alt ? <span>{alt}</span> : null;
       if (typeof src === "string" && fileRoot !== undefined) {
         const reference = resolveLocalReference(fileRoot, src, fileBase);
         if (reference !== null && renderLocalImage !== undefined) {
@@ -710,14 +1053,63 @@ function buildMarkdownComponents(options: {
         />
       );
     },
-    a: ({ children, href }) => {
-      const label = <LinkLabelContext.Provider value={true}>{children}</LinkLabelContext.Provider>;
-      if (typeof href === "string" && href.startsWith(relativeTargetPrefix)) {
-        const target = decodeMarkdownHref(href.slice(relativeTargetPrefix.length));
-        const reference = replyFileRoot && resolveRelativeFileReference(replyFileRoot, target);
-        return reference ? <VerifiedReplyFile key={reference.path} reference={reference}>{label}</VerifiedReplyFile> : label;
+    a: function MarkdownLink({ children, href, node }) {
+      const isStreamingTail = useContext(IsStreamingTail);
+      const [menu, setMenu] = useState<{ x: number; y: number; trigger: HTMLElement }>();
+      const checks = useContext(ReplyFilesContext);
+      const notify = useFeedback();
+      const { fileRoot, fileBase, onOpenFile, onOpenExternal, canOpenUrl, isSystemBrowser } =
+        useContext(MarkdownActions);
+      const label = (
+        <LinkLabelContext.Provider value={true}>
+          {children}
+        </LinkLabelContext.Provider>
+      );
+      const nameAt = typeof href === "string" ? href.indexOf(namePrefix) : -1;
+      if (nameAt >= 0 && nameAt <= 1)
+        return (
+          <NamedReference
+            name={decodeMarkdownHref(href!.slice(nameAt + namePrefix.length))}
+          />
+        );
+      if (typeof href === "string" && /^\/?#.+/u.test(href) && !streaming) {
+        const slug = decodeMarkdownHref(href.slice(href.indexOf("#") + 1));
+        return (
+          <TextLink
+            type="button"
+            onClick={(event) => {
+              const document = event.currentTarget.closest(
+                "[data-markdown-theme]",
+              );
+              const heading = Array.from(
+                document?.querySelectorAll<HTMLElement>(
+                  "[data-markdown-slug]",
+                ) ?? [],
+              ).find((node) => node.dataset.markdownSlug === slug);
+              if (heading) scrollToMarkdownHeading(heading);
+            }}
+          >
+            {label}
+          </TextLink>
+        );
       }
-      if (fileRoot !== undefined && typeof href === "string") {
+      if (typeof href === "string" && href.startsWith(replyFileTargetPrefix)) {
+        const isBarePath = href.startsWith(bareReplyFileTargetPrefix);
+        const prefix = isBarePath ? bareReplyFileTargetPrefix : replyFileTargetPrefix;
+        const target = decodeReplyTarget(href.slice(prefix.length));
+        const reference = checks && target ? resolveReplyFile(target, checks.root) : null;
+        return reference ? (
+          <VerifiedReplyFile
+            key={reference.path}
+            reference={reference}
+            inTextBlock={isBarePath}
+            fileName={!isBarePath && typeof children === "string" ? children : undefined}
+          >
+            {label}
+          </VerifiedReplyFile>
+        ) : label;
+      }
+      if (fileRoot !== undefined && typeof href === "string" && !/^https?:\/\//i.test(href)) {
         const reference = resolveLocalReference(fileRoot, href, fileBase);
         if (reference !== null && onOpenFile !== undefined) {
           return (
@@ -725,90 +1117,112 @@ function buildMarkdownComponents(options: {
               type="button"
               className="inline-flex max-w-full items-baseline gap-1 wrap-anywhere align-baseline"
               data-hint={reference.path}
-              onClick={() => onOpenFile(reference.path, reference.line)}
+              onClick={(event) => onOpenFile(reference.path, reference.line, event.currentTarget)}
             >
-              <FileIcon className="ui-icon-16 shrink-0 self-center" />
+              <FileDisplayIcon name={resolveIconName(reference.path)} className="ui-icon-16 shrink-0 self-center" />
               <span className="min-w-0 self-baseline">{label}</span>
             </TextLink>
           );
         }
       }
-      if (onOpenExternal && typeof href === "string" && isExternalWebHref(href)) {
-        return (
+      const url = node?.data?.originalWebUrl ?? href;
+      if (isStreamingTail && node?.data?.isBareUrlAtEnd) return label;
+      if (onOpenExternal && typeof url === "string" && isExternalWebHref(url) && (canOpenUrl?.(url) ?? true)) {
+        const link = (
           <TextLink
             type="button"
             className="wrap-anywhere font-medium"
-            data-hint={href}
+            data-hint={url}
+            aria-description={isSystemBrowser ? "用系统浏览器打开" : undefined}
+            onContextMenu={(event) => {
+              if (window.getSelection()?.isCollapsed === false) return;
+              event.preventDefault();
+              event.stopPropagation();
+              setMenu({ x: event.clientX, y: event.clientY, trigger: event.currentTarget });
+            }}
             onClick={() => {
-              void onOpenExternal(href).catch((error: unknown) => {
-                logger.warn("打开外链失败", { url: href, error });
+              void onOpenExternal(url).catch((error: unknown) => {
+                logger.warn("打开外链失败", { error });
+                if (isSystemBrowser) {
+                  notify?.({ message: "无法用系统浏览器打开链接", variant: "danger" });
+                }
               });
             }}
           >
             {label}
+            <span
+              aria-hidden="true"
+              data-markdown-count-ignore
+              data-file-find-ignore
+              className="ml-0.5 text-ui-caption whitespace-nowrap select-none"
+            >
+              {isSystemBrowser ? "↗ 系统浏览器" : "↗"}
+            </span>
           </TextLink>
+        );
+        if (!menu) return link;
+        return (
+          <>
+            {link}
+            <ContextMenu
+              label="链接菜单"
+              trigger={menu.trigger}
+              placement={{ x: menu.x, y: menu.y, side: "bottom" }}
+              closing={false}
+              onDismiss={() => setMenu(undefined)}
+              entries={[{
+                id: "copy-link",
+                label: "复制链接",
+                onSelect: () => {
+                  void copyText(url).then((ok) =>
+                    notify?.(ok
+                      ? { message: "已复制链接", variant: "ok" }
+                      : { message: "复制链接失败", variant: "danger" }),
+                  );
+                },
+              }]}
+            />
+          </>
         );
       }
       // 锚点/自定义 scheme/无法解析的目标:不可点 span(ZCode 同款降级)
       return (
         <span
-          className="wrap-anywhere font-medium text-accent-ink no-underline"
-          data-hint={typeof href === "string" ? href : undefined}
+          className="wrap-anywhere"
+          data-hint={typeof url === "string" ? url : undefined}
         >
           {label}
         </span>
       );
     },
-    h1: ({ children }) => (
-      <h1 className="mb-4 mt-6 text-ui-xl font-semibold text-ink">
-        {children}
-      </h1>
-    ),
-    h2: ({ children }) => (
-      <h2 className="mb-4 mt-6 text-ui-lg font-semibold text-ink">
-        {children}
-      </h2>
-    ),
-    h3: ({ children }) => (
-      <h3 className="mb-4 mt-6 text-ui-base font-semibold text-ink">
-        {children}
-      </h3>
-    ),
-    h4: ({ children }) => (
-      <h4 className="mb-4 mt-6 text-ui-base font-semibold text-ink">
-        {children}
-      </h4>
-    ),
-    h5: ({ children }) => (
-      <h5 className="mb-4 mt-6 text-ui-base font-medium text-ink">
-        {children}
-      </h5>
-    ),
-    h6: ({ children }) => (
-      <h6 className="mb-4 mt-6 text-ui-base font-normal text-ink">
-        {children}
-      </h6>
-    ),
+    h1: (props) => <MarkdownHeading level="h1" {...props} />,
+    h2: (props) => <MarkdownHeading level="h2" {...props} />,
+    h3: (props) => <MarkdownHeading level="h3" {...props} />,
+    h4: (props) => <MarkdownHeading level="h4" {...props} />,
+    h5: (props) => <MarkdownHeading level="h5" {...props} />,
+    h6: (props) => <MarkdownHeading level="h6" {...props} />,
     strong: ({ children }) => (
-      <strong className="font-medium">{children}</strong>
+      <strong className="font-semibold">{children}</strong>
     ),
-    blockquote: ({ children }) => (
-      <blockquote className="my-4 border-l-2 border-border pl-3 text-ink-mute [&_p]:my-0 [&_p+p]:mt-2">
-        {children}
-      </blockquote>
-    ),
+    blockquote: MarkdownQuote,
+    input: MarkdownTask,
     ul: ({ children }) => (
       <ul className="my-3 list-disc space-y-1.5 pl-5 marker:text-ink-faint [&_ol]:my-1.5 [&_ul]:my-1.5">
         {children}
       </ul>
     ),
     ol: ({ children }) => (
-      <ol className="my-3 list-inside list-decimal space-y-1.5 pl-0 marker:text-ink-faint [&_ol]:my-1.5 [&_ul]:my-1.5">
+      <ol className="my-3 list-decimal space-y-1.5 pl-6 marker:text-ink-faint [&_ol]:my-1.5 [&_ul]:my-1.5">
         {children}
       </ol>
     ),
-    li: ({ children }) => (
-      <li className="pl-1 [&>p]:my-0 [&>p]:inline">{children}</li>
+    li: ({ children, node }) => (
+      <li
+        data-markdown-task={node?.properties["data-markdown-task"]}
+        className="pl-1 [&>p]:my-0 [&>p]:inline"
+      >
+        {children}
+      </li>
     ),
     table: MarkdownTable,
     th: ({
@@ -921,6 +1335,8 @@ class MarkdownRenderBoundary extends Component<
   }
 }
 
+const noCodeRenderers: readonly MarkdownCodeRenderer[] = [];
+
 function MarkdownViewBase({
   text,
   fileRoot,
@@ -928,66 +1344,132 @@ function MarkdownViewBase({
   replyFiles,
   onOpenFile,
   onOpenExternal,
+  canOpenUrl,
   assetUrl,
   renderLocalImage,
+  canRenderMedia = true,
+  onToggleTask,
   streaming = false,
-}: {
+  canUseCodeRenderers = false,
+  size = "base",
+}: MarkdownActionProps & {
   readonly text: string;
-  readonly fileRoot?: string;
-  readonly fileBase?: string;
   readonly replyFiles?: ReplyFiles;
-  readonly onOpenFile?: (path: string, line?: number) => void;
-  readonly onOpenExternal?: (url: string) => Promise<void>;
-  readonly assetUrl?: (path: string) => string | undefined;
-  readonly renderLocalImage?: (src: string, alt: string) => ReactNode;
+  /** 关闭时，图片使用替代文字，图表围栏使用普通代码块。 */
+  readonly canRenderMedia?: boolean;
   /** 流式输出中:streaming 解析模式 + remend 补全未闭合 markdown。 */
   readonly streaming?: boolean;
+  /**
+   * 启用工作台登记的代码块渲染器（如 ```visual 讲解图）：Agent 回答与
+   * 文件预览打开；更新说明、工作流提示词等保持普通代码块。
+   */
+  readonly canUseCodeRenderers?: boolean;
+  /** compact 用在卡片里：小一号字，标题不放大，段落贴紧。 */
+  readonly size?: "base" | "compact" | "large";
 }) {
+  const systemBrowser = useContext(MarkdownSystemBrowser);
+  // 独立页面嵌入的回复不能借用后台会话检查文件或打开隐藏的项目面板。
+  const projectFiles = systemBrowser ? undefined : replyFiles;
+  const checks = useMemo(() => createReplyChecks(projectFiles), [projectFiles]);
+  useEffect(() => () => checks?.dispose(), [checks]);
   const { theme } = useContext(MarkdownAppearance);
+  const registeredRenderers = useContext(MarkdownCodeRenderers);
   const logger = useLogger("markdown");
   // 保持组件类型稳定，正文或外层布局更新不能把已加载图片重新挂载。
   const components = useMemo(
-    () =>
-      buildMarkdownComponents({
-        fileRoot,
-        fileBase,
-        replyFileRoot: replyFiles?.root,
-        onOpenFile,
-        onOpenExternal,
-        assetUrl,
-        renderLocalImage,
-        logger,
-        streaming,
-      }),
-    [fileRoot, fileBase, replyFiles?.root, onOpenFile, onOpenExternal, assetUrl, renderLocalImage, streaming, logger],
+    () => buildMarkdownComponents({ canRenderMedia, logger, streaming }),
+    [canRenderMedia, streaming, logger],
   );
-  const normalized = normalizeConsecutiveMarkdownImageBlocks(
-    normalizeMessageSingleDollarMath(text),
+  const hasNames = useContext(MarkdownReferences) !== null;
+  const { normalized, toggleTask } = useMemo(() => {
+    const originalLines =
+      onToggleTask && !streaming ? ([] as number[]) : undefined;
+    const content = normalizeMessageSingleDollarMath(
+      hasNames ? linkNames(text) : text,
+    );
+    const normalized = content.includes("![")
+      ? normalizeConsecutiveMarkdownImageBlocks(content, originalLines)
+      : content;
+    const toggleTask: TaskChange | undefined =
+      originalLines && onToggleTask
+        ? (line, _renderedSource, checked) => {
+            const originalLine = originalLines[line - 1] ?? line;
+            const source = text.split(/\r\n|[\r\n]/u)[originalLine - 1];
+            if (source !== undefined)
+              onToggleTask(originalLine, source, checked);
+          }
+        : undefined;
+    return { normalized, toggleTask };
+  }, [hasNames, onToggleTask, streaming, text]);
+  const actions = useMemo(
+    () => ({
+      fileRoot,
+      fileBase,
+      onOpenFile,
+      assetUrl,
+      renderLocalImage,
+      onToggleTask: toggleTask,
+      onOpenExternal: systemBrowser ?? onOpenExternal,
+      isSystemBrowser: Boolean(systemBrowser),
+      canOpenUrl: canOpenUrl ?? projectFiles?.canOpenUrl,
+    }),
+    [
+      fileRoot,
+      fileBase,
+      onOpenFile,
+      assetUrl,
+      renderLocalImage,
+      toggleTask,
+      onOpenExternal,
+      systemBrowser,
+      projectFiles?.canOpenUrl,
+      canOpenUrl,
+    ],
+  );
+  const blocks = useMemo(
+    () => streaming ? parseMarkdownIntoBlocks(normalized) : undefined,
+    [streaming, normalized],
+  );
+  // 段落分隔符落定后，正在输出的回复也能逐段验证路径。
+  const openBlock = blocks
+    ? blocks.length - Number(!/\r?\n[ \t]*\r?\n[ \t]*$/.test(normalized))
+    : Number.POSITIVE_INFINITY;
+  const parseReplyBlocks = useCallback(
+    (markdown: string) =>
+      blocks && markdown === normalized ? blocks : parseMarkdownIntoBlocks(markdown),
+    [blocks, normalized],
   );
   return (
     // break-words:超长不可断 token(Windows 路径 / URL)按字符折行,不撑出横向滚动
-    <div
-      className="text-ui-base leading-[1.75] tracking-wide break-words text-ink"
-      data-markdown-theme={theme}
-    >
+    <div className="markdown-reading break-words" data-markdown-theme={theme} data-size={size}>
       <MarkdownRenderBoundary fallbackText={normalized} resetKey={normalized}>
-        <ReplyFilesContext.Provider value={streaming ? undefined : replyFiles}>
-        <Streamdown
-          animated={false}
-          isAnimating={streaming}
-          components={components}
-          // 只有真实流式输出进 streaming 解析(remend 补全未闭合的粗体/
-          // 围栏/链接),完成态收敛 static,避免 React #185(ZCode 同款收敛)。
-          mode={streaming ? "streaming" : "static"}
-          parseIncompleteMarkdown={streaming}
-          plugins={streamdownPlugins}
-          rehypePlugins={replyFiles ? replyRehypePlugins : markdownRehypePlugins}
-          remarkPlugins={markdownRemarkPlugins}
-          shikiTheme={["github-light", "github-dark"]}
-        >
-          {normalized}
-        </Streamdown>
-        </ReplyFilesContext.Provider>
+        <MarkdownCodeRenderers.Provider value={canUseCodeRenderers ? registeredRenderers : noCodeRenderers}>
+          <ReplyFilesContext.Provider value={checks}>
+            <ReplyStreamEnd.Provider value={openBlock}>
+              <MarkdownActions.Provider value={actions}>
+                <Streamdown
+                  animated={false}
+                  isAnimating={streaming}
+                  components={components}
+                  // 只有真实流式输出使用 remend 补全语法，完成态收敛为 static。
+                  mode={streaming ? "streaming" : "static"}
+                  parseIncompleteMarkdown={streaming}
+                  plugins={streamdownPlugins}
+                  rehypePlugins={
+                    replyFiles ? replyRehypePlugins : markdownRehypePlugins
+                  }
+                  remarkPlugins={markdownRemarkPlugins}
+                  BlockComponent={replyFiles || streaming ? ReplyMarkdownBlock : undefined}
+                  parseMarkdownIntoBlocksFn={
+                    replyFiles || streaming ? parseReplyBlocks : undefined
+                  }
+                >
+                  {normalized}
+                </Streamdown>
+              </MarkdownActions.Provider>
+            </ReplyStreamEnd.Provider>
+          </ReplyFilesContext.Provider>
+        </MarkdownCodeRenderers.Provider>
       </MarkdownRenderBoundary>
     </div>
   );

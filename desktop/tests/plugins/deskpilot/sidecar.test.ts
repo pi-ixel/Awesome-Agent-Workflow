@@ -38,9 +38,12 @@ it("sidecar 清单、真实 exe、policy 和回滚元数据一致", () => {
   expect(manifest.version).toMatch(/^\d+\.\d+\.\d+/);
   expect(manifest.rollback.version).toMatch(/^\d+\.\d+\.\d+/);
   expect(manifest.rollback.sha256).toMatch(/^[a-f0-9]{64}$/);
-  expect(
-    policy.equals(readFileSync(resolve(root, "../../deskpilot/policy.yml"))),
-  ).toBe(true);
+  const upstreamPolicyPath = resolve(root, "../../deskpilot/policy.yml");
+  if (existsSync(upstreamPolicyPath)) {
+    const normalize = (bytes: Buffer) =>
+      bytes.toString("utf8").replaceAll("\r\n", "\n");
+    expect(normalize(policy)).toBe(normalize(readFileSync(upstreamPolicyPath)));
+  }
 });
 
 it("Tauri 打包配置包含独立 DeskPilot 资源目录", () => {

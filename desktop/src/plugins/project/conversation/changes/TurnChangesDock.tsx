@@ -1,7 +1,11 @@
-import { useContext, useRef, useState } from "react";
+import { useContext, useEffect, useRef, useState } from "react";
 import { useWorkspaceValue } from "../../ui/bindings/workspaceView.ts";
 import { ConversationDocumentContext } from "../ui/documentView.ts";
-import { resolveFileReference } from "../../../../shared/panelPaths.ts";
+import {
+  pathName,
+  projectFolderPath,
+  resolveFileReference,
+} from "../../../../shared/panelPaths.ts";
 import type { TurnChangesSession } from "./service.ts";
 import { visibleTurnChanges } from "./service.ts";
 import { useSessionValue } from "../../ui/bindings/conversationView.ts";
@@ -16,6 +20,7 @@ import {
   Maximize2Icon,
   Minimize2Icon,
   XIcon,
+  FolderGlyph,
   ChevronRightIcon,
   WrapTextIcon,
 } from "../../../../shared/ui/icons.tsx";
@@ -24,9 +29,12 @@ import { ModalShell } from "../../../../shared/ui/ModalShell.tsx";
 import { Callout } from "../../../../shared/ui/Callout.tsx";
 import type { TurnFileChange } from "../../../../contracts/turnChanges/types.ts";
 import { DiffContent, type DiffPosition } from "./DiffContent.tsx";
+import { useProject } from "../../ui/bindings/projectView.tsx";
+import { turnAnnotationRevision } from "./annotationRevision.ts";
 
 const labels: Record<TurnFileChange["kind"], string> = {
   modified: "修改",
+  written: "写入",
   added: "新增",
   deleted: "删除",
   renamed: "重命名",
@@ -64,7 +72,67 @@ function TurnChangesSlot({
   readonly userId?: string;
 }) {
   const view = useRegisteredSnapshot(changes.state, (value) => value!);
-  const record = visibleTurnChanges(view.records);
+  const groups = useRegisteredSnapshot(
+    changes.projectGroups,
+    (value) => value?.projects,
+  );
+  if (groups && groups.length > 1) {
+    const completed = groups.flatMap((group) => {
+      const record = visibleTurnChanges(
+        userId
+          ? group.view.records.filter((record) => record.userId === userId)
+          : group.view.records,
+      );
+      return record ? [{ group, record }] : [];
+    });
+    const last = completed.reduce<(typeof completed)[number] | undefined>(
+      (latest, value) =>
+        !latest || value.record.startedAt > latest.record.startedAt
+          ? value
+          : latest,
+      undefined,
+    );
+    const current =
+      last && (!userId || userId === last.record.userId)
+        ? completed.filter(({ record }) => record.userId === last.record.userId)
+        : [];
+    const errors = groups.filter(
+      ({ view }) => view.error && view.errorUserId === userId,
+    );
+    if (!current.length && !errors.length) return null;
+    return (
+      <section className="space-y-2" aria-label="本轮改动">
+        {current.map(({ group, record }) => (
+          <div key={group.path} className="space-y-1">
+            <div className="flex items-center gap-1.5 text-ui-sm text-ink-mute">
+              <FolderGlyph isExpanded className="ui-icon-14 shrink-0" />{" "}
+              {pathName(group.path)}
+            </div>
+            <TurnChangesReview
+              key={record.id}
+              changes={group.changes}
+              recordId={record.id}
+              root={group.path}
+              isReadOnly={!group.tracked}
+            />
+          </div>
+        ))}
+        {errors.map(({ path, view }) => (
+          <Callout
+            key={path}
+            tone="danger"
+            role="alert"
+            title={`${pathName(path)} · ${view.error}`}
+          />
+        ))}
+      </section>
+    );
+  }
+  const record = visibleTurnChanges(
+    userId
+      ? view.records.filter((record) => record.userId === userId)
+      : view.records,
+  );
   if (record && (!userId || record.userId === userId))
     return (
       <TurnChangesReview
@@ -81,12 +149,18 @@ function TurnChangesSlot({
 export function TurnChangesReview({
   changes,
   recordId,
+  root,
+  isReadOnly = false,
 }: {
   readonly changes: TurnChangesSession;
   readonly recordId?: string;
+  readonly root?: string;
+  readonly isReadOnly?: boolean;
 }) {
   const workspace = useWorkspaceValue((value) => value.activePath);
   const workingDirectory = useSessionValue((value) => value.workingDirectory);
+  const sessionId = useSessionValue((value) => value.activeSessionId);
+  const annotationEditor = useProject()?.drafts?.annotationEditor;
   const documents = useContext(ConversationDocumentContext);
   const view = useRegisteredSnapshot(changes.state, (value) => value!);
   const record = recordId
@@ -94,12 +168,13 @@ export function TurnChangesReview({
     : visibleTurnChanges(view.records);
   // 兼容早期记录：未知采集项不能混入净变更列表或文件总数。
   const files = record?.files.filter((item) => item.kind !== "unknown") ?? [];
-  const isLocked = !!record?.locked;
+  const isHistorical = record?.id !== visibleTurnChanges(view.records)?.id;
+  const isLocked = isReadOnly || !!record?.locked || isHistorical;
   const isFullyRestored =
     files.length > 0 &&
     files.every((item) => record?.restored.includes(item.path));
   const [isExpanded, setExpanded] = useState(
-    view.openRevision > 0 && !isFullyRestored,
+    view.openRevision > 0 && !isFullyRestored && !isHistorical,
   );
   const [isFull, setFull] = useState(false);
   const [selected, setSelected] = useState<string | null>(null);
@@ -112,6 +187,10 @@ export function TurnChangesReview({
   const position = useRef<DiffPosition>({ left: 0, right: 0 });
   const [lastOpen, setLastOpen] = useState(view.openRevision);
   const [openError, setOpenError] = useState<string | null>(null);
+  const deferredId = record?.detailsDeferred ? record.id : undefined;
+  useEffect(() => {
+    if (deferredId && (isExpanded || isFull)) void changes.refresh(deferredId);
+  }, [changes, deferredId, isExpanded, isFull]);
   const [previousRestored, setPreviousRestored] = useState(isFullyRestored);
   if (previousRestored !== isFullyRestored) {
     setPreviousRestored(isFullyRestored);
@@ -122,7 +201,7 @@ export function TurnChangesReview({
   }
   if (view.openRevision !== lastOpen) {
     setLastOpen(view.openRevision);
-    if (!isFullyRestored) setExpanded(true);
+    if (!isFullyRestored && !isHistorical) setExpanded(true);
   }
   const unverified = record?.unverified ?? [];
   const activeFilter =
@@ -213,11 +292,11 @@ export function TurnChangesReview({
           size="compact"
           aria-expanded={isExpanded}
           onClick={() => setExpanded((value) => !value)}
+          trailingIcon={<ChevronRightIcon
+            className={`ui-icon-14 ${isExpanded ? "-rotate-90" : "rotate-90"}`}
+          />}
         >
           {isExpanded ? "收起" : "查看 Diff"}
-          <ChevronRightIcon
-            className={`ui-icon-14 ${isExpanded ? "-rotate-90" : "rotate-90"}`}
-          />
         </ActionButton>
       )}
       <IconButton
@@ -262,17 +341,20 @@ export function TurnChangesReview({
             </span>
           )}
         </div>
-        {files.some((item) => item.added !== null && item.removed !== null) && (
-          <div className="mt-0.5 flex items-center">
-            <Statistics
-              added={files.reduce((sum, item) => sum + (item.added ?? 0), 0)}
-              removed={files.reduce(
-                (sum, item) => sum + (item.removed ?? 0),
-                0,
-              )}
-            />
-          </div>
-        )}
+        {files.length > 0 &&
+          files.every(
+            (item) => item.added !== null && item.removed !== null,
+          ) && (
+            <div className="mt-0.5 flex items-center">
+              <Statistics
+                added={files.reduce((sum, item) => sum + (item.added ?? 0), 0)}
+                removed={files.reduce(
+                  (sum, item) => sum + (item.removed ?? 0),
+                  0,
+                )}
+              />
+            </div>
+          )}
       </div>
       {controls(full)}
     </div>
@@ -342,7 +424,7 @@ export function TurnChangesReview({
                     size="compact"
                     onClick={() => {
                       const reference = resolveFileReference(
-                        workingDirectory ?? workspace,
+                        root ?? workingDirectory ?? workspace,
                         file.path,
                       );
                       if (reference) {
@@ -412,8 +494,8 @@ export function TurnChangesReview({
                 aria-pressed={hasWrap}
                 className={hasWrap ? "bg-raised text-ink" : ""}
                 onClick={() => setWrap((value) => !value)}
+                leadingIcon={<WrapTextIcon className="ui-icon-14" />}
               >
-                <WrapTextIcon className="ui-icon-14" />
                 换行
               </ActionButton>
               <SegmentedControl
@@ -453,6 +535,7 @@ export function TurnChangesReview({
                       {
                         {
                           modified: "M",
+                          written: "W",
                           added: "A",
                           deleted: "D",
                           renamed: "R",
@@ -521,6 +604,26 @@ export function TurnChangesReview({
                     split={isSplit}
                     wrap={hasWrap}
                     positionRef={position}
+                    annotations={
+                      workspace && sessionId && annotationEditor
+                        ? {
+                            editor: annotationEditor,
+                            project: workspace,
+                            origin: {
+                              kind: "turn",
+                              root:
+                                root ??
+                                workingDirectory ??
+                                projectFolderPath(workspace),
+                              file: file.path,
+                              sessionId,
+                              recordId: record.id,
+                            },
+                            oldPath: file.oldPath,
+                            revision: () => turnAnnotationRevision(file),
+                          }
+                        : undefined
+                    }
                   />
                 </>
               )}
@@ -530,6 +633,20 @@ export function TurnChangesReview({
       )}
     </>
   );
+  const loadingDetails = record.detailsDeferred ? (
+    <div className="flex flex-1 flex-col items-center justify-center gap-2 text-ui-caption text-ink-mute">
+      <p role="status">{view.error ?? "正在读取变更内容…"}</p>
+      {view.error && (
+        <ActionButton
+          size="regular"
+          tone="secondary"
+          onClick={() => void changes.refresh(record.id)}
+        >
+          重试
+        </ActionButton>
+      )}
+    </div>
+  ) : null;
   return (
     <>
       <div
@@ -542,7 +659,7 @@ export function TurnChangesReview({
             className="flex h-[390px] min-h-0 flex-col border-t border-line"
             data-turn-diff-body
           >
-            {panel()}
+            {loadingDetails ?? panel()}
           </div>
         )}
         {!isExpanded && notice && (
@@ -562,7 +679,7 @@ export function TurnChangesReview({
           <div className="flex min-h-0 flex-1 flex-col bg-surface">
             {summary(true)}
             <div className="flex min-h-0 flex-1 flex-col border-t border-line">
-              {panel()}
+              {loadingDetails ?? panel()}
             </div>
             {!isLocked && confirmPaths && (
               <ConfirmationDialog

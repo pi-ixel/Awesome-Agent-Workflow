@@ -2,6 +2,7 @@ import { useState, type ReactNode } from "react";
 import {
   ContextMenu,
   type ContextMenuItemSpec,
+  type ContextMenuSearch,
   type MenuPlacement,
 } from "../../../../shared/ui/ContextMenu.tsx";
 import { ActionButton } from "../../../../shared/ui/controls.tsx";
@@ -10,28 +11,37 @@ import { ChevronDownIcon } from "../../../../shared/ui/icons.tsx";
 /** 信息流的审批和模型入口。业务选择项使用共享菜单的单选语义。 */
 export function StatusChipMenu({
   label,
+  leadingIcon,
   title,
   menuLabel,
   warning = false,
   entries,
   header,
+  search,
+  minWidthClass = "min-w-0",
 }: {
   readonly label: ReactNode;
+  readonly leadingIcon?: ReactNode;
   readonly title: string;
   readonly menuLabel: string;
   readonly warning?: boolean;
   readonly entries: readonly ContextMenuItemSpec[];
   readonly header?: ReactNode;
+  readonly search?: ContextMenuSearch;
+  /** 输入框窄时最少留多宽：默认可以收到只剩图标。 */
+  readonly minWidthClass?: string;
 }) {
   const [menu, setMenu] = useState<{
     placement: MenuPlacement;
     trigger: HTMLButtonElement;
   } | null>(null);
   return (
-    <div className="relative shrink-0">
+    // 输入框窄时跟着收窄，文字截断，不伸出去压住旁边的按钮。
+    <div className={`relative max-w-full ${minWidthClass}`}>
       <ActionButton
         tone="ghost"
-        aria-haspopup="menu"
+        labelOverflow="truncate"
+        aria-haspopup={search ? "dialog" : "menu"}
         aria-expanded={menu !== null}
         aria-label={menuLabel}
         data-hint={title}
@@ -46,17 +56,19 @@ export function StatusChipMenu({
             trigger: event.currentTarget,
           });
         }}
-        className={`flex min-h-7 items-center gap-1 rounded-control px-1.5 py-1 text-ui-base font-normal ${
+        className={`flex min-h-7 max-w-full items-center gap-1 rounded-control px-1.5 py-1 text-ui-base font-normal ${
           warning ? "text-warn-ink! hover:text-warn-ink!" : "text-ink"
         }`}
+        leadingIcon={leadingIcon}
+        trailingIcon={<ChevronDownIcon className="ui-icon-14 shrink-0 opacity-70" />}
       >
         {label}
-        <ChevronDownIcon className="ui-icon-14 shrink-0 opacity-70" />
       </ActionButton>
       {menu && (
         <ContextMenu
           entries={entries}
           header={header}
+          search={search}
           placement={menu.placement}
           label={menuLabel}
           trigger={menu.trigger}

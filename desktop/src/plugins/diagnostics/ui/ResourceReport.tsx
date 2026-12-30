@@ -2,8 +2,8 @@ import { Disclosure } from "../../../shared/ui/Disclosure.tsx";
 import { BadgeDot, Listbox, StatusDot } from "../../../shared/ui/controls.tsx";
 import { useState, type ReactNode } from "react";
 import { MetricStrip } from "../../../shared/ui/MetricStrip.tsx";
-import type { AcpConnectionDiagnostic } from "../../acpConnection/types.ts";
 import type {
+  AcpConnectionDiagnostic,
   DesktopMemoryPoint,
   DesktopTurnMemory,
   DiagnosticSessionKey,

@@ -10,6 +10,7 @@ use crate::{
         AffectedNode, CheckpointInfo, CleanupFile, CleanupProblem, InterventionPlan,
         InterventionRequest, IrreversibleNode,
     },
+    project_path::same_project,
 };
 use rusqlite::{Connection, OptionalExtension, Transaction, TransactionBehavior, params};
 use serde::{Deserialize, Serialize};
@@ -57,6 +58,15 @@ pub struct RunSnapshot {
     /// Digest only; runtime command, MCP headers and environment stay in memory.
     #[serde(default)]
     pub execution_hash: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub desktop_owner: Option<DesktopRunOwner>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct DesktopRunOwner {
+    pub project: String,
+    pub agent_id: String,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -185,6 +195,8 @@ impl RunSnapshot {
             .execution_hash
             .as_ref()
             .is_some_and(|s| !valid_sha256(s))
+            || self.desktop_owner.as_ref().is_some_and(|owner|
+                owner.project.trim().is_empty() || owner.agent_id.trim().is_empty())
         {
             return Err("INVALID_RUN_SNAPSHOT".into());
         }
@@ -331,10 +343,42 @@ impl Journal {
 
     pub fn load_snapshot(&self, id: &str, project: &str) -> Result<RunSnapshot> {
         let text: Option<String> = self.db.query_row("SELECT s.snapshot FROM run_snapshots s JOIN runs r ON r.id=s.run_id WHERE r.id=?1 AND r.project=?2", params![id,project], |row| row.get(0)).optional().map_err(err)?;
-        let snapshot: RunSnapshot =
+        let mut snapshot: RunSnapshot =
             serde_json::from_str(&text.ok_or("RUN_SNAPSHOT_NOT_FOUND")?).map_err(err)?;
         snapshot.validate()?;
+        // 早先的记录把所属项目存成了只用于比较的小写写法；它会被当作真实路径打开，
+        // 读出时还原成运行记录里的原始目录。
+        if let Some(owner) = snapshot.desktop_owner.as_mut()
+            && same_project(&owner.project, project)
+        {
+            owner.project = project.to_owned();
+        }
         Ok(snapshot)
+    }
+
+    pub fn desktop_owner(&self, id: &str, project: &str) -> Result<Option<DesktopRunOwner>> {
+        match self.load_snapshot(id, project) {
+            Ok(snapshot) => Ok(snapshot.desktop_owner),
+            Err(error) if error == "RUN_SNAPSHOT_NOT_FOUND" => Ok(None),
+            Err(error) => Err(error),
+        }
+    }
+
+    pub fn assign_desktop_owner(&mut self, id: &str, project: &str, owner: DesktopRunOwner) -> Result<()> {
+        let tx = self.db.transaction_with_behavior(TransactionBehavior::Immediate).map_err(err)?;
+        let raw: String = tx.query_row(
+            "SELECT s.snapshot FROM run_snapshots s JOIN runs r ON r.id=s.run_id WHERE r.id=?1 AND r.project=?2",
+            params![id, project], |row| row.get(0),
+        ).map_err(err)?;
+        let mut snapshot: RunSnapshot = serde_json::from_str(&raw).map_err(err)?;
+        if let Some(existing) = snapshot.desktop_owner.as_ref() {
+            return if existing.agent_id == owner.agent_id && same_project(&existing.project, &owner.project) { Ok(()) } else { Err("RUN_PROJECT_MISMATCH".into()) };
+        }
+        snapshot.desktop_owner = Some(owner);
+        snapshot.validate()?;
+        tx.execute("UPDATE run_snapshots SET snapshot=?2 WHERE run_id=?1",
+            params![id, serde_json::to_string(&snapshot).map_err(err)?]).map_err(err)?;
+        tx.commit().map_err(err)
     }
 
     /// Associate a real ACP session with an in-flight action. An actor keeps
@@ -504,16 +548,13 @@ impl Journal {
         tx.commit().map_err(err)
     }
 
-    /// 会话属于哪次运行的哪个角色（项目内）。
-    pub fn session_actor(&self, project: &str, session_id: &str) -> Result<Option<(String, String)>> {
-        self.db
-            .query_row(
-                "SELECT a.run_id,a.actor FROM actor_sessions a JOIN runs r ON r.id=a.run_id WHERE r.project=?1 AND a.session_id=?2",
-                params![project, session_id],
-                |row| Ok((row.get(0)?, row.get(1)?)),
-            )
-            .optional()
-            .map_err(err)
+    /// 同一实际目录中，多个 Agent 可能返回相同会话 ID。
+    pub fn session_actors(&self, project: &str, session_id: &str) -> Result<Vec<(String, String)>> {
+        let mut stmt = self.db.prepare(
+            "SELECT a.run_id,a.actor FROM actor_sessions a JOIN runs r ON r.id=a.run_id WHERE r.project=?1 AND a.session_id=?2",
+        ).map_err(err)?;
+        let rows = stmt.query_map(params![project, session_id], |row| Ok((row.get(0)?, row.get(1)?))).map_err(err)?;
+        rows.collect::<std::result::Result<_, _>>().map_err(err)
     }
 
     /// 工作流在会话里发出了这一步的说明，这一轮的编号是 `turn`（ADR 040）。
@@ -551,16 +592,20 @@ impl Journal {
     /// 只有工作流已经在这个会话里发过这一步的说明，之后的轮次才算这一步的。这一步
     /// 做完了、运行结束了、还没发过说明，都不记。返回新记下的事实（推给界面与通知）。
     pub fn record_session_state(&mut self, session_id: &str, state: &SessionState) -> Result<Vec<TurnFact>> {
+        self.record_scoped_session_state(None, session_id, state)
+    }
+
+    pub fn record_scoped_session_state(&mut self, run_id: Option<&str>, session_id: &str, state: &SessionState) -> Result<Vec<TurnFact>> {
         let tx = self
             .db
             .transaction_with_behavior(TransactionBehavior::Immediate)
             .map_err(err)?;
         let links: Vec<(String, String, String, String)> = {
             let mut stmt = tx
-                .prepare("SELECT a.run_id,r.project,a.actor,r.checkpoint FROM actor_sessions a JOIN runs r ON r.id=a.run_id WHERE a.session_id=?1")
+                .prepare("SELECT a.run_id,r.project,a.actor,r.checkpoint FROM actor_sessions a JOIN runs r ON r.id=a.run_id WHERE a.session_id=?1 AND (?2 IS NULL OR a.run_id=?2)")
                 .map_err(err)?;
             let rows = stmt
-                .query_map(params![session_id], |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?, row.get(3)?)))
+                .query_map(params![session_id, run_id], |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?, row.get(3)?)))
                 .map_err(err)?;
             rows.collect::<std::result::Result<_, _>>().map_err(err)?
         };
@@ -774,6 +819,23 @@ impl Journal {
             )
             .map_err(err)
             .and_then(|info| Ok(RunInfo { spans: self.run_spans(id)?, ..info }))
+    }
+
+    /// 记录里属于这个目录的全部写法（Windows 上大小写、斜杠可能不同）。
+    pub fn project_spellings(&self, project: &str) -> Result<Vec<String>> {
+        Ok(self.projects()?.into_iter().filter(|stored| same_project(stored, project)).collect())
+    }
+
+    /// 这个目录的全部运行，带上各自记录里的目录写法；后续读取要用它。
+    pub fn list_runs_in_folder(&self, project: &str) -> Result<Vec<(String, String, Workflow)>> {
+        let mut runs = Vec::new();
+        for stored in self.project_spellings(project)? {
+            for (id, workflow) in self.list_runs(&stored)? {
+                runs.push((self.run_info(&id)?.updated_at, id, stored.clone(), workflow));
+            }
+        }
+        runs.sort_by_key(|run| std::cmp::Reverse(run.0));
+        Ok(runs.into_iter().map(|(_, id, stored, workflow)| (id, stored, workflow)).collect())
     }
 
     pub fn list_runs(&self, project: &str) -> Result<Vec<(String, Workflow)>> {

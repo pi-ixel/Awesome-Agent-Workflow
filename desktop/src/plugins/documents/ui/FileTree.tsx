@@ -1,5 +1,8 @@
-import { fieldSurfaceClass } from "../../../shared/ui/inputStyles.ts";
+import type { CodeOpener } from "../codeNavigation/navigationHistory.ts";
+import { copyFilePath, fileActions } from "./fileActions.ts";
+import { PageFilterSearch } from "../../../shared/ui/PageFilterControls.tsx";
 import { IconButton } from "../../../shared/ui/IconButton.tsx";
+import { ActionButton, Spinner } from "../../../shared/ui/controls.tsx";
 import type { FileEntry } from "../../host/types.ts";
 import { describeUnknownError } from "../../../shared/errors.ts";
 import { CollapsibleTreePane } from "../../../shared/ui/TreeMotion.tsx";
@@ -36,26 +39,28 @@ import {
   type CSSProperties,
 } from "react";
 import { useVirtualizer } from "@tanstack/react-virtual";
+import { useSearchSurface } from "../search/searchSurface.ts";
 import {
   CopyIcon,
+  ChevronDownIcon,
   EllipsisIcon,
   FolderGlyph,
   PanelLeftCloseIcon,
   PanelLeftOpenIcon,
   PanelRightCloseIcon,
   PanelRightOpenIcon,
-  SearchIcon,
   SettingsIcon,
   XIcon,
 } from "../../../shared/ui/icons.tsx";
 import { ContextMenu } from "../../../shared/ui/ContextMenu.tsx";
 import { RefreshButton } from "../../../shared/ui/controls/RefreshButton.tsx";
-import { FilePreview } from "./FilePreview.tsx";
+import { FilePreview,type BlameReader } from "./FilePreview.tsx";
 import {
   insidePath,
   isRemoteProjectPath,
   normalizePath,
   pathKey,
+  pathName,
 } from "../../../shared/panelPaths.ts";
 import { formatCopyablePath } from "../../../shared/workspaceText.ts";
 import { useFeedback } from "../../../shared/ui/feedback.ts";
@@ -68,10 +73,8 @@ import {
 import { FileTreeStickyFolders } from "./file-tree/FileTreeStickyFolders.tsx";
 import { GitCommitVerticalIcon } from "../../../shared/ui/file-icons/icons.tsx";
 import {
-  copyTextToClipboard,
   focusFileTreeRow,
   getFileManagerOpenLabel,
-  getFileManagerRevealLabel,
 } from "./file-tree/helpers.ts";
 import {
   filterChangedRows,
@@ -82,7 +85,8 @@ import {
 } from "./file-tree/model.ts";
 import { useMenuController } from "../../../shared/ui/useMenuController.ts";
 import { getWatchPaths, useFileTreeData } from "./file-tree/useFileTreeData.ts";
-import { useFileSearchIndex } from "./file-tree/useFileSearchIndex.ts";
+import { directorySearch } from "./file-tree/directorySearch.ts";
+import { useFileSearch } from "./file-tree/useFileSearch.ts";
 import {
   useStickyFolders,
   type StickyFolderItem,
@@ -143,25 +147,46 @@ function writeSplitPref(root: string, pref: FileSplitPref): void {
 export function FileTree({
   documents,
   root,
+  contextTab,
   ownerProject = root,
   external = false,
+  readBlame,openGitHistory,
   readGitStatus,
   watchActivity,
   latestFileTabPath,
+  revealDirectory,
+  navigate,
+  openCode,
   openExternal,
   treePosition = "right",
   onOpenTreeSettings,
+  projectSelection,
 }: {
   documents: DocumentsService;
   root: string;
+  contextTab?: string;
   ownerProject?: string;
   external?: boolean;
+  readBlame?:BlameReader;
+  openGitHistory?:(root:string,path:string,blame?:boolean,hash?:string,fileAction?:"head"|"branch"|"commit"|"discard")=>void;
   readGitStatus?: GitService["status"];
   watchActivity?: ProjectWorkspace["subscribeWorkspaceActivity"];
   latestFileTabPath?: string;
+  openCode?: CodeOpener;
+  navigate?: (
+    path: string,
+    line: number | undefined,
+    preview: (path: string, line?: number) => void,
+    anchor?: HTMLElement,
+  ) => Promise<boolean>;
+  revealDirectory?: { readonly data?: Readonly<Record<string, unknown>> };
   openExternal?: (url: string) => Promise<void>;
   treePosition?: "left" | "right";
   onOpenTreeSettings?: () => void;
+  projectSelection?: {
+    readonly paths: readonly string[];
+    readonly onSelect: (path: string) => void;
+  };
   /** 兼容保留（RightPanel 仍传入）：树内点击不再外开 tab——ZCode 形态是
    *  树 + 并列预览区，点击文件只在预览区换内容（见 preview 状态）。 */
   onOpen?: (entry: FileEntry) => void;
@@ -191,6 +216,7 @@ export function FileTree({
   const previewColRef = useRef<HTMLDivElement | null>(null);
   const particleCanvasRef = useRef<HTMLCanvasElement | null>(null);
   const treeVisible = split.visible;
+  useSearchSurface(documents, ownerProject, treeVisible || preview ? contextTab : undefined);
   const treeOnRight = useTreePositionMotion({
     position: treePosition,
     scope: `${ownerProject}\0${root}`,
@@ -324,32 +350,34 @@ export function FileTree({
 
   const normalizedQuery = fileSearchQuery.trim().toLowerCase();
   const hasFileSearchQuery = normalizedQuery.length > 0;
-  const search = useFileSearchIndex({
-    documents,
+  const fallbackSearch = useCallback(
+    (path: string) => Promise.resolve(directorySearch(documents, path)),
+    [documents],
+  );
+  const openSearch = isRemoteProjectPath(root)
+    ? fallbackSearch
+    : documents.openFileSearch ?? fallbackSearch;
+  const search = useFileSearch({
+    open: openSearch,
     root,
-    enabled: hasFileSearchQuery,
+    query: treeVisible ? normalizedQuery : "",
     refreshVersion: searchRefreshVersion,
   });
 
   const searchRows = useMemo<FileTreeRow[]>(() => {
-    if (!hasFileSearchQuery) return [];
-    return search.entries
-      .filter((entry) =>
-        entry.relativePath.toLowerCase().includes(normalizedQuery),
-      )
-      .map((entry) => ({
-        type: entry.directory ? ("directory" as const) : ("file" as const),
-        path: entry.path,
-        key: entry.key,
-        // 搜索结果来自全库平铺索引，同名文件靠相对路径区分。
-        name: entry.relativePath,
-        depth: 0,
-        expanded: false,
-        loaded: false,
-        loading: false,
-        error: null,
-      }));
-  }, [hasFileSearchQuery, normalizedQuery, search.entries]);
+    return search.entries.map((entry) => ({
+      type: entry.directory ? ("directory" as const) : ("file" as const),
+      path: entry.path,
+      key: entry.key,
+      // 搜索结果来自全库平铺索引，同名文件靠相对路径区分。
+      name: entry.relativePath,
+      depth: 0,
+      expanded: false,
+      loaded: false,
+      loading: false,
+      error: null,
+    }));
+  }, [search.entries]);
 
   const visibleRows = useMemo(() => {
     if (hasFileSearchQuery) {
@@ -371,7 +399,6 @@ export function FileTree({
   ]);
 
   // TanStack Virtual 自行维护测量状态，此组件不依赖 React Compiler 自动记忆化。
-  // eslint-disable-next-line react-hooks/incompatible-library
   const rowVirtualizer = useVirtualizer({
     count: visibleRows.length,
     getScrollElement: () => scrollRef.current,
@@ -459,8 +486,7 @@ export function FileTree({
   );
 
   const revealSearchDirectory = useCallback(
-    (row: FileTreeRow) => {
-      if (row.type !== "directory") return;
+    (row: Pick<FileTreeRow, "path" | "key">) => {
       const chain = [
         ...getAncestorDirectories(root, row.path),
         { path: row.path, key: row.key },
@@ -484,6 +510,14 @@ export function FileTree({
     [loadDirectory, root, setExpandedKeys],
   );
 
+  useEffect(() => {
+    const path = revealDirectory?.data?.directory;
+    if (typeof path !== "string" || !insidePath(root, path)) return;
+    setSplit((current) => current.visible ? current : { ...current, visible: true });
+    setChangedOnly(false);
+    revealSearchDirectory({ path, key: pathKey(path) });
+  }, [revealDirectory, revealSearchDirectory, root]);
+
   const directoryAction = useCallback(
     (row: FileTreeRow) => {
       if (hasFileSearchQuery) {
@@ -493,25 +527,6 @@ export function FileTree({
       toggleDirectory(row);
     },
     [hasFileSearchQuery, revealSearchDirectory, toggleDirectory],
-  );
-
-  /** ZCode 形态：树行点击 = 选中 pill + 并列预览区换内容，不开 tab、不遮挡树。 */
-  const openPrimary = useCallback(
-    function openFilePreview(row: FileTreeRow) {
-      if (row.type === "directory") {
-        directoryAction(row);
-        return;
-      }
-      if (tree.gitStatusByPath.get(row.key) === "deleted") {
-        // deleted 虚拟行来自 Git 状态补全，真实文件已不存在，只选中不打开。
-        return;
-      }
-      if (preview && pathKey(preview.path) === pathKey(row.path)) return;
-      if (!documents.editor.guard(() => openFilePreview(row))) return;
-      setSelectedKey(row.key);
-      setPreview({ path: row.path });
-    },
-    [documents, directoryAction, tree.gitStatusByPath, preview],
   );
 
   /** 预览面包屑层级点击：清搜索、逐级展开回树态并定位该目录。 */
@@ -539,12 +554,7 @@ export function FileTree({
 
   /** 预览正文内链（markdown 链接等）：预览区换内容 + 树逐级展开定位。 */
   const openPreviewPath = useCallback(
-    function openPath(path: string, line?: number) {
-      if (
-        pathKey(preview?.path ?? "") !== pathKey(path) &&
-        !documents.editor.guard(() => openPath(path, line))
-      )
-        return;
+    (path: string, line?: number) => {
       setPreview({ path, line });
       const ancestorDirectories = getAncestorDirectories(root, path);
       pendingRevealKeyRef.current = pathKey(path);
@@ -560,28 +570,21 @@ export function FileTree({
         }
       })();
     },
-    [documents, loadDirectory, root, setExpandedKeys, preview],
+    [loadDirectory, root, setExpandedKeys],
   );
 
-  const copyPath = useCallback(async (text: string) => {
-    const ok = await copyTextToClipboard(text);
-    notify?.({
-      message: ok ? "已复制" : "复制失败",
-      variant: ok ? "ok" : "danger",
-      dedupeKey: "file-tree-copy",
-    });
-  }, [notify]);
+  const navigateFile = useCallback((path: string, line?: number, anchor?: HTMLElement) => {
+    if (!navigate) return openPreviewPath(path, line);
+    void navigate(path, line, openPreviewPath, anchor).catch((cause: unknown) =>
+      notify?.({ message: describeUnknownError(cause), variant: "danger" }));
+  }, [navigate, notify, openPreviewPath]);
 
-  const revealEntry = useCallback(async (row: FileTreeRow) => {
-    try {
-      await documents.openInFileManager(row.path, "reveal");
-    } catch (error) {
-      notify?.({
-        message: `无法打开该条目：${describeUnknownError(error)}`,
-        variant: "danger",
-      });
-    }
-  }, [documents, notify]);
+  const openPrimary = useCallback((row: FileTreeRow, anchor: HTMLElement) => {
+    if (row.type === "directory") directoryAction(row);
+    else if (tree.gitStatusByPath.get(row.key) !== "deleted") navigateFile(row.path, undefined, anchor);
+  }, [directoryAction, tree.gitStatusByPath, navigateFile]);
+
+  const copyPath = useCallback((text: string) => copyFilePath(text, notify), [notify]);
 
   const openWorkspaceInFileManager = useCallback(async () => {
     try {
@@ -595,7 +598,7 @@ export function FileTree({
   }, [documents, root, notify]);
 
   const openRowMenu = useCallback(
-    (row: FileTreeRow, x: number, y: number) => {
+    (row: FileTreeRow, x: number, y: number, anchor: HTMLElement) => {
       setSelectedKey(row.key);
       const deleted =
         row.type === "file" && tree.gitStatusByPath.get(row.key) === "deleted";
@@ -612,39 +615,24 @@ export function FileTree({
               // 菜单快照可能滞后，按 key 取最新行再执行主动作。
               const current =
                 tree.rows.find((item) => item.key === row.key) ?? row;
-              openPrimary(current);
+              openPrimary(current, anchor);
             },
           },
           { type: "separator" },
-          ...(remote
-            ? []
-            : [
-                {
-                  id: "reveal",
-                  label: getFileManagerRevealLabel(),
-                  disabled: deleted,
-                  onSelect: () => void revealEntry(row),
-                },
-              ]),
-          {
-            id: "copy-absolute-path",
-            label: "复制绝对路径",
-            onSelect: () => void copyPath(formatCopyablePath(row.path)),
-          },
-          {
-            id: "copy-relative-path",
-            label: "复制相对路径",
-            onSelect: () => void copyPath(getRelativePath(root, row.path)),
-          },
+          ...(!remote&&!external&&row.type==="file"&&openGitHistory?[{id:"git",label:"Git",children:[
+            ...(["head","branch","commit","discard"] as const).map(id=>({id,label:{head:"与 HEAD 比较",branch:"与分支比较",commit:"与提交比较",discard:"撤销工作区修改"}[id],onSelect:()=>openGitHistory(root,getRelativePath(root,row.path),false,undefined,id)})),
+            {id:"history",label:"文件历史",onSelect:()=>openGitHistory(root,getRelativePath(root,row.path))},{id:"blame",label:"逐行追溯",onSelect:()=>openGitHistory(root,getRelativePath(root,row.path),true)}]}]:[]),
+          ...fileActions(documents, root, row, notify, deleted),
         ],
         { x, y, side: "bottom" },
       );
     },
     [
-      copyPath,
+      documents,
+      notify,
       openMenu,
       openPrimary,
-      revealEntry,
+      openGitHistory,external,
       root,
       tree.gitStatusByPath,
       tree.rows,
@@ -683,18 +671,48 @@ export function FileTree({
 
   const handlers = useMemo<FileTreeRowHandlers>(
     () => ({
-      onSelect: (row) => {
-        if (row.type === "directory" || !documents.editor.unsaved().length)
-          setSelectedKey(row.key);
-      },
+      usesPointerDrag: documents.usesPointerFileDrag,
+      preview: documents.preview,
+      onSelect: (row) => setSelectedKey(row.key),
       onToggleDirectory: directoryAction,
       onOpenFile: openPrimary,
       onOpenContextMenu: openRowMenu,
+      onCopy: (row) => {
+        const clipboard = documents.fileClipboard;
+        if (!clipboard) {
+          void copyPath(formatCopyablePath(row.path));
+          return;
+        }
+        void clipboard
+          .write(
+            JSON.stringify({ type: row.type, path: row.path, name: row.name }),
+            row.path,
+          )
+          .then(
+            () =>
+              notify?.({
+                message: "已复制",
+                variant: "ok",
+                dedupeKey: "file-tree-copy",
+              }),
+            () =>
+              notify?.({
+                message: "复制失败，请重试",
+                variant: "danger",
+                dedupeKey: "file-tree-copy",
+              }),
+          );
+      },
     }),
-    [documents, directoryAction, openPrimary, openRowMenu],
+    [documents, directoryAction, openPrimary, openRowMenu, copyPath, notify],
   );
 
   const virtualItems = rowVirtualizer.getVirtualItems();
+  const { loadMore } = search;
+  const isNearSearchEnd = (virtualItems.at(-1)?.index ?? -1) >= visibleRows.length - 32;
+  useEffect(() => {
+    if (isNearSearchEnd) loadMore?.();
+  }, [isNearSearchEnd, loadMore]);
   const scrollOffset = rowVirtualizer.scrollOffset ?? 0;
   const stickyItems = useStickyFolders({
     rows: visibleRows,
@@ -812,66 +830,114 @@ export function FileTree({
         className={`@container relative isolate flex min-h-0 flex-1 ${treeOnRight ? "flex-row-reverse" : "flex-row"}`}
       >
         <>
-            <CollapsibleTreePane
-              paneRef={treeColRef}
-              open={treeVisible}
-              width={`var(${TREE_PREVIEW_WIDTH}, ${treeWidth(split.ratio, "%")})`}
-              contentWidth={treeWidth(split.ratio, "cqw")}
-              resizing={resizingTree}
-              scope={root}
-            >
-              {/* 搜索在目录模组内（ZCode 图1/2：树列宽，不横跨预览列） */}
-              <div className="flex shrink-0 items-center px-2 pb-1.5 pt-2">
-                <div className="relative min-w-0 flex-1">
-                  <SearchIcon className="pointer-events-none absolute left-2 top-1/2 ui-icon-14 -translate-y-1/2 text-ink-subtlest" />
-                  <input
-                    type="text"
-                    value={fileSearchQuery}
-                    placeholder="搜索文件..."
-                    aria-label="搜索文件"
-                    className={`${fieldSurfaceClass} min-h-6 w-full py-0.5 pl-[calc(14px_+_14*var(--ui-icon-unit))] pr-7 text-ui-xs`}
-                    onChange={(event) =>
-                      setFileSearchQuery(event.currentTarget.value)
-                    }
-                  />
-                  {fileSearchQuery.length > 0 ? (
-                    <IconButton iconSize="compact"
-                      type="button"
-                      aria-label="清空文件搜索"
-                      data-hint="清空文件搜索"
-                      className="absolute right-1 top-1/2 flex -translate-y-1/2 items-center justify-center rounded-control text-ink-subtlest transition-colors hover:bg-surface-hover hover:text-ink"
-                      onClick={() => setFileSearchQuery("")}
-                    >
-                      <XIcon className="ui-icon-12" />
-                    </IconButton>
-                  ) : null}
-                </div>
+          <CollapsibleTreePane
+            paneRef={treeColRef}
+            open={treeVisible}
+            width={`var(${TREE_PREVIEW_WIDTH}, ${treeWidth(split.ratio, "%")})`}
+            contentWidth={treeWidth(split.ratio, "cqw")}
+            resizing={resizingTree}
+            scope={root}
+          >
+            {/* 搜索在目录模组内（ZCode 图1/2：树列宽，不横跨预览列） */}
+            <div className="flex shrink-0 items-center px-2 pb-1.5 pt-2">
+              <div className="relative min-w-0 flex-1">
+                <PageFilterSearch
+                  label="搜索文件"
+                  placeholder="搜索文件…"
+                  value={fileSearchQuery}
+                  onChange={setFileSearchQuery}
+                  className={`w-full [&_input::-webkit-search-cancel-button]:hidden ${search.loading ? "[&_input]:pr-12" : "[&_input]:pr-7"}`}
+                  compact
+                />
+                {search.loading ? (
+                  <span
+                    role="status"
+                    aria-label="正在搜索文件"
+                    className="pointer-events-none absolute right-8 top-1/2 flex -translate-y-1/2 text-ink-subtle"
+                  >
+                    <Spinner className="ui-icon-12" />
+                  </span>
+                ) : null}
+                {fileSearchQuery.length > 0 ? (
+                  <IconButton
+                    iconSize="compact"
+                    type="button"
+                    aria-label="清空文件搜索"
+                    data-hint="清空文件搜索"
+                    className="absolute right-1 top-1/2 flex -translate-y-1/2 items-center justify-center rounded-control text-ink-subtlest transition-colors hover:bg-surface-hover hover:text-ink"
+                    onClick={() => setFileSearchQuery("")}
+                  >
+                    <XIcon className="ui-icon-12" />
+                  </IconButton>
+                ) : null}
               </div>
-              <div className="flex shrink-0 items-center px-2 pb-1.5">
-                <div className="flex min-w-0 flex-1 items-center gap-1">
-                  <h3
-                    className="min-w-0 truncate py-0.5 pl-2.5 pr-0.5 text-ui-sm font-medium text-ink-subtlest"
-                    style={{ whiteSpace: "nowrap" }}
+            </div>
+            <div className="flex shrink-0 items-center px-2 pb-1.5">
+              <div className="flex min-w-0 flex-1 items-center gap-1">
+                {projectSelection && projectSelection.paths.length > 1 ? (
+                  <ActionButton
+                    tone="ghost"
+                    size="compact"
+                    aria-label={`切换文件树项目，当前项目 ${title}`}
+                    aria-haspopup="menu"
+                    aria-expanded={menu?.id === "projects" && !menu.closing}
+                    className="min-w-0 max-w-full text-ink"
+                    onClick={(event) => {
+                      if (menu?.id === "projects" && !menu.closing) {
+                        dismissMenu();
+                        return;
+                      }
+                      openMenu(
+                        "projects",
+                        "文件树项目",
+                        projectSelection.paths.map((path) => {
+                          const selected = pathKey(path) === rootKey;
+                          const select = () => projectSelection.onSelect(path);
+                          return {
+                            id: path,
+                            label: pathName(path),
+                            icon: <FolderGlyph isExpanded={selected} className="ui-icon-16 shrink-0 text-ink-subtle" />,
+                            radio: true,
+                            selected,
+                            onSelect: () => {
+                              if (!selected) select();
+                            },
+                          };
+                        }),
+                        { trigger: event.currentTarget, align: "start" },
+                      );
+                    }}
+                    leadingIcon={<FolderGlyph className="ui-icon-16 shrink-0 text-ink-subtle" />}
+                    trailingIcon={<ChevronDownIcon className="ui-icon-12 shrink-0 text-ink-faint" />}
+                    labelOverflow="truncate"
                   >
                     {title}
+                  </ActionButton>
+                ) : (
+                  <h3 className="flex min-w-0 items-center gap-1.5 py-0.5 pl-2.5 pr-0.5 text-ui-sm font-medium text-ink-subtle">
+                    <FolderGlyph className="ui-icon-16 shrink-0 text-ink-subtle" />
+                    <span className="truncate">{title}</span>
                   </h3>
-                </div>
-                <IconButton iconSize="compact"
-                  type="button"
-                  aria-label="更多"
-                  data-hint="更多"
-                  aria-haspopup="menu"
-                  aria-expanded={menu?.id === "header" && !menu.closing}
-                  className="flex items-center justify-center rounded-control text-ink-subtle transition-colors hover:bg-surface-hover hover:text-ink"
-                  onClick={(event) => {
-                    if (menu?.id === "header" && !menu.closing) dismissMenu();
-                    else openHeaderMenu(event.currentTarget);
-                  }}
-                >
-                  <EllipsisIcon className="ui-icon-14" />
-                </IconButton>
-                {tree.gitStatusAvailable ? (
-                  <IconButton iconSize="compact"
+                )}
+              </div>
+              <IconButton
+                iconSize="compact"
+                type="button"
+                aria-label="更多"
+                data-hint="更多"
+                aria-haspopup="menu"
+                aria-expanded={menu?.id === "header" && !menu.closing}
+                className="flex items-center justify-center rounded-control text-ink-subtle transition-colors hover:bg-surface-hover hover:text-ink"
+                onClick={(event) => {
+                  if (menu?.id === "header" && !menu.closing) dismissMenu();
+                  else openHeaderMenu(event.currentTarget);
+                }}
+              >
+                <EllipsisIcon className="ui-icon-14" />
+              </IconButton>
+              {tree.gitStatusAvailable ? (
+                  <IconButton
+                    iconSize="compact"
                     type="button"
                     aria-pressed={changedOnly}
                     aria-label={changedOnly ? "显示全部文件" : "仅显示变更文件"}
@@ -926,10 +992,8 @@ export function FileTree({
                     rootError={
                       hasFileSearchQuery ? search.error : blockingRootError
                     }
-                    showInitialLoading={
-                      showInitialLoading ||
-                      (hasFileSearchQuery && search.loading && !search.loaded)
-                    }
+                    showInitialLoading={!hasFileSearchQuery && showInitialLoading}
+                    waitingForSearch={search.loading || !!loadMore}
                     rows={visibleRows}
                     virtualItems={virtualItems}
                     listRef={handleListRef}
@@ -945,9 +1009,9 @@ export function FileTree({
                     handlers={handlers}
                     virtual={visibleRows.length > 100}
                   />
-                  {tree.rootTruncated ? (
+                  {!hasFileSearchQuery && tree.rootTruncated ? (
                     <p className="px-2 py-1 text-2xs text-warn-ink">
-                      此目录超过 10000 项，仅显示部分条目
+                      宿主仅返回此目录的部分条目
                     </p>
                   ) : null}
                 </div>
@@ -998,13 +1062,17 @@ export function FileTree({
         >
           {preview ? (
             <FilePreview
+              contextTab={contextTab}
+              readBlame={readBlame}
+              openGitHistory={external||isRemoteProjectPath(root)?undefined:openGitHistory}
               documents={documents}
               key={`${preview.path}:${preview.line ?? 0}`}
               path={preview.path}
               project={root}
               ownerProject={ownerProject}
               line={preview.line}
-              onOpen={openPreviewPath}
+              openCode={openCode}
+              onOpen={navigateFile}
               openExternal={openExternal}
               onNavigate={navigateToDirectory}
               headerPortalTo={headerContainer}

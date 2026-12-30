@@ -9,6 +9,7 @@ use sha2::{Digest, Sha256};
 use std::{
     collections::{HashMap, HashSet},
     convert::Infallible,
+    io::Write as _,
     path::{Path, PathBuf},
     process::Stdio,
     sync::{
@@ -83,9 +84,7 @@ struct PendingApproval {
     sender: oneshot::Sender<bool>,
 }
 
-#[derive(Default)]
-pub struct ControlRegistry;
-
+#[derive(Clone, serde::Serialize)]
 pub struct ControlActivation {
     pub session_id: String,
     pub activation_id: String,
@@ -108,53 +107,117 @@ pub enum ControlMode {
     Physical,
 }
 
+#[derive(Default)]
+pub struct ControlRegistry {
+    activations: Vec<ControlActivation>,
+    next_id: HashMap<String, usize>,
+}
+
 impl ControlRegistry {
     pub fn len(&self) -> usize {
-        unimplemented!("ISS-0127 P1 空壳")
+        self.activations.len()
     }
 
-    pub fn contains(&self, _session_id: &str) -> bool {
-        unimplemented!("ISS-0127 P1 空壳")
+    pub fn contains(&self, session_id: &str) -> bool {
+        self.activations
+            .iter()
+            .any(|activation| activation.session_id == session_id)
     }
 
     pub fn overlay_mode(&self) -> ControlMode {
-        unimplemented!("ISS-0127 P1 空壳")
-    }
-    pub fn activate(&mut self, _session_id: &str) -> ControlActivation {
-        unimplemented!("ISS-0127 P1 空壳")
+        ControlMode::Structured
     }
 
-    pub fn release(&mut self, _session_id: &str, _activation_id: &str) -> ControlRelease {
-        unimplemented!("ISS-0127 P1 空壳")
+    pub fn sessions(&self) -> Vec<ControlActivation> {
+        self.activations.clone()
+    }
+
+    pub fn activate(&mut self, session_id: &str) -> ControlActivation {
+        if let Some(index) = self
+            .activations
+            .iter()
+            .position(|activation| activation.session_id == session_id)
+        {
+            let activation = self.activations.remove(index);
+            self.activations.push(activation.clone());
+            return activation;
+        }
+        let next_id = self.next_id.entry(session_id.into()).or_default();
+        *next_id += 1;
+        let activation = ControlActivation {
+            session_id: session_id.into(),
+            activation_id: format!("{session_id}{next_id}"),
+        };
+        self.activations.push(activation.clone());
+        activation
+    }
+
+    pub fn release(&mut self, session_id: &str, activation_id: &str) -> ControlRelease {
+        let index = self.activations.iter().position(|activation| {
+            activation.session_id == session_id && activation.activation_id == activation_id
+        });
+        let removed = index.is_some();
+        if let Some(index) = index {
+            self.activations.remove(index);
+        }
+        ControlRelease {
+            removed,
+            session_id: session_id.into(),
+            activation_id: activation_id.into(),
+        }
     }
 
     pub fn target(&self) -> Option<ControlActivation> {
-        unimplemented!("ISS-0127 P1 空壳")
+        self.activations.last().cloned()
     }
 
-    pub fn rebind(&mut self, _previous: &str, _current: &str) -> ControlActivation {
-        unimplemented!("ISS-0127 P1 空壳")
+    pub fn rebind(&mut self, previous: &str, current: &str) -> ControlActivation {
+        if let Some(activation) = self
+            .activations
+            .iter_mut()
+            .find(|activation| activation.session_id == previous)
+        {
+            activation.session_id = current.into();
+            return activation.clone();
+        }
+        self.activate(current)
     }
 
-    pub fn retire(&mut self, _session_id: &str) -> ControlRelease {
-        unimplemented!("ISS-0127 P1 空壳")
+    pub fn retire(&mut self, session_id: &str) -> ControlRelease {
+        self.revoke(session_id)
     }
 
-    pub fn revoke(&mut self, _session_id: &str) -> ControlRelease {
-        unimplemented!("ISS-0127 P1 空壳")
+    pub fn revoke(&mut self, session_id: &str) -> ControlRelease {
+        let activation_id = self
+            .activations
+            .iter()
+            .find(|activation| activation.session_id == session_id)
+            .map(|activation| activation.activation_id.clone())
+            .unwrap_or_default();
+        let before = self.activations.len();
+        self.activations
+            .retain(|activation| activation.session_id != session_id);
+        ControlRelease {
+            removed: self.activations.len() != before,
+            session_id: session_id.into(),
+            activation_id,
+        }
     }
 
-    pub fn clear(&mut self, _generation: &str) -> ControlClear {
-        unimplemented!("ISS-0127 P1 空壳")
+    pub fn clear(&mut self, generation: &str) -> ControlClear {
+        ControlClear {
+            generation: generation.into(),
+            inactive: std::mem::take(&mut self.activations),
+        }
     }
 }
 
-pub fn requires_overlay(_tool: &str) -> bool {
-    unimplemented!("ISS-0127 P1 空壳")
+pub fn requires_overlay(tool: &str) -> bool {
+    WRITE_TOOLS.contains(&tool)
 }
 
-pub fn requires_physical_lease(_tool: &str, _has_structured_element: bool) -> bool {
-    unimplemented!("ISS-0127 P1 空壳")
+pub fn requires_physical_lease(tool: &str, has_structured_element: bool) -> bool {
+    PHYSICAL_TOOLS.contains(&tool) && !has_structured_element
 }
 
 struct BridgeControl<R: tauri::Runtime> {
@@ -174,6 +237,8 @@ struct BridgeControl<R: tauri::Runtime> {
     app: AppHandle<R>,
     overlays: Mutex<crate::deskpilot_overlay::OverlayWindows<R>>,
     allowed_apps: Mutex<crate::deskpilot_apps::AllowedApps>,
+    control: Mutex<ControlRegistry>,
+    control_diagnostics: Mutex<Option<String>>,
     terminated_sessions: Arc<Mutex<HashSet<String>>>,
 }
 
@@ -340,21 +405,144 @@ async fn request_approval<R: tauri::Runtime>(
     matches!(outcome, Ok(Ok(true)))
 }
 
-fn show_overlay<R: tauri::Runtime>(
+fn show_overlay_mode<R: tauri::Runtime>(
     control: &Arc<BridgeControl<R>>,
     session_id: &str,
-    paused: bool,
+    mode: ControlMode,
 ) -> std::result::Result<(), (String, String)> {
     control
         .overlays
         .lock()
         .expect("提示窗口锁")
-        .show(&control.app, session_id, paused)
+        .show_mode(&control.app, session_id, false, mode)
         .map_err(|error| ("OVERLAY_UNAVAILABLE".into(), error))
 }
 
 fn hide_overlay<R: tauri::Runtime>(control: &Arc<BridgeControl<R>>) {
     control.overlays.lock().expect("提示窗口锁").hide();
+}
+
+fn control_mode<R: tauri::Runtime>(control: &Arc<BridgeControl<R>>, physical: bool) -> ControlMode {
+    if physical || control.lease.lock().expect("租约锁").is_some() {
+        ControlMode::Physical
+    } else {
+        ControlMode::Structured
+    }
+}
+
+fn record_control_event<R: tauri::Runtime>(
+    control: &Arc<BridgeControl<R>>,
+    event: &str,
+    activation: &ControlActivation,
+    mode: ControlMode,
+) {
+    let path = control.root.join("control-events.jsonl");
+    let record = || {
+        let mut file = std::fs::OpenOptions::new()
+            .create(true)
+            .append(true)
+            .open(&path)
+            .map_err(io_error)?;
+        file.write_all(
+            json!({
+                "generation": control.generation,
+                "session_id": activation.session_id,
+                "activation_id": activation.activation_id,
+                "event": event,
+                "mode": format!("{mode:?}"),
+                "epoch": now_epoch(),
+            })
+            .to_string()
+            .as_bytes(),
+        )
+        .map_err(io_error)?;
+        file.write_all(b"\n").map_err(io_error)
+    };
+    if std::env::var_os("AAW_DESKPILOT_CONTROL_LOG_FAIL").is_some() || record().is_err() {
+        *control.control_diagnostics.lock().expect("控制诊断锁") =
+            Some(path.to_string_lossy().into_owned());
+    }
+}
+
+fn activate_control<R: tauri::Runtime>(
+    control: &Arc<BridgeControl<R>>,
+    session_id: &str,
+    physical: bool,
+) -> std::result::Result<(), (String, String)> {
+    let existed = control
+        .control
+        .lock()
+        .expect("控制注册表锁")
+        .contains(session_id);
+    let activation = control
+        .control
+        .lock()
+        .expect("控制注册表锁")
+        .activate(session_id);
+    let previous_mode = control_mode(control, false);
+    let mode = control_mode(control, physical);
+    if let Err(error) = show_overlay_mode(control, session_id, mode) {
+        control
+            .control
+            .lock()
+            .expect("控制注册表锁")
+            .release(session_id, &activation.activation_id);
+        return Err(error);
+    }
+    if !existed {
+        let _ = control.app.emit(
+            "deskpilot://control",
+            json!({"session_id": session_id, "activation_id": activation.activation_id, "active": true}),
+        );
+        record_control_event(control, "active", &activation, mode);
+    }
+    if !existed || previous_mode != mode {
+        record_control_event(control, "mode", &activation, mode);
+    }
+    Ok(())
+}
+
+fn finish_control_release<R: tauri::Runtime>(
+    control: &Arc<BridgeControl<R>>,
+    release: ControlRelease,
+) {
+    let had_lease = control
+        .lease
+        .lock()
+        .expect("租约锁")
+        .as_ref()
+        .is_some_and(|lease| lease.session_id == release.session_id);
+    if had_lease {
+        control.lease.lock().expect("租约锁").take();
+        let _ = control.app.emit(
+            "deskpilot://lease",
+            json!({"session_id": release.session_id, "active": false, "paused": false}),
+        );
+    }
+    if release.removed {
+        let _ = control.app.emit(
+            "deskpilot://control",
+            json!({"session_id": release.session_id, "activation_id": release.activation_id, "active": false}),
+        );
+        record_control_event(
+            control,
+            "inactive",
+            &ControlActivation {
+                session_id: release.session_id,
+                activation_id: release.activation_id,
+            },
+            control_mode(control, false),
+        );
+    }
+    let target = control.control.lock().expect("控制注册表锁").target();
+    let Some(target) = target else {
+        hide_overlay(control);
+        return;
+    };
+    let mode = control_mode(control, false);
+    if show_overlay_mode(control, &target.session_id, mode).is_err() {
+        hide_overlay(control);
+    }
 }
 
 fn response_key(forwarded_id: &str) -> String {
@@ -526,8 +714,10 @@ async fn check_write<R: tauri::Runtime>(
     control: Arc<BridgeControl<R>>,
     session_id: &str,
     process: &str,
+    tool: &str,
     physical: bool,
 ) -> std::result::Result<(), (String, String)> {
+    debug_assert!(requires_overlay(tool));
     let _admission = control.admission.lock().await;
     if control
         .terminated_sessions
@@ -571,46 +761,49 @@ async fn check_write<R: tauri::Runtime>(
             "需要用户在 AAW 中批准目标应用权限".into(),
         ));
     }
-    if !physical {
-        return Ok(());
-    }
-    if let Some(lease) = control.lease.lock().expect("租约锁").clone() {
-        if lease.expires_epoch > now_epoch() && lease.session_id != session_id {
-            return Err(("LEASE_CONFLICT".into(), "另一会话正在接管桌面输入".into()));
+    if physical {
+        let current_lease = { control.lease.lock().expect("租约锁").clone() };
+        if let Some(lease) = current_lease {
+            if lease.expires_epoch > now_epoch() && lease.session_id != session_id {
+                return Err(("LEASE_CONFLICT".into(), "另一会话正在接管桌面输入".into()));
+            }
+            if lease.expires_epoch > now_epoch() && lease.session_id == session_id {
+                activate_control(&control, session_id, true)?;
+                return Ok(());
+            }
         }
-        if lease.expires_epoch > now_epoch() && lease.session_id == session_id {
-            return Ok(());
+        control.lease.lock().expect("租约锁").take();
+        let has_app_grant = if process.is_empty() {
+            control
+                .desktop_grants
+                .lock()
+                .expect("桌面授权锁")
+                .contains(session_id)
+        } else {
+            control
+                .allowed_apps
+                .lock()
+                .expect("应用白名单锁")
+                .contains(process)
+        };
+        if !has_app_grant
+            && !request_approval(control.clone(), session_id, "takeover", process, "L2").await
+        {
+            return Err(("TAKEOVER_REQUIRED".into(), "需要用户批准阶段接管".into()));
         }
     }
-    control.lease.lock().expect("租约锁").take();
-    let has_app_grant = if process.is_empty() {
-        control
-            .desktop_grants
-            .lock()
-            .expect("桌面授权锁")
-            .contains(session_id)
-    } else {
-        control
-            .allowed_apps
-            .lock()
-            .expect("应用白名单锁")
-            .contains(process)
-    };
-    if !has_app_grant
-        && !request_approval(control.clone(), session_id, "takeover", process, "L2").await
-    {
-        return Err(("TAKEOVER_REQUIRED".into(), "需要用户批准阶段接管".into()));
+    activate_control(&control, session_id, physical)?;
+    if physical {
+        *control.lease.lock().expect("租约锁") = Some(Lease {
+            session_id: session_id.into(),
+            generation: control.generation.clone(),
+            expires_epoch: now_epoch() + 3600,
+        });
+        let _ = control.app.emit(
+            "deskpilot://lease",
+            json!({"session_id": session_id, "active": true, "paused": false}),
+        );
     }
-    show_overlay(&control, session_id, false)?;
-    *control.lease.lock().expect("租约锁") = Some(Lease {
-        session_id: session_id.into(),
-        generation: control.generation.clone(),
-        expires_epoch: now_epoch() + 3600,
-    });
-    let _ = control.app.emit(
-        "deskpilot://lease",
-        json!({"session_id": session_id, "active": true, "paused": false}),
-    );
     Ok(())
 }
 
@@ -739,9 +932,9 @@ async fn call_mcp<R: tauri::Runtime>(
                     .pointer("/params/arguments/name")
                     .and_then(Value::as_str)
                     .is_some_and(|name| !name.is_empty());
-            let physical = PHYSICAL_TOOLS.contains(&tool.as_str()) && !structured_scroll;
+            let physical = requires_physical_lease(&tool, structured_scroll);
             if let Err((code, error_message)) =
-                check_write(control.clone(), &session_id, process, physical).await
+                check_write(control.clone(), &session_id, process, &tool, physical).await
             {
                 discard_pending_call(&control, &wait);
                 return Ok(Some(tool_error(
@@ -1118,6 +1311,8 @@ async fn start_bridge<R: tauri::Runtime>(
         allowed_apps: Mutex::new(crate::deskpilot_apps::AllowedApps::load(
             root.join("allowed-apps.json"),
         )?),
+        control: Mutex::new(ControlRegistry::default()),
+        control_diagnostics: Mutex::new(None),
         terminated_sessions,
     });
     let reader_control = control.clone();
@@ -1134,6 +1329,14 @@ async fn start_bridge<R: tauri::Runtime>(
                 let _ = sender.send(value);
             }
         }
+        reader_control
+            .control
+            .lock()
+            .expect("控制注册表锁")
+            .clear(&reader_control.generation);
+        reader_control.lease.lock().expect("租约锁").take();
+        hide_overlay(&reader_control);
+        cancel_pending_io(&reader_control);
     });
     let server_control = control.clone();
     tokio::spawn(async move {
@@ -1243,21 +1446,13 @@ impl<R: tauri::Runtime> DeskPilotHost<R> {
             .lock()
             .expect("桌面授权锁")
             .remove(session_id);
-        if bridge
+        let release = bridge
             .control
-            .lease
+            .control
             .lock()
-            .expect("租约锁")
-            .as_ref()
-            .is_some_and(|lease| lease.session_id == session_id)
-        {
-            bridge.control.lease.lock().expect("租约锁").take();
-            hide_overlay(&bridge.control);
-            let _ = bridge.control.app.emit(
-                "deskpilot://lease",
-                json!({"session_id": session_id, "active": false, "paused": false}),
-            );
-        }
+            .expect("控制注册表锁")
+            .retire(session_id);
+        finish_control_release(&bridge.control, release);
         if bridge.control.sessions.lock().expect("会话表锁").is_empty() {
             if let Some(mut bridge) = guard.take() {
                 bridge.child.kill().await.map_err(io_error)?;
@@ -1299,6 +1494,12 @@ impl<R: tauri::Runtime> DeskPilotHost<R> {
             grants.insert(current.to_string());
         }
         drop(grants);
+        bridge
+            .control
+            .control
+            .lock()
+            .expect("控制注册表锁")
+            .rebind(previous, current);
         if bridge
             .control
             .lease
@@ -1420,12 +1621,40 @@ impl<R: tauri::Runtime> DeskPilotHost<R> {
         Ok(())
     }
 
-    pub async fn release_control(&self, _session_id: &str, _activation_id: &str) -> Result<bool> {
-        Err("ISS-0127 P1 release_control 未实现".into())
+    pub async fn release_control(&self, session_id: &str, activation_id: &str) -> Result<bool> {
+        valid_session(session_id)?;
+        let guard = self.bridge.lock().await;
+        let Some(bridge) = guard.as_ref() else {
+            return Ok(false);
+        };
+        let release = bridge
+            .control
+            .control
+            .lock()
+            .expect("控制注册表锁")
+            .release(session_id, activation_id);
+        let removed = release.removed;
+        finish_control_release(&bridge.control, release);
+        Ok(removed)
     }
 
     pub async fn takeover_active(&self) -> Result<()> {
-        Err("ISS-0127 P1 takeover_active 未实现".into())
+        let target = {
+            let guard = self.bridge.lock().await;
+            let Some(bridge) = guard.as_ref() else {
+                return Ok(());
+            };
+            bridge
+                .control
+                .control
+                .lock()
+                .expect("控制注册表锁")
+                .target()
+        };
+        let Some(target) = target else {
+            return Ok(());
+        };
+        self.takeover(&target.session_id).await
     }
 
     pub async fn takeover(&self, session_id: &str) -> Result<()> {
@@ -1440,17 +1669,13 @@ impl<R: tauri::Runtime> DeskPilotHost<R> {
         };
         cancel_pending_approvals(&bridge.control);
         Self::cancel_active_tools(&bridge.control).await?;
-        let should_release = bridge
+        let release = bridge
             .control
-            .lease
+            .control
             .lock()
-            .expect("租约锁")
-            .as_ref()
-            .is_some_and(|lease| lease.session_id == session_id);
-        if should_release {
-            bridge.control.lease.lock().expect("租约锁").take();
-            hide_overlay(&bridge.control);
-        }
+            .expect("控制注册表锁")
+            .revoke(session_id);
+        finish_control_release(&bridge.control, release);
         let _ = bridge.control.app.emit(
             "deskpilot://takeover",
             json!({"session_id": session_id, "paused": false}),
@@ -1464,25 +1689,13 @@ impl<R: tauri::Runtime> DeskPilotHost<R> {
         let Some(bridge) = guard.as_ref() else {
             return Ok(());
         };
-        let should_release = bridge
+        let release = bridge
             .control
-            .lease
+            .control
             .lock()
-            .expect("租约锁")
-            .as_ref()
-            .is_some_and(|lease| lease.session_id == session_id);
-        if should_release {
-            bridge.control.lease.lock().expect("租约锁").take();
-            hide_overlay(&bridge.control);
-            let _ = bridge.control.app.emit(
-                "deskpilot://lease",
-                json!({
-                    "session_id": session_id,
-                    "active": false,
-                    "paused": false,
-                }),
-            );
-        }
+            .expect("控制注册表锁")
+            .retire(session_id);
+        finish_control_release(&bridge.control, release);
         Ok(())
     }
 
@@ -1623,6 +1836,13 @@ impl<R: tauri::Runtime> DeskPilotHost<R> {
             .map(|bridge| bridge.control.sessions.lock().expect("会话表锁").clone())
             .unwrap_or_default();
         if let Some(mut bridge) = guard.take() {
+            bridge
+                .control
+                .control
+                .lock()
+                .expect("控制注册表锁")
+                .clear(&bridge.control.generation);
+            bridge.control.lease.lock().expect("租约锁").take();
             hide_overlay(&bridge.control);
             cancel_pending_io(&bridge.control);
             let _ = bridge.child.kill().await;
@@ -1678,21 +1898,13 @@ impl<R: tauri::Runtime> DeskPilotHost<R> {
             .lock()
             .expect("桌面授权锁")
             .remove(session_id);
-        let had_lease = bridge
+        let release = bridge
             .control
-            .lease
+            .control
             .lock()
-            .expect("租约锁")
-            .as_ref()
-            .is_some_and(|lease| lease.session_id == session_id);
-        if had_lease {
-            bridge.control.lease.lock().expect("租约锁").take();
-            hide_overlay(&bridge.control);
-            let _ = bridge.control.app.emit(
-                "deskpilot://lease",
-                json!({"session_id": session_id, "active": false, "paused": false}),
-            );
-        }
+            .expect("控制注册表锁")
+            .revoke(session_id);
+        finish_control_release(&bridge.control, release);
         Ok(())
     }
 
@@ -1747,6 +1959,13 @@ impl<R: tauri::Runtime> DeskPilotHost<R> {
     pub async fn shutdown(&self) -> Result<()> {
         let mut guard = self.bridge.lock().await;
         if let Some(mut bridge) = guard.take() {
+            bridge
+                .control
+                .control
+                .lock()
+                .expect("控制注册表锁")
+                .clear(&bridge.control.generation);
+            bridge.control.lease.lock().expect("租约锁").take();
             hide_overlay(&bridge.control);
             cancel_pending_io(&bridge.control);
             let _ = bridge.child.kill().await;
@@ -1778,6 +1997,30 @@ impl<R: tauri::Runtime> DeskPilotHost<R> {
             .cloned()
             .collect();
         terminated_sessions.sort();
+        let control_sessions = bridge
+            .control
+            .control
+            .lock()
+            .expect("控制注册表锁")
+            .sessions();
+        let control_target = bridge
+            .control
+            .control
+            .lock()
+            .expect("控制注册表锁")
+            .target()
+            .map(|activation| activation.session_id);
+        let overlay_mode = if bridge.control.lease.lock().expect("租约锁").is_some() {
+            "Physical"
+        } else {
+            "Structured"
+        };
+        let control_diagnostics = bridge
+            .control
+            .control_diagnostics
+            .lock()
+            .expect("控制诊断锁")
+            .clone();
         json!({
             "running": running,
             "generation": bridge.control.generation,
@@ -1787,6 +2030,10 @@ impl<R: tauri::Runtime> DeskPilotHost<R> {
             "paused": false,
             "paused_session_id": Value::Null,
             "terminated_sessions": terminated_sessions,
+            "control_sessions": control_sessions,
+            "control_target": control_target,
+            "overlay_mode": overlay_mode,
+            "control_diagnostics": control_diagnostics,
         })
     }
 }

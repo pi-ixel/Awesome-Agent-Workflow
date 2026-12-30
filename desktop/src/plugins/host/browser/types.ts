@@ -53,6 +53,7 @@ export interface BrowserEvidence {
 export type BrowserMcpStatus = "active" | "revoked" | "not_bound";
 
 export interface BrowserRestoreScope {
+  readonly agentKey?: string;
   readonly workspaceId: string;
   readonly sessionId: string;
 }
@@ -61,10 +62,13 @@ export interface BrowserRestoreSnapshot {
   readonly epoch: string;
   readonly revision: string | null;
   readonly urls: readonly string[];
+  readonly activeIndex?: number | null;
 }
 
 export interface BrowserHost {
+  resumeAgent(sessionId: string, generation: number): Promise<BrowserSpace>;
   isAvailable(): boolean;
+  isLocalHtmlAvailable(): boolean;
   readRestore(scope: BrowserRestoreScope): Promise<BrowserRestoreSnapshot>;
   saveRestore(
     scope: BrowserRestoreScope,
@@ -81,6 +85,10 @@ export interface BrowserHost {
   cancelRequests(sessionId: string): Promise<string[]>;
   cancelWork(sessionId: string): Promise<string[]>;
   closeSession(sessionId: string): Promise<string[]>;
+  adoptSession?(fromSessionId: string, toSessionId: string): Promise<boolean>;
+  onMcpStatus?(
+    receive: (event: { sessionId: string; status: BrowserMcpStatus }) => void,
+  ): Promise<() => void>;
   createSpace(
     windowId: string,
     workspaceId: string,
@@ -89,6 +97,11 @@ export interface BrowserHost {
   createTab(
     sessionId: string,
     url: string,
+    bounds: BrowserBounds,
+  ): Promise<BrowserTab>;
+  openHtmlPreview(
+    sessionId: string,
+    path: string,
     bounds: BrowserBounds,
   ): Promise<BrowserTab>;
   recoverTab(
@@ -108,15 +121,19 @@ export interface BrowserHost {
     bounds: BrowserBounds,
   ): Promise<void>;
   setVisible(sessionId: string, tabId: string, visible: boolean): Promise<void>;
+  setOcclusion?(sessionId: string, tabId: string, overlays: readonly BrowserBounds[]): Promise<void>;
+  onNativePointer?(receive: (event: { sessionId: string; tabId: string }) => void): Promise<() => void>;
   setZoom(sessionId: string, tabId: string, zoom: number): Promise<void>;
+  openBlockedPopup?(sessionId: string, popupId: string): Promise<BrowserTab>;
   snapshot(sessionId: string): Promise<BrowserSpace>;
-  createMcpEndpoint(): Promise<BrowserMcpEndpoint>;
+  createMcpEndpoint(options?: { inspection: boolean }): Promise<BrowserMcpEndpoint>;
   mcpStatus(sessionId: string): Promise<BrowserMcpStatus>;
   mcpRegistration(sessionId: string): Promise<BrowserMcpRegistration | null>;
   bindMcpEndpoint(
     endpointId: string,
     sessionId: string,
     workspaceId?: string,
+    localRoots?: readonly string[],
   ): Promise<BrowserMcpEndpoint>;
   revokeMcpEndpoint(endpointId: string): Promise<BrowserMcpEndpoint>;
   setMcpCapabilities(

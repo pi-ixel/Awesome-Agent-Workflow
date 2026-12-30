@@ -6,8 +6,11 @@
  * - 会话关闭/释放时自动回收订阅，不留残留状态。
  */
 import { useEffect, useRef, useState, type ComponentType } from "react";
-import { useStore } from "zustand";
+import { useStore, type StoreApi } from "zustand";
 import type { SessionStore } from "../sessionStore.ts";
+import type { ApprovalStoreState } from "../../interactions/approvalStore.ts";
+import { ApprovalDialog } from "../../interactions/ui/ApprovalModal.tsx";
+import { QuestionQueue } from "../../interactions/ui/QuestionDock.tsx";
 import type {
   AssistantMessageItem,
   SessionItem,
@@ -22,6 +25,7 @@ import { MarkdownView } from "../../../../shared/ui/MarkdownView.tsx";
 import { Disclosure } from "../../../../shared/ui/Disclosure.tsx";
 import { Callout } from "../../../../shared/ui/Callout.tsx";
 import { IconButton } from "../../../../shared/ui/IconButton.tsx";
+import { ColumnResizer } from "../../../../shared/ui/controls/ColumnResizer.tsx";
 import { Spinner } from "../../../../shared/ui/controls.tsx";
 import { composerFieldClass } from "../../../../shared/ui/inputStyles.ts";
 import {
@@ -32,23 +36,41 @@ import {
   WrenchIcon,
   XIcon,
 } from "../../../../shared/ui/icons.tsx";
+import { friendlyWorkflowTool } from "./workflowToolLabel.ts";
 
 export interface EmbeddedSessionHost {
   readonly findStore: (target: SessionTarget) => SessionStore | undefined;
+  /** 会话挂起的授权和提问；不给就不显示。 */
+  readonly findApproval?: (target: SessionTarget) => ApprovalStore | undefined;
   readonly send: (target: SessionTarget, text: string) => boolean;
   readonly cancel: (target: SessionTarget) => void;
+}
+
+type ApprovalStore = StoreApi<ApprovalStoreState>;
+
+/** Agent 停下来等人时要能就地回答，否则看起来只是一直在工作。 */
+function EmbeddedInteractions({ store }: { readonly store: ApprovalStore }) {
+  const state = useStore(store);
+  const active = state.pending.find((item) => item.id === state.activeId);
+  if (active?.kind === "permission")
+    return <ApprovalDialog key={active.id} item={active} actions={state} />;
+  return (
+    <div className="shrink-0 px-2.5 empty:hidden">
+      <QuestionQueue state={state} actions={state} read={store.getState} />
+    </div>
+  );
 }
 
 function EmbeddedUserRow({ item }: { readonly item: UserMessageItem }) {
   const visible = item.display?.visible ?? item.text;
   const folded = item.display ? foldedText(item.text, item.display) : "";
-  const foldLabel = item.display?.foldLabel ?? "附加说明";
+  const foldLabel = item.display?.foldLabel ?? "";
   return (
     <div className="flex flex-col items-end gap-1">
       <div className="max-w-[90%] rounded-popover border border-line bg-raised px-3 py-2 text-ui-sm whitespace-pre-wrap break-words text-ink">
         {visible}
       </div>
-      {folded !== "" && (
+      {folded !== "" && foldLabel !== "" && (
         <Disclosure
           className="max-w-[90%] text-ink-mute"
           summary={<span className="text-ui-xs">{foldLabel}</span>}
@@ -70,7 +92,7 @@ function EmbeddedAssistantRow({
   if (!item.text.trim()) return null;
   return (
     <div className="min-w-0 text-ui-sm text-ink">
-      <MarkdownView text={item.text} streaming={item.isStreaming} />
+      <MarkdownView text={item.text} streaming={item.isStreaming} canUseCodeRenderers />
     </div>
   );
 }
@@ -97,7 +119,12 @@ function EmbeddedThoughtRow({ item }: { readonly item: ThoughtItem }) {
 function EmbeddedToolRow({ item }: { readonly item: ToolCallItem }) {
   const running = item.status === "pending" || item.status === "in_progress";
   const failed = item.status === "failed";
-  const label = item.title?.trim() || item.toolName || "工具调用";
+  const friendly = friendlyWorkflowTool(item, running);
+  const label = friendly
+    ? friendly.summary
+      ? `${friendly.label} · ${friendly.summary}`
+      : friendly.label
+    : item.title?.trim() || item.toolName || "工具调用";
   return (
     <div className="flex items-center gap-1.5 rounded-control border border-line/70 bg-surface px-2.5 py-1.5 text-ui-xs text-ink-mute">
       {running ? (
@@ -142,23 +169,89 @@ function EmbeddedItemRow({ item }: { readonly item: SessionItem }) {
   }
 }
 
+function formatElapsed(seconds: number): string {
+  if (seconds < 60) return `${seconds} 秒`;
+  const m = Math.floor(seconds / 60);
+  const s = seconds % 60;
+  return s === 0 ? `${m} 分` : `${m} 分 ${s} 秒`;
+}
+
+function currentTurnStartedAt(items: readonly SessionItem[]): number | null {
+  const starts: number[] = [];
+  for (let i = items.length - 1; i >= 0; i--) {
+    const item = items[i]!;
+    if (item.kind === "tool" || item.kind === "thought") {
+      if (item.startedAt !== null) starts.push(item.startedAt);
+    } else if (item.kind === "user") {
+      if (item.createdAt) {
+        const t = Date.parse(item.createdAt);
+        if (!Number.isNaN(t)) starts.push(t);
+      }
+      break;
+    }
+  }
+  return starts.length > 0 ? Math.min(...starts) : null;
+}
+
+function EmbeddedWorkingIndicator({
+  startedAt,
+}: {
+  readonly startedAt: number | null;
+}) {
+  const [fallbackStart] = useState(() => Date.now());
+  const origin = startedAt ?? fallbackStart;
+  const [now, setNow] = useState(() => Date.now());
+  useEffect(() => {
+    const id = window.setInterval(() => {
+      setNow(Date.now());
+    }, 1000);
+    return () => window.clearInterval(id);
+  }, []);
+  const elapsed = Math.max(0, Math.floor((now - origin) / 1000));
+
+  return (
+    <div
+      className="flex items-center gap-2 py-1 text-ui-xs text-ink-mute"
+      role="status"
+      aria-live="polite"
+    >
+      <Spinner className="ui-icon-14 shrink-0" />
+      <span>{elapsed > 0 ? `工作中 ${formatElapsed(elapsed)}` : "正在思考与处理…"}</span>
+    </div>
+  );
+}
+
+const embeddedComposerHeightBounds = { default: 84, min: 60, max: 360 } as const;
+
 function BoundEmbeddedSession({
   store,
+  approval,
   target,
   placeholder,
   emptyText,
   header,
+  headerActions,
+  hideHeader,
+  runningText,
+  ariaLabel,
+  onSend,
   send,
   cancel,
 }: EmbeddedSessionProps & {
   readonly store: SessionStore;
+  readonly approval?: ApprovalStore;
   readonly send: EmbeddedSessionHost["send"];
   readonly cancel: EmbeddedSessionHost["cancel"];
 }) {
   const items = useStore(store, (s) => s.items);
   const isRunning = useStore(store, (s) => s.isAgentRunning);
   const connectionFailure = useStore(store, (s) => s.connectionFailure);
+  const turnStartedAt = isRunning ? currentTurnStartedAt(items) : null;
   const [draft, setDraft] = useState("");
+  const [composerHeight, setComposerHeight] = useState<number>(
+    embeddedComposerHeightBounds.default,
+  );
+  const composerBoxRef = useRef<HTMLDivElement>(null);
   const scrollerRef = useRef<HTMLDivElement>(null);
   const stickBottomRef = useRef(true);
 
@@ -171,6 +264,14 @@ function BoundEmbeddedSession({
   const submit = () => {
     const text = draft.trim();
     if (!text || isRunning) return;
+    if (onSend) {
+      const result = onSend(text);
+      if (result !== false) {
+        setDraft("");
+        stickBottomRef.current = true;
+      }
+      return;
+    }
     if (send(target, text)) {
       setDraft("");
       stickBottomRef.current = true;
@@ -180,17 +281,20 @@ function BoundEmbeddedSession({
   return (
     <section
       className="flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden bg-base"
-      aria-label="AI 编辑对话"
+      aria-label={ariaLabel ?? "AI 编辑对话"}
     >
-      {header && (
+      {!hideHeader && (header || headerActions || isRunning) && (
         <div className="flex shrink-0 items-center justify-between gap-2 border-b border-line px-3 py-2">
-          {header}
-          {isRunning && (
-            <span className="inline-flex shrink-0 items-center gap-1.5 text-ui-xs text-ink-mute">
-              <Spinner className="ui-icon-14" />
-              <span>AI 正在编辑…</span>
-            </span>
-          )}
+          <div className="min-w-0 flex-1">{header}</div>
+          <div className="flex shrink-0 items-center gap-2">
+            {isRunning && (
+              <span className="inline-flex shrink-0 items-center gap-1.5 text-ui-xs text-ink-mute">
+                <Spinner className="ui-icon-14" />
+                <span>{runningText ?? "AI 正在编辑…"}</span>
+              </span>
+            )}
+            {headerActions}
+          </div>
         </div>
       )}
       <div
@@ -206,21 +310,52 @@ function BoundEmbeddedSession({
           <Callout tone="danger" title={connectionFailure} />
         )}
         {items.length === 0 ? (
-          <p className="text-ui-sm text-ink-mute">
-            {isRunning
-              ? "正在连接 AI 并分析你的需求…"
-              : (emptyText ?? "在这里继续向 AI 提修改要求。")}
-          </p>
+          isRunning ? (
+            <EmbeddedWorkingIndicator startedAt={turnStartedAt} />
+          ) : (
+            <p className="text-ui-sm text-ink-mute">
+              {emptyText ?? "在这里继续向 AI 提修改要求。"}
+            </p>
+          )
         ) : (
-          items.map((item) => <EmbeddedItemRow key={item.id} item={item} />)
+          <>
+            {items.map((item) => (
+              <EmbeddedItemRow key={item.id} item={item} />
+            ))}
+            {isRunning && <EmbeddedWorkingIndicator startedAt={turnStartedAt} />}
+          </>
         )}
       </div>
+      {approval && <EmbeddedInteractions store={approval} />}
+      <ColumnResizer
+        axis="y"
+        growDirection="start"
+        label="调整输入框高度"
+        hint="拖动调整输入框高度，双击恢复默认"
+        defaultWidthPx={embeddedComposerHeightBounds.default}
+        minPx={embeddedComposerHeightBounds.min}
+        maxPx={embeddedComposerHeightBounds.max}
+        paneRef={composerBoxRef}
+        readWidth={() =>
+          composerBoxRef.current?.getBoundingClientRect().height ??
+          composerHeight
+        }
+        onPreviewWidth={(next) => {
+          if (composerBoxRef.current)
+            composerBoxRef.current.style.height = `${next}px`;
+        }}
+        onCommitWidth={(next) => setComposerHeight(Math.round(next))}
+        onReset={() => setComposerHeight(embeddedComposerHeightBounds.default)}
+      />
       <div className="shrink-0 border-t border-line p-2.5">
-        <div className="flex items-end gap-2 rounded-control border border-line bg-surface px-2.5 py-2 focus-within:border-line-strong">
+        <div
+          ref={composerBoxRef}
+          style={{ height: composerHeight }}
+          className="flex items-end gap-2 rounded-control border border-line bg-surface px-2.5 py-2"
+        >
           <textarea
-            className={`${composerFieldClass} max-h-28 min-h-9 flex-1 resize-none text-ui-sm leading-5 outline-none focus:outline-none`}
+            className={`${composerFieldClass} h-full min-h-0 flex-1 resize-none overflow-y-auto text-ui-sm leading-5 outline-none focus:outline-none`}
             aria-label="向 AI 补充修改要求"
-            rows={2}
             value={draft}
             placeholder={
               placeholder ?? "继续告诉 AI 怎么改（Enter 发送，Shift+Enter 换行）"
@@ -284,6 +419,7 @@ export function createEmbeddedSessionView(
       <BoundEmbeddedSession
         {...props}
         store={store}
+        approval={host.findApproval?.(props.target)}
         send={host.send}
         cancel={host.cancel}
       />

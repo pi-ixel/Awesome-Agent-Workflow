@@ -24,6 +24,7 @@ describe("parseSsoIdentity", () => {
     expect(identity).toEqual({
       userId: "u-1024",
       name: "张三",
+      displayName: "张三",
       employeeId: "100001",
       email: "zhangsan@example.com",
       department: "平台研发部",
@@ -37,6 +38,7 @@ describe("parseSsoIdentity", () => {
     expect(identity).toEqual({
       userId: "a00012345",
       name: "张三", // givenName 命中姓名别名，不再回落成工号
+      displayName: "张三",
       employeeId: null, // uid 不在工号类键里，employeeId 保持 null
       email: null,
       department: null,
@@ -60,6 +62,7 @@ describe("parseSsoIdentity", () => {
     expect(identity).toEqual({
       userId: "sso-abc",
       name: "李四",
+      displayName: "李四",
       employeeId: "200002",
       email: "lisi@example.com",
       department: "质量部",
@@ -92,9 +95,22 @@ describe("parseSsoIdentity", () => {
     const identity = parseSsoIdentity(JSON.stringify({ id: "only-id" }));
     expect(identity.userId).toBe("only-id");
     expect(identity.name).toBe("only-id");
+    expect(identity.displayName).toBeUndefined();
     expect(identity.employeeId).toBeNull();
     expect(identity.email).toBeNull();
     expect(identity.department).toBeNull();
+  });
+
+  it("优先使用 W3 中文展示名并保留工号前导零", () => {
+    const identity = parseSsoIdentity(
+      JSON.stringify({
+        displayNameCN: "  测试用户  ",
+        displayNameEN: "Example User",
+        data: { uid: "s00123456", givenName: null, employeeNumber: "00123456" },
+      }),
+    );
+    expect(identity.displayName).toBe("测试用户");
+    expect(identity.employeeId).toBe("00123456");
   });
 
   it("字段值在锚点层缺失时回落顶层（包裹层只带部分字段）", () => {

@@ -1,6 +1,6 @@
 import { Disclosure } from "../../../../shared/ui/Disclosure.tsx";
-import type { SubagentToolPresentation } from "../../../acpRuntime/types.ts";
-import type { SubagentCompaction } from "../../../acpRuntime/types.ts";
+import type { SubagentToolPresentation } from "../../../agentRuntime/types.ts";
+import type { SubagentCompaction } from "../../../agentRuntime/types.ts";
 
 export function SubagentProgressView({
   agent,
@@ -49,7 +49,10 @@ export function SubagentProgressView({
   if (!parts.length && !progress?.unreportedAttempts && !compactions.length)
     return null;
   return (
-    <div className="space-y-1 text-xs text-ink-mute" aria-label="子代理进度">
+    <div
+      className="space-y-1 text-xs text-conversation-process"
+      aria-label="子代理进度"
+    >
       {!!parts.length && <div>{parts.join(" · ")}</div>}
       {!!progress?.unreportedAttempts && (
         <div>

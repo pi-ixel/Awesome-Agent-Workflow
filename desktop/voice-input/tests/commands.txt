@@ -1,0 +1,16 @@
+请运行 git status|gitstatus
+帮我执行 git diff|gitdiff
+现在运行 npm test|npmtest
+接下来执行 cargo check|cargocheck
+运行 git log|gitlog
+执行 git push|gitpush
+运行 git pull|gitpull
+执行 git commit|gitcommit
+请打开侧栏的会话列表|会话
+查看远程连接的日志|日志
+请检查主线程和后台进程|线程
+调整数据库索引的顺序|索引
+用 Rust 修复编译错误|rust
+打开 SSH 配置文件|ssh
+查看绘画作品的列表|绘画
+我们在一起的日子|日子

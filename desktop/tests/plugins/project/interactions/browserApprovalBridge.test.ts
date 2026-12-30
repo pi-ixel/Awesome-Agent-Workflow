@@ -67,6 +67,31 @@ describe("TD-036-U01 浏览器审批映射", () => {
 });
 
 describe("TD-036-U02 自动放行", () => {
+  it("自动放行项目 HTML，项目外 HTML 仍需要用户选择文件", async () => {
+    const browser = createTestBrowserHost();
+    const { store } = bridge(browser, "auto-allow");
+    await Promise.resolve();
+    browser.emitApproval(
+      approval({ action: "preview:file:///C:/project/index.html" }),
+    );
+    browser.emitApproval(
+      approval({
+        approvalId: "approval-outside",
+        action: "pick-preview:file:///C:/outside/index.html",
+      }),
+    );
+
+    await vi.waitFor(() => expect(store.getState().pending).toHaveLength(1));
+    expect(browser.approvalDecisions).toEqual([
+      { approvalId: "approval-1", approved: true },
+    ]);
+    const item = store.getState().pending[0]!;
+    expect(item).toMatchObject({ title: "请点选 Agent 请求预览的 HTML 文件" });
+    expect(item.kind === "permission" && item.options[0]?.name).toBe(
+      "选择文件",
+    );
+  });
+
   it("会话就绪时已有待审批：不进入审批 store，直接批准原生记录", async () => {
     const browser = createTestBrowserHost();
     browser.emitApproval(approval());

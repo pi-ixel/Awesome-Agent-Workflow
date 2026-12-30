@@ -1,8 +1,11 @@
+import { KeyboardIcon } from "../../../src/shared/ui/icons.tsx";
+import { ToastHost } from "../../../src/plugins/workbench/ui/ToastHost.tsx";
 import { getByHint } from "../../helpers/hintQueries.ts";
 import { HintTooltip } from "../../../src/shared/ui/controls/HintTooltip.tsx";
 import { bindTestLayout, useRightPanelStore, useWorkbenchUiStore } from "../../helpers/layout.ts";
 import { useSessionStore } from "../../helpers/foreground.ts";
 import type * as ProjectOperationsModule from "../../../src/plugins/project/sessions/operations.ts";
+import type { ProjectService } from "../../../src/plugins/project/service.ts";
 import type { WorkbenchService } from "../../../src/plugins/workbench/service.ts";
 import { WorkbenchContext } from "../../../src/plugins/workbench/ui/bindings/react.ts";
 import { installDesktopWorkbench } from "../../../src/bootstrap/installDesktopWorkbench.ts";
@@ -88,12 +91,13 @@ vi.mock("../../helpers/projectCoordinatorFixture.ts", async (importOriginal) => 
 import { bindRuntimeServices, openRealWorkspace } from "../../helpers/projectCoordinatorFixture.ts";
 
 let registeredWorkbench: WorkbenchService;
+let registeredProject: ProjectService;
 function renderContentArea(includeSidebar = false) {
   const Sidebar = includeSidebar ? registeredWorkbench.getSnapshot().sidebar[0]?.View : undefined;
   return render(<><ContentArea />{Sidebar && <Sidebar project={null} />}</>, {
     wrapper: ({ children }) => (
       <WorkbenchContext.Provider value={registeredWorkbench}>
-        {children}
+        {children}<ToastHost />
       </WorkbenchContext.Provider>
     ),
   });
@@ -182,6 +186,23 @@ describe("ContextBar 会话态", () => {
       "总结 SR-001 的进度",
     );
   });
+  it("不在列表里的会话显示来处的标题，能返回来处，不提供改名", async () => {
+    const back = vi.fn();
+    const release = registeredProject.sessions.registerSessionOrigin!(({ sessionId }) =>
+      sessionId === "s-event" ? { title: "构建失败 #7", source: "自动任务“构建”", back } : undefined);
+    try {
+      seedSessionView();
+      useSessionStore.setState({ agentKey: "chrys", activeSessionId: "s-event" });
+      renderContentArea();
+      expect(screen.getByTestId("workspace-title")).toHaveTextContent("构建失败 #7");
+      await userEvent.click(screen.getByTestId("workspace-more-button"));
+      expect(screen.queryByRole("menuitem", { name: "重命名" })).toBeNull();
+      await userEvent.keyboard("{Escape}");
+      await userEvent.click(screen.getByRole("button", { name: "返回" }));
+      expect(back).toHaveBeenCalledOnce();
+    } finally { release(); }
+  });
+
   it("加载历史会话时标题显示目标会话的名称", () => {
     seedSessionView();
     useSessionStore.setState({
@@ -301,7 +322,7 @@ describe("ContextBar 顶栏动作排（ZCode WorkspaceHeaderActionSection 形态
     expect(panel).toBeVisible();
     expect(useWorkbenchUiStore.getState().openDock).toBe("terminal");
 
-    // 面板关闭钮同路：再点只切 hidden，实例不卸载
+    // 面板关闭钮结束终端并收起底部面板。
     await userEvent.click(screen.getByTestId("terminal-close-button"));
     expect(panel).not.toBeVisible();
     expect(panel).toBeInTheDocument();
@@ -348,9 +369,12 @@ describe("ContextBar 顶栏动作排（ZCode WorkspaceHeaderActionSection 形态
     const run = vi.fn();
     let release!: () => void;
     act(() => {
-      release = registeredWorkbench.register("helpItems", { id: "test-help", label: "扩展帮助", run });
+      release = registeredWorkbench.register("helpItems", { id: "test-help", label: "扩展帮助", Icon: KeyboardIcon, run });
     });
     expect(within(menu).getByRole("menuitem", { name: "扩展帮助" })).toBeInTheDocument();
+    for (const item of within(menu).getAllByRole("menuitem")) {
+      expect(item.querySelector("svg.ui-icon-16"), item.textContent).toBeInTheDocument();
+    }
     act(release);
     expect(within(menu).queryByRole("menuitem", { name: "扩展帮助" })).toBeNull();
     expect(within(menu).getByRole("menuitem", { name: "打开诊断" })).toBeInTheDocument();
@@ -457,7 +481,8 @@ describe("ContextBar 连接失败横幅与徽标（P0-1）", () => {
     renderContentArea();
 
     const banner = screen.getByRole("alert");
-    expect(banner).toHaveTextContent(/连接失败：连接 agent 失败/);
+    expect(banner.closest("[data-toast-host]")).not.toBeNull();
+    expect(banner).toHaveTextContent("Agent 连接失败");
     expect(banner).toHaveTextContent(/请在设置中检查 agent 可执行路径/);
     // 连接徽标进入失败态（badge 文字）
     expect(screen.queryByText("失败")).not.toBeInTheDocument();
@@ -546,6 +571,12 @@ describe("ContextBar 收起态顶栏新建入口（ZCode DesktopTopOverlay 强�
     expect(ui.sidebarCollapsed).toBe(false);
     expect(screen.getAllByRole("button", { name: "新建会话或添加项目" }).length).toBeGreaterThan(0);
     expect(screen.getByLabelText("新建会话面板")).toBeInTheDocument();
+    const panel = within(screen.getByLabelText("新建会话面板"));
+    await userEvent.click(panel.getByRole("tab", { name: "新建项目" }));
+    const body = panel.getByRole("tabpanel", { name: "新建项目" });
+    expect(body).toHaveClass("overflow-y-auto");
+    expect(body.className).toMatch(/\bmax-h-\[/);
+    expect(body.className).not.toMatch(/(?:^|\s)h-\[/);
   });
 
   it("侧栏展开时不渲染（ZCode isNewTaskButtonVisible = !isSidebarVisible 同款）", () => {
@@ -622,6 +653,7 @@ beforeAll(async () => {
   const { acpRuntime, agents, diagnostics, workbench, project, terminal } = await startDesktopRuntime(undefined, installDesktopWorkbench).ready;
   bindTestLayout(workbench);
   registeredWorkbench = workbench;
+  registeredProject = project;
   vi.spyOn(diagnostics, "open").mockImplementation(openDiagnostics);
   registeredTerminal = terminal;
   useWorkspaceStore = mutableWorkspace(project);

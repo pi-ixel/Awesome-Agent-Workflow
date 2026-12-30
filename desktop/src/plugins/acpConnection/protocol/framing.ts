@@ -101,13 +101,15 @@ function copyBytes(src: Uint8Array): Uint8Array {
 
 /**
  * 便捷校验：一行文本是否为可解析的 JSON 对象（JSON-RPC 消息的最小前提）。
- * 返回 null 表示不是合法 JSON 对象。
+ * 返回 null 表示不是合法 JSON 对象。行首的 BOM 不算内容，有的程序会把它写在输出开头。
  */
 export function parseJsonObject(
   line: string,
 ): Readonly<Record<string, unknown>> | null {
   try {
-    const value: unknown = JSON.parse(line);
+    const value: unknown = JSON.parse(
+      line.startsWith("\uFEFF") ? line.slice(1) : line,
+    );
     if (typeof value === "object" && value !== null && !Array.isArray(value)) {
       return value as Readonly<Record<string, unknown>>;
     }

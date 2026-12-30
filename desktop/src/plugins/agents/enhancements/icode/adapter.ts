@@ -10,6 +10,7 @@ import { extractEditPayload } from "./editPayload.ts";
 import { readChrysArchive } from "./chrysArchive.ts";
 import { createChrysDialect } from "./chrysDialect.ts";
 import { icodeMcpManagement } from "./mcpManagement.ts";
+import { icodeSkillIsolation } from "./skillIsolation.ts";
 import { icodeDiagnosticPrivacy } from "./diagnosticPrivacy.ts";
 import type { LoggerFactory } from "../../../../shared/logging/logger.ts";
 
@@ -27,8 +28,15 @@ import type { LoggerFactory } from "../../../../shared/logging/logger.ts";
 export function createChrysAgentAdapter(loggerFactory?: LoggerFactory): AgentAdapter {
   const logger = loggerFactory?.("acp");
   return {
+    inlineEditRequirements: {
+      acp: {
+        effort: "verified",
+        unverified: "尚未验证能禁用写入和执行工具，并隔离临时会话。",
+      },
+    },
     maxConcurrentRequests: 5,
     id: "chrys",
+    skillIsolation: icodeSkillIsolation,
     mcpManagement: icodeMcpManagement,
     diagnosticPrivacy: icodeDiagnosticPrivacy,
     skillLibrary: "icode",

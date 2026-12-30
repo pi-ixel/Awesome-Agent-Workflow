@@ -9,7 +9,7 @@ import type { PlanItem } from "../types.ts";
  * - 空清单不会成卡（store 层已过滤）。
  */
 import { useState, memo } from "react";
-import type { PlanEntry } from "../../../../contracts/acp/protocol.ts";
+import type { PlanEntry } from "../../../../contracts/agent/session.ts";
 import { CheckIcon, ChevronRightIcon } from "../../../../shared/ui/icons.tsx";
 import { Badge, StatusDot } from "../../../../shared/ui/controls.tsx";
 
@@ -86,7 +86,7 @@ function PlanCardBase({ item }: { readonly item: PlanItem }) {
         onClick={() => {
           setIsOpen((current) => !current);
         }}
-        className="flex w-full items-center gap-2 px-3 py-2 text-left text-ui-sm transition-colors hover:bg-surface"
+        className="flex w-full items-center gap-2 px-3 py-2 text-left text-ui-sm transition-colors hover:bg-surface-hover"
       >
         <span
           className={`shrink-0 text-ink-ghost transition-transform ${isOpen ? "rotate-90" : ""}`}

@@ -13,6 +13,7 @@ import { SegmentedControl } from "./controls/SegmentedControl.tsx";
 import { FileIcon } from "./icons.tsx";
 import { Disclosure } from "./Disclosure.tsx";
 import { NavigationRow } from "./NavigationRow.tsx";
+import { scrollToMarkdownHeading } from "./markdown/readingMarkup.ts";
 
 const MarkdownView = lazy(async () => ({
   default: (await import("./MarkdownView.tsx")).MarkdownView,
@@ -57,7 +58,7 @@ export function DocumentPreview({
     if (!isWorkbench || raw || !root) return;
     const update = () => {
       const next = Array.from(
-        root.querySelectorAll<HTMLElement>("h1,h2,h3,h4,h5,h6"),
+        root.querySelectorAll<HTMLElement>("[data-markdown-slug]"),
       );
       setHeadings((previous) =>
         previous.length === next.length &&
@@ -88,13 +89,22 @@ export function DocumentPreview({
             : undefined
         }
         className="text-ink-soft"
-        data-hint={heading.textContent ?? undefined}
+        style={{
+          paddingInlineStart:
+            Math.max(0, Number(heading.tagName[1]) - 1) * 8 + 8,
+        }}
+        data-hint={
+          heading.querySelector("[data-markdown-heading-text]")?.textContent ??
+          undefined
+        }
         onClick={() => {
           setActiveHeading(heading);
-          heading.scrollIntoView({ block: "start" });
+          scrollToMarkdownHeading(heading);
         }}
       >
-        <span className="min-w-0 truncate">{heading.textContent}</span>
+        <span className="min-w-0 truncate">
+          {heading.querySelector("[data-markdown-heading-text]")?.textContent}
+        </span>
       </NavigationRow>
     ));
 

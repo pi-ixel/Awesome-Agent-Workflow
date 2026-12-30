@@ -7,10 +7,23 @@ import {
   executableConfiguration,
   configuredExecutable,
   initializeConfiguration,
+  migrateSettings,
 } from "./settings.ts";
 
 /** Standard ACP plus isolated tool/subagent, plan and configuration compatibility. */
 export const codeAgentAdapter: AgentAdapter = {
+  inlineEditRequirements: {
+    acp: {
+      effort: "none",
+      unverified: "尚未验证只读工具限制和独立连接，取消超时可能中断主聊天。",
+    },
+    sdk: {
+      effort: "verified",
+      unverified: "尚未验证 SDK 能禁用写入和执行工具，并单独取消行内请求。",
+    },
+  },
+  runtimeStores: ["acp", "sdk"],
+  journalDiff: true,
   maxConcurrentRequests: 3,
   async deleteSession(host, launch, sessionId) {
     if (!host.deleteAgentSession || !launch.cwd)
@@ -25,8 +38,13 @@ export const codeAgentAdapter: AgentAdapter = {
   },
   supportsSteer: true,
   imageOnlyPromptFallback: true,
-  readHistoryEvidence: async (host, sessionId, cwd) => await host.readAgentHistoryEvidence?.("codeagent", sessionId, cwd) ?? null,
-  usageModelId: (model) => model && !model.includes("/") ? `w3/${model}` : model,
+  matchesImageReplaySuffix: (suffix) =>
+    /^\s*\[已分析用户附件图片\]/u.test(suffix),
+  readHistoryEvidence: async (host, sessionId, cwd) =>
+    (await host.readAgentHistoryEvidence?.("codeagent", sessionId, cwd)) ??
+    null,
+  usageModelId: (model) =>
+    model && !model.includes("/") ? `w3/${model}` : model,
   id: "codeagent",
   mcpManagement: codeAgentMcpManagement,
   skillLibrary: "codeagent",
@@ -35,7 +53,8 @@ export const codeAgentAdapter: AgentAdapter = {
   promptUsageBasis: "prompt-total",
   displayName: "CodeAgent",
   promptUsage: { accounting: "turn-delta" },
-  settingsDefaults: { executablePath: "" },
+  settingsDefaults: { executablePath: "", sdkExecutablePath: "" },
+  migrateSettings,
   configuredExecutable,
   executableConfiguration,
   initializeConfiguration,

@@ -23,7 +23,13 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { PropsWithChildren } from "react";
 import { createStore } from "zustand";
 import type { ReadonlySnapshot } from "../../../../src/shared/state/readonlySnapshot.ts";
-import type { FileCandidates } from "../../../../src/plugins/project/conversation/ui/documentView.ts";
+import {
+  ConversationDocumentContext,
+  type FileCandidates,
+} from "../../../../src/plugins/project/conversation/ui/documentView.ts";
+import { decodeAnnotationMessage } from "../../../../src/plugins/project/composer/annotationMessage.ts";
+import { WORKSPACE_FILE_MIME } from "../../../../src/shared/workspaceFileReference.ts";
+import type { ContextType } from "react";
 import type { SkillCatalog } from "../../../../src/plugins/host/types.ts";
 import type { SkillsService } from "../../../../src/plugins/skills/service.ts";
 import type { ProjectSlashEntry } from "../../../../src/plugins/project/ui/extension.ts";
@@ -39,15 +45,18 @@ import {
 
 const openDiagnostics = vi.fn();
 
-import { ChatInput } from "../../../../src/plugins/project/conversation/ui/ChatInput.tsx";
+import {
+  ChatInput,
+  type ChatInputProps,
+} from "../../../../src/plugins/project/conversation/ui/ChatInput.tsx";
 import { createAnnotationDraftStore } from "../../../../src/plugins/project/composer/annotationDraftStore.ts";
 import { webviewStorage } from "../../../../src/plugins/host/storage/storage.ts";
 import {
   draftScopeKey,
-  legacyNewDraftScopeKey,
   readDraft,
   writeDraft,
 } from "../../../../src/plugins/project/composer/draftStore.ts";
+import { notifyDraftSelected } from "../../../../src/plugins/project/composer/runtimeDraft.ts";
 
 const projectPreferences = createTestProjectPreferences();
 const PreferencesWrapper = projectPreferencesWrapper(projectPreferences);
@@ -59,21 +68,27 @@ function setup(
     openDiagnostics?: () => void;
     documentsWorkbench?: ReturnType<typeof createTestProjectWorkbench>;
     fileCandidates?: ReadonlySnapshot<FileCandidates | undefined>;
+    fileCandidateProjects?: readonly string[];
     resolveSlashSkills?: SkillsService["resolveSlashSkills"];
     skillWorkspace?: string | null;
     extensionEntries?: readonly ProjectSlashEntry[];
     extensionGroup?: string;
+    fileContext?: ContextType<typeof ConversationDocumentContext>;
+    draftOwner?: string;
   } = {},
 ) {
-  const onSend = vi.fn();
-  const onEnqueue = vi.fn();
+  const onSend = vi.fn<ChatInputProps["onSend"]>();
+  const onEnqueue = vi.fn<ChatInputProps["onEnqueue"]>();
+  const onSteer = vi.fn<NonNullable<ChatInputProps["onSteer"]>>();
   const onCancel = vi.fn();
   const Workbench =
     options.skills?.Wrapper ?? options.documentsWorkbench?.Wrapper;
   function Wrapper({ children }: PropsWithChildren) {
     return (
       <PreferencesWrapper>
-        {Workbench ? <Workbench>{children}</Workbench> : children}
+        <ConversationDocumentContext.Provider value={options.fileContext}>
+          {Workbench ? <Workbench>{children}</Workbench> : children}
+        </ConversationDocumentContext.Provider>
       </PreferencesWrapper>
     );
   }
@@ -89,21 +104,24 @@ function setup(
     return (
       <ChatInput
         fileCandidates={fileCandidates}
+        fileCandidateProjects={options.fileCandidateProjects}
         skillCandidates={skillCandidates}
         resolveSlashSkills={options.resolveSlashSkills}
         skillWorkspace={options.skillWorkspace}
         openDiagnostics={options.openDiagnostics}
         extensionEntries={options.extensionEntries}
         extensionGroup={options.extensionGroup}
+        draftOwner={options.draftOwner}
         isAgentRunning={options.isAgentRunning ?? false}
         onSend={onSend}
         onEnqueue={onEnqueue}
+        onSteer={onSteer}
         onCancel={onCancel}
       />
     );
   }
   const view = render(<TestInput />, { wrapper: Wrapper });
-  return { onSend, onEnqueue, onCancel, unmount: view.unmount };
+  return { onSend, onEnqueue, onSteer, onCancel, unmount: view.unmount };
 }
 
 function getTextarea(): HTMLTextAreaElement {
@@ -114,6 +132,10 @@ function getTextarea(): HTMLTextAreaElement {
 // 不清仓会让前一个用例的草稿被下一个用例恢复，破坏 @ 触发等前置条件
 beforeEach(() => {
   window.localStorage.clear();
+});
+afterEach(() => {
+  // 引导能力与轮次状态由个别用例注入，收口避免影响其他用例。
+  useSessionStore.setState({ supportsSteer: false, turnState: "idle" });
 });
 
 describe("ChatInput", () => {
@@ -167,6 +189,39 @@ describe("ChatInput", () => {
     expect(screen.getByRole("button", { name: "停止" })).toBeInTheDocument();
     await userEvent.click(screen.getByRole("button", { name: "停止" }));
     expect(onCancel).toHaveBeenCalledTimes(1);
+  });
+
+  it("运行中排队模式：Ctrl+Enter 立即发送，作为独立的一轮发出；Enter 仍加入队列", async () => {
+    useSessionStore.setState({ supportsSteer: true, turnState: "running" });
+    const { onSend, onEnqueue, onSteer } = setup({ isAgentRunning: true });
+    await userEvent.type(getTextarea(), "马上处理{Control>}{Enter}{/Control}");
+    // 与「立即发送」按钮入口一致：不标「补充」。
+    expect(onSteer).toHaveBeenCalledWith("马上处理", undefined, {
+      sendNow: true,
+    });
+    expect(onEnqueue).not.toHaveBeenCalled();
+    expect(onSend).not.toHaveBeenCalled();
+    expect(getTextarea()).toHaveValue("");
+    await userEvent.type(getTextarea(), "稍后处理{Enter}");
+    expect(onEnqueue).toHaveBeenCalledWith("稍后处理");
+    expect(onSteer).toHaveBeenCalledTimes(1);
+  });
+
+  it("点击发送按钮仍是加入队列，不会被当成立即发送", async () => {
+    useSessionStore.setState({ supportsSteer: true, turnState: "running" });
+    const { onEnqueue, onSteer } = setup({ isAgentRunning: true });
+    await userEvent.type(getTextarea(), "排队消息");
+    await userEvent.click(screen.getByRole("button", { name: "加入队列" }));
+    expect(onEnqueue).toHaveBeenCalledWith("排队消息");
+    expect(onSteer).not.toHaveBeenCalled();
+  });
+
+  it("Agent 不支持引导时，Ctrl+Enter 与 Enter 一样加入队列", async () => {
+    useSessionStore.setState({ turnState: "running" });
+    const { onEnqueue, onSteer } = setup({ isAgentRunning: true });
+    await userEvent.type(getTextarea(), "排队消息{Control>}{Enter}{/Control}");
+    expect(onEnqueue).toHaveBeenCalledWith("排队消息");
+    expect(onSteer).not.toHaveBeenCalled();
   });
 });
 
@@ -325,9 +380,177 @@ const useWorkspaceStore = createTestWorkspace();
 import type { DocumentFileHost } from "../../../../src/plugins/host/types.ts";
 import { documentFileHost } from "../../../helpers/documents.ts";
 import { createTestDocuments } from "../../../helpers/documents.ts";
+import { formatRemoteProjectPath } from "../../../../src/shared/panelPaths.ts";
 import { createTestProjectWorkbench } from "../../../helpers/projectWorkbench.tsx";
 
 const listWorkspaceFiles = vi.fn<DocumentFileHost["listWorkspaceFiles"]>();
+
+describe("ChatInput 编辑器自动引用", () => {
+  const focus = {
+    docId: "doc",
+    path: "src/File.java",
+    version: 8,
+    cursor: { line: 1, column: 3 },
+    selection: {
+      from: { line: 1, column: 0 },
+      to: { line: 1, column: 3 },
+      text: " x ",
+    },
+  };
+  const owner = (isAgentRunning = false) => {
+    useWorkspaceStore.setState({ activePath: "D:/example" });
+    useSessionStore.setState({ agentKey: "agent", activeSessionId: "one" });
+    const verify = vi.fn(() => Promise.resolve(true));
+    let selected = focus;
+    let token = {};
+    const alternateToken = {};
+    const read = vi.fn(() => ({ ...selected, before: "不发送", after: "不发送" }));
+    const listeners = new Set<() => void>();
+    let quote: (() => boolean) | undefined;
+    const editorContext = {
+      onQuote(handler: () => boolean) {
+        quote = handler;
+        return () => { quote = undefined; };
+      },
+      verify, read,
+      selectionToken: (project: string) => project === "D:/other" ? alternateToken : token,
+      subscribe(listener: () => void) {
+        listeners.add(listener);
+        return () => { listeners.delete(listener); };
+      },
+    };
+    const select = (next = focus, explicit = true) => {
+      token = {};
+      selected = next;
+      listeners.forEach((notify) => notify());
+      if (explicit) quote?.();
+    };
+    const fileContext = { fileReferences: { ...documentFileHost, editorContext } };
+    const output = setup({ fileContext, isAgentRunning });
+    act(() => select(focus, false));
+    expect(screen.queryByLabelText("移除本次编辑器引用")).toBeNull();
+    act(() => select());
+    return { ...output, verify, select };
+  };
+  afterEach(() => {
+    act(() => {
+      useWorkspaceStore.setState({ activePath: null });
+      useSessionStore.setState({ agentKey: undefined, activeSessionId: null });
+    });
+  });
+  it("普通选区不带入聊天，发送成功后清除主动引用，下一条消息不重复发送原选区", async () => {
+    const { onSend } = owner();
+    await userEvent.type(getTextarea(), "一次{Enter}");
+    await waitFor(() => expect(onSend).toHaveBeenCalledOnce());
+    expect(screen.queryByLabelText("移除本次编辑器引用")).toBeNull();
+    await userEvent.type(getTextarea(), "二次{Enter}");
+    await waitFor(() => expect(onSend).toHaveBeenLastCalledWith("二次"));
+  });
+  it("拒绝或抛错保留引用，成功入队后可以重新选择完全相同的代码", async () => {
+    const { onEnqueue, select } = owner(true);
+    onEnqueue.mockReturnValueOnce(false).mockImplementationOnce(() => { throw new Error("拒绝"); });
+    await userEvent.type(getTextarea(), "排队");
+    for (const count of [1, 2]) {
+      await userEvent.type(getTextarea(), "{Enter}");
+      await waitFor(() => expect(onEnqueue).toHaveBeenCalledTimes(count));
+      expect(getTextarea()).toHaveValue("排队");
+      expect(screen.getByLabelText("移除本次编辑器引用")).toBeTruthy();
+    }
+    await userEvent.type(getTextarea(), "{Enter}");
+    await waitFor(() => expect(onEnqueue).toHaveBeenCalledTimes(3));
+    expect(screen.queryByLabelText("移除本次编辑器引用")).toBeNull();
+    act(() => select());
+    await userEvent.type(getTextarea(), "再次{Enter}");
+    await waitFor(() => expect(onEnqueue).toHaveBeenLastCalledWith("再次", undefined, {
+      editorContext: { version: 1, references: [focus] },
+    }));
+  });
+  it("发送过程中新增的选区仍可随下一条消息发送", async () => {
+    const { onSend, select } = owner();
+    const next = { ...focus, path: "next.java", docId: "next" };
+    onSend.mockImplementationOnce(() => { select(next); });
+    await userEvent.type(getTextarea(), "首次{Enter}");
+    await waitFor(() => expect(onSend).toHaveBeenCalledOnce());
+    expect(screen.getByLabelText("移除本次编辑器引用")).toBeTruthy();
+    await userEvent.type(getTextarea(), "后续{Enter}");
+    await waitFor(() => expect(onSend).toHaveBeenLastCalledWith("后续", undefined, {
+      editorContext: { version: 1, references: [next] },
+    }));
+  });
+  it("切换项目不会屏蔽另一项目的引用，也不会复活已经发送的旧引用", async () => {
+    const { onSend, select } = owner();
+    await userEvent.type(getTextarea(), "首次{Enter}");
+    await waitFor(() => expect(onSend).toHaveBeenCalledOnce());
+    act(() => useWorkspaceStore.setState({ activePath: "D:/other" }));
+    expect(screen.queryByLabelText("移除本次编辑器引用")).toBeNull();
+    act(() => select());
+    expect(screen.getByLabelText("移除本次编辑器引用")).toBeVisible();
+    await userEvent.type(getTextarea(), "另一项目{Enter}");
+    await waitFor(() => expect(onSend).toHaveBeenCalledTimes(2));
+    expect(screen.queryByLabelText("移除本次编辑器引用")).toBeNull();
+    act(() => useWorkspaceStore.setState({ activePath: "D:/example" }));
+    expect(screen.queryByLabelText("移除本次编辑器引用")).toBeNull();
+  });
+  it("移除后普通发送不会复活旧选区，重新选择后可引用且历史不混入源码", async () => {
+    const { onSend, verify, select } = owner();
+    const remove = screen.getByRole("button", { name: "移除本次编辑器引用" });
+    expect(verify).not.toHaveBeenCalled();
+    fireEvent.click(remove);
+    await userEvent.type(getTextarea(), "一次{Enter}");
+    expect(onSend).toHaveBeenCalledWith("一次");
+    expect(screen.queryByLabelText("移除本次编辑器引用")).toBeNull();
+    await userEvent.type(getTextarea(), "你好{Enter}");
+    expect(onSend).toHaveBeenLastCalledWith("你好");
+    expect(verify).not.toHaveBeenCalled();
+    act(() => select());
+    await userEvent.type(getTextarea(), "二次{Enter}");
+    expect(verify).toHaveBeenCalledWith("D:/example", "agent", focus);
+    await waitFor(() => expect(onSend).toHaveBeenLastCalledWith("二次", undefined, {
+      editorContext: { version: 1, references: [focus] },
+    }));
+    await userEvent.type(getTextarea(), "{ArrowUp}");
+    expect(getTextarea()).toHaveValue("二次");
+  });
+  it("复核期间切换会话不会投递到新会话", async () => {
+    const { onSend, verify } = owner();
+    let complete!: (ok: boolean) => void;
+    verify.mockReturnValueOnce(new Promise((resolve) => { complete = resolve; }));
+    await userEvent.type(getTextarea(), "旧输入{Enter}");
+    expect(verify).toHaveBeenCalledOnce();
+    act(() => useSessionStore.setState({ activeSessionId: "two" }));
+    await act(() => { complete(true); return Promise.resolve(); });
+    expect(onSend).not.toHaveBeenCalled();
+  });
+
+  it("未保存的手动模式先提醒，取消保留草稿，保存成功才发送", async () => {
+    const project = formatRemoteProjectPath("fixture", "/repo");
+    const path = project + "/A.java";
+    useWorkspaceStore.setState({ activePath: project });
+    useSessionStore.setState({ agentKey: "agent", activeSessionId: "one" });
+    const documents = createTestDocuments();
+    try {
+      const { editor } = documents;
+      editor.receive(path, "initial");
+      editor.edit(path, "draft");
+      const save = vi.spyOn(editor, "save").mockImplementation(() => {
+        editor.receive(path, "draft");
+        return Promise.resolve(true);
+      });
+      const { onSend } = setup({ fileContext: { fileReferences: documents } });
+      await userEvent.type(getTextarea(), "检查{Enter}");
+      expect(onSend).not.toHaveBeenCalled();
+      await userEvent.click(screen.getByRole("button", { name: "取消" }));
+      expect(getTextarea()).toHaveValue("检查");
+      expect(save).not.toHaveBeenCalled();
+      await userEvent.type(getTextarea(), "{Enter}");
+      await userEvent.click(screen.getByRole("button", { name: "保存后发送" }));
+      expect(save).toHaveBeenCalledWith(path);
+      expect(onSend).toHaveBeenCalledWith("检查");
+    } finally {
+      documents.dispose();
+    }
+  });
+});
 
 describe("ChatInput 输入历史", () => {
   it("空输入按 ↑ 回溯最近发送，↑↑ 再上一条，↓ 前进并回到空草稿", async () => {
@@ -393,6 +616,21 @@ describe("ChatInput @ 文件提及", () => {
     expect(
       screen.queryByRole("listbox", { name: "提及候选" }),
     ).not.toBeInTheDocument();
+  });
+
+  it("同名项目的文件候选按工作目录区分并插入所选项目的路径", async () => {
+    const primary = "D:/one/demo";
+    const secondary = "D:/other/demo";
+    useWorkspaceStore.setState({ activePath: primary });
+    listWorkspaceFiles.mockResolvedValue(["README.md"]);
+    setup({ fileCandidates, fileCandidateProjects: [primary, secondary] });
+    const textarea = getTextarea();
+    await userEvent.type(textarea, "@");
+    const options = await screen.findAllByRole("option", { name: /README/ });
+    expect(screen.getByText(`demo · ${primary}`)).toBeInTheDocument();
+    expect(screen.getByText(`demo · ${secondary}`)).toBeInTheDocument();
+    await userEvent.click(options[1]!);
+    expect(textarea).toHaveValue(`@${secondary}/README.md `);
   });
 
   it("文档服务重装时重新获取候选并忽略旧实例的迟到结果", async () => {
@@ -513,6 +751,21 @@ describe("ChatInput 草稿按（工作区 × 会话）持久化", () => {
     expect(getTextarea()).toHaveValue("");
   });
 
+  it("选择目标端草稿后同一输入框立即更新，不回写旧稿或自动发送", async () => {
+    const view = setup();
+    const key = draftScopeKey("D:/dev/demo", "s-1", useSessionStore.getState().agentKey);
+    await userEvent.type(getTextarea(), "原稿");
+    act(() => {
+      writeDraft(key, "选中的稿");
+      notifyDraftSelected({ text: { [key]: "选中的稿" }, images: {} });
+    });
+    expect(getTextarea()).toHaveValue("选中的稿");
+    expect(view.onSend).not.toHaveBeenCalled();
+    act(() => useSessionStore.setState({ activeSessionId: "s-2" }));
+    expect(readDraft(key)).toBe("选中的稿");
+    expect(getTextarea()).toHaveValue("");
+  });
+
   it("切换会话档位：各会话草稿互不串档", async () => {
     const first = setup();
     await userEvent.type(getTextarea(), "会话一草稿");
@@ -526,6 +779,41 @@ describe("ChatInput 草稿按（工作区 × 会话）持久化", () => {
     useSessionStore.setState({ activeSessionId: "s-1" });
     setup();
     expect(getTextarea()).toHaveValue("会话一草稿");
+  });
+
+  it("写明归在哪个对话的：背后换了会话、换了 Agent 都还在，别的对话看不到", async () => {
+    const first = setup({ draftOwner: "main" });
+    await userEvent.type(getTextarea(), "写到一半的");
+    act(() =>
+      useSessionStore.setState({ activeSessionId: "s-2", agentKey: "agent-b" }),
+    );
+    expect(getTextarea()).toHaveValue("写到一半的");
+    first.unmount();
+
+    const other = setup({ draftOwner: "m-1" });
+    expect(getTextarea()).toHaveValue("");
+    other.unmount();
+    const plain = setup();
+    expect(getTextarea()).toHaveValue("");
+    plain.unmount();
+
+    useSessionStore.setState({ activeSessionId: "s-3" });
+    const again = setup({ draftOwner: "main" });
+    expect(getTextarea()).toHaveValue("写到一半的");
+    await userEvent.type(getTextarea(), "{Enter}");
+    expect(again.onSend).toHaveBeenCalledWith("写到一半的");
+    again.unmount();
+    setup({ draftOwner: "main" });
+    expect(getTextarea()).toHaveValue("");
+  });
+
+  it("以前跟着会话存的草稿，第一次打开时搬到对话名下", () => {
+    const { agentKey } = useSessionStore.getState();
+    const before = draftScopeKey("D:/dev/demo", "s-1", agentKey);
+    writeDraft(before, "以前写的");
+    setup({ draftOwner: "main" });
+    expect(getTextarea()).toHaveValue("以前写的");
+    expect(readDraft(before)).toBe("");
   });
 });
 
@@ -791,7 +1079,6 @@ describe("ChatInput slash 命令面板", () => {
       revision: "r",
       isLink: false,
       status: "正常",
-      usageCount: null,
     };
     const catalog: SkillCatalog = {
       profile: null,
@@ -1005,6 +1292,26 @@ it("上键只读当前会话回放，切换后重置浏览，重开后仍可恢�
 
 describe("图片粘贴和拖入", () => {
   afterEach(() => useSessionStore.setState({ supportsImages: false }));
+  it("升级锁拒收消息后重新打开会话仍可编辑原文和截图", async () => {
+    useWorkspaceStore.setState({ activePath: "D:/upgrade-draft" });
+    useSessionStore.setState({ supportsImages: true, agentKey: "chrys", activeSessionId: "idle-update" });
+    const first = setup();
+    first.onSend.mockReturnValue(false);
+    await act(async () => {});
+    fireEvent.change(getTextarea(), { target: { value: "升级后再发送" } });
+    fireEvent.paste(getTextarea(), {
+      clipboardData: { files: [new File(["image"], "shot.png", { type: "image/png" })] },
+    });
+    await screen.findByRole("button", { name: "预览 shot.png" });
+    fireEvent.keyDown(getTextarea(), { key: "Enter" });
+    expect(first.onSend).toHaveBeenCalledOnce();
+    first.unmount();
+    const reopened = setup();
+    expect(getTextarea()).toHaveValue("升级后再发送");
+    await screen.findByRole("button", { name: "预览 shot.png" });
+    expect(reopened.onSend).not.toHaveBeenCalled();
+  });
+
   it("仅有图片时可以发送", async () => {
     useSessionStore.setState({ supportsImages: true });
     const { onSend } = setup();
@@ -1047,7 +1354,7 @@ describe("图片粘贴和拖入", () => {
     ).toBeInTheDocument();
     expect(screen.queryByRole("button", { name: "预览 shot.png" })).toBeNull();
   });
-  it("拖入多图可逐个移除，超过五张整批拒绝", async () => {
+  it("拖入多图时保留上限内的图片，并可逐个移除", async () => {
     useSessionStore.setState({ supportsImages: true });
     setup();
     await act(async () => {});
@@ -1057,12 +1364,10 @@ describe("图片粘贴和拖入", () => {
     );
     fireEvent.drop(getTextarea(), { dataTransfer: { files } });
     expect(
-      await screen.findByText("每条消息最多添加 5 张图片"),
+      await screen.findByText(/每条消息最多添加 5 张图片/),
     ).toBeInTheDocument();
-    fireEvent.drop(getTextarea(), {
-      dataTransfer: { files: files.slice(0, 2) },
-    });
     await screen.findByRole("button", { name: "预览 1.png" });
+    expect(screen.queryByRole("button", { name: "预览 5.png" })).toBeNull();
     await userEvent.click(screen.getByRole("button", { name: "移除 0.png" }));
     expect(screen.queryByRole("button", { name: "预览 0.png" })).toBeNull();
     expect(
@@ -1071,65 +1376,207 @@ describe("图片粘贴和拖入", () => {
   });
 });
 
-it("旧版当前 Agent 的草稿完整迁入项目档位，后续切换不恢复其他旧副本", async () => {
-  const project = "D:/legacy-agent-draft";
-  const from = legacyNewDraftScopeKey(project, "legacy-a");
-  const scope = draftScopeKey(project, null, "legacy-a");
-  writeDraft(from, "旧版未发送文字");
-  writeDraft(
-    legacyNewDraftScopeKey(project, "legacy-b"),
-    "不能复活的旧 B 草稿",
-  );
-  annotationDrafts.put(from, [
-    {
-      id: "legacy-comment",
-      project,
-      path: `${project}/a.md`,
-      source: false,
-      quote: "原文",
-      prefix: "",
-      suffix: "",
-      offset: 0,
-      revision: "r1",
-      comment: "旧版批注",
-    },
-  ]);
-  await testComposer.imageDrafts.save({
-    [from]: [
-      {
-        name: "old.png",
-        block: { type: "image", mimeType: "image/png", data: "aW1hZ2U=" },
+describe("文件和目录引用", () => {
+  const project = "D:/compose-refs";
+  const folder = { type: "directory", path: `${project}/src`, name: "src" };
+  const pdf = `${project}/design notes.pdf`;
+  const image = `${project}/preview.png`;
+  function options(paths: readonly string[]) {
+    const stat = vi.fn((path: string) => {
+      if (path.endsWith("missing.txt"))
+        return Promise.reject(new Error("路径不存在"));
+      return Promise.resolve({
+        path,
+        name: path.split("/").at(-1) ?? path,
+        directory: path === folder.path,
+        symlink: false,
+      });
+    });
+    const fileClipboard = {
+      read: vi.fn(() =>
+        Promise.resolve({ paths, reference: null as string | null }),
+      ),
+      write: vi.fn(() => Promise.resolve()),
+      listenDrop: vi.fn(() => Promise.resolve(() => {})),
+    };
+    const showToast = vi.fn();
+    const openPath = vi.fn(() => Promise.resolve(true));
+    const fileContext = {
+      showToast,
+      openPath,
+      fileReferences: {
+        stat,
+        fileClipboard,
+        preview: vi.fn(() =>
+          Promise.resolve({
+            kind: "image" as const,
+            content: "aW1hZ2U=",
+            mime: "image/png",
+            bytes: 5,
+          }),
+        ),
       },
-    ],
-  });
-  useWorkspaceStore.setState({ activePath: project });
-  useSessionStore.setState({
-    agentKey: "legacy-a",
-    activeSessionId: null,
-    supportsImages: true,
-  });
-  const view = setup();
-  expect(getTextarea()).toHaveValue("旧版未发送文字");
-  expect(
-    await screen.findByRole("button", { name: "预览 old.png" }),
-  ).toBeInTheDocument();
-  await waitFor(async () => {
-    expect((await testComposer.imageDrafts.load())[scope]).toHaveLength(1);
-    expect((await testComposer.imageDrafts.load())[from]).toBeUndefined();
-    expect(localStorage.getItem(`${scope}/project-draft-migration-v1`)).toBe(
-      "done",
+    };
+    return { fileContext, fileClipboard, showToast, openPath, stat };
+  }
+  const paste = () =>
+    fireEvent.paste(getTextarea(), {
+      clipboardData: { files: [], types: ["Files"], getData: () => "" },
+    });
+
+  it("系统多选保留文件目录和图片，部分失败仅提示一次，引用随消息发送", async () => {
+    useWorkspaceStore.setState({ activePath: project });
+    useSessionStore.setState({
+      activeSessionId: "multi-files",
+      agentKey: "chrys",
+      supportsImages: true,
+    });
+    const { fileContext, showToast } = options([
+      pdf,
+      folder.path,
+      image,
+      `${project}/missing.txt`,
+    ]);
+    const { onSend } = setup({ fileContext });
+    await act(async () => {});
+    paste();
+    await screen.findByRole("button", { name: "预览 preview.png" });
+    await screen.findByRole("button", { name: "目录 src" });
+    expect(showToast).toHaveBeenCalledExactlyOnceWith(
+      expect.objectContaining({
+        message: "已添加 3 项，1 项未添加（文件或目录不可访问）",
+      }),
     );
+    expect(getTextarea()).toHaveValue("");
+    fireEvent.keyDown(getTextarea(), { key: "Enter" });
+    expect(onSend).toHaveBeenCalledOnce();
+    const [prompt, attachments] = onSend.mock.calls[0]!;
+    expect(decodeAnnotationMessage(String(prompt))).toMatchObject({
+      text: "",
+      files: [{ path: pdf }, folder],
+    });
+    expect(attachments).toMatchObject([
+      { type: "image", mimeType: "image/png" },
+    ]);
+    expect(screen.queryByLabelText("文件与目录引用")).toBeNull();
   });
-  expect(readDraft(from)).toBe("");
-  expect(
-    annotationDrafts.getState().drafts[scope]?.annotations[0]?.comment,
-  ).toBe("旧版批注");
-  expect(annotationDrafts.getState().drafts[from]?.annotations).toHaveLength(0);
-  view.unmount();
-  writeDraft(scope, "");
-  await testComposer.imageDrafts.save({});
-  useSessionStore.setState({ agentKey: "legacy-b" });
+
+  it("文件树拖入和复制粘贴去重，草稿重开后可继续编辑并排队", async () => {
+    useWorkspaceStore.setState({ activePath: project });
+    useSessionStore.setState({
+      activeSessionId: "file-queue",
+      agentKey: "chrys",
+      supportsImages: false,
+    });
+    const { fileContext, fileClipboard } = options([]);
+    fileClipboard.read.mockResolvedValue({
+      paths: [],
+      reference: JSON.stringify(folder),
+    });
+    const first = setup({ fileContext });
+    await act(async () => {});
+    const composer = getTextarea().closest(".composer-card");
+    expect(composer).not.toBeNull();
+    fireEvent.dragOver(getTextarea(), {
+      dataTransfer: { types: [WORKSPACE_FILE_MIME] },
+    });
+    expect(composer).toHaveAttribute("data-file-drag-over");
+    fireEvent.dragLeave(getTextarea(), { relatedTarget: document.body });
+    expect(composer).not.toHaveAttribute("data-file-drag-over");
+    fireEvent.dragOver(getTextarea(), {
+      dataTransfer: { types: [WORKSPACE_FILE_MIME] },
+    });
+    fireEvent.drop(getTextarea(), {
+      dataTransfer: {
+        files: [],
+        getData: (format: string) =>
+          format === WORKSPACE_FILE_MIME ? JSON.stringify(folder) : "",
+      },
+    });
+    expect(composer).not.toHaveAttribute("data-file-drag-over");
+    await screen.findByRole("button", { name: "目录 src" });
+    await act(async () => {
+      paste();
+      await Promise.resolve();
+    });
+    expect(screen.getAllByRole("button", { name: "目录 src" })).toHaveLength(1);
+    first.unmount();
+    const resumed = setup({ fileContext, isAgentRunning: true });
+    await screen.findByRole("button", { name: "目录 src" });
+    await userEvent.type(getTextarea(), "查看目录{Enter}");
+    const [prompt] = resumed.onEnqueue.mock.calls[0]!;
+    expect(decodeAnnotationMessage(String(prompt))).toMatchObject({
+      text: "查看目录",
+      files: [folder],
+    });
+  });
+
+  it("SSH 会话拦截本机路径，在引用中使用远程原路径", async () => {
+    const remote = "//aaw-remote/dev/workspace";
+    useWorkspaceStore.setState({ activePath: remote });
+    useSessionStore.setState({
+      activeSessionId: "file-ssh",
+      agentKey: "chrys",
+      supportsImages: false,
+    });
+    const { fileContext, showToast } = options([pdf]);
+    const { onSend } = setup({ fileContext });
+    await act(async () => {});
+    paste();
+    await waitFor(() => expect(showToast).toHaveBeenCalledOnce());
+    const remoteFile = {
+      type: "file",
+      path: `${remote}/remote.txt`,
+      name: "remote.txt",
+    };
+    fireEvent.drop(getTextarea(), {
+      dataTransfer: { files: [], getData: () => JSON.stringify(remoteFile) },
+    });
+    await screen.findByRole("button", { name: "文件 remote.txt" });
+    fireEvent.keyDown(getTextarea(), { key: "Enter" });
+    const [prompt] = onSend.mock.calls[0]!;
+    expect(prompt).toContain('"path":"/workspace/remote.txt"');
+    expect(decodeAnnotationMessage(String(prompt))?.files).toEqual([
+      remoteFile,
+    ]);
+  });
+
+  it("发送未确认后可取回引用，重开时标记已经删除的文件", async () => {
+    useWorkspaceStore.setState({ activePath: project });
+    useSessionStore.setState({
+      activeSessionId: "file-failure",
+      agentKey: "chrys",
+      supportsImages: false,
+    });
+    const { fileContext, stat } = options([pdf]);
+    const { onSend } = setup({ fileContext });
+    await act(async () => {});
+    paste();
+    await screen.findByRole("button", { name: "文件 design notes.pdf" });
+    fireEvent.keyDown(getTextarea(), { key: "Enter" });
+    expect(onSend).toHaveBeenCalledOnce();
+    stat.mockRejectedValue(new Error("文件已删除"));
+    act(() => annotationDrafts.settle(onSend.mock.calls[0]![0], true));
+    await userEvent.click(screen.getByRole("button", { name: "取回输入框" }));
+    expect(
+      await screen.findByRole("button", {
+        name: "文件 design notes.pdf，路径不可用",
+      }),
+    ).toBeInTheDocument();
+    await userEvent.click(
+      screen.getByRole("button", { name: "移除 design notes.pdf" }),
+    );
+    expect(screen.queryByLabelText("文件与目录引用")).toBeNull();
+  });
+});
+
+it("新会话不导入旧版项目级草稿", async () => {
+  const project = "D:/legacy-agent-draft";
+  writeDraft(draftScopeKey(project, null), "旧版未发送文字");
+  useWorkspaceStore.setState({ activePath: project });
+  useSessionStore.setState({ agentKey: "agent-a", activeSessionId: null });
   setup();
+  await act(async () => {});
   expect(getTextarea()).toHaveValue("");
 });
 
@@ -1232,40 +1679,34 @@ it("草稿 A→B→A 保留文字图片和批注，等待和图片不兼容时�
     useSessionStore.setState({ agentKey: "agent-b", supportsImages: false }),
   );
   view.rerender(<ChatInput {...props} sendDisabled={true} />);
-  expect(getTextarea()).toBeEnabled();
-  fireEvent.change(getTextarea(), {
-    target: { value: "未发送文字，继续编辑" },
-  });
+  expect(getTextarea()).toHaveValue("");
+  expect(screen.queryByRole("button", { name: "预览 图片 1" })).toBeNull();
+  fireEvent.change(getTextarea(), { target: { value: "B 的草稿" } });
   fireEvent.keyDown(getTextarea(), { key: "Enter" });
   expect(send).not.toHaveBeenCalled();
-  expect(screen.getByRole("button", { name: "发送" })).toBeDisabled();
   view.rerender(<ChatInput {...props} sendDisabled={false} />);
-  expect(screen.getByRole("alert")).toHaveTextContent("请移除图片或切换");
-  fireEvent.keyDown(getTextarea(), { key: "Enter" });
-  expect(send).not.toHaveBeenCalled();
-  expect(getTextarea()).toHaveValue("未发送文字，继续编辑");
   expect(
     annotationDrafts.getState().drafts[scope]?.annotations[0]?.comment,
   ).toBe("保留批注");
   act(() =>
     useSessionStore.setState({ agentKey: "agent-a", supportsImages: true }),
   );
-  expect(getTextarea()).toHaveValue("未发送文字，继续编辑");
+  expect(getTextarea()).toHaveValue("未发送文字");
   expect(screen.getByRole("button", { name: "发送" })).toBeEnabled();
   expect(
     screen.getByRole("button", { name: "预览 图片 1" }),
   ).toBeInTheDocument();
-  expect(readDraft(scope)).toBe("未发送文字，继续编辑");
+  expect(readDraft(scope)).toBe("未发送文字");
   await waitFor(async () =>
     expect((await testComposer.imageDrafts.load())[scope]).toHaveLength(1),
   );
   const draftKeys = Object.keys(localStorage).filter(
     (key) => key.startsWith("aaw-desktop/draft/") && key.endsWith("/__new__"),
   );
-  expect(draftKeys).toEqual([scope]);
+  expect(draftKeys.sort()).toEqual([scope, draftScopeKey(project, null, "agent-b")].sort());
   view.unmount();
   render(<ChatInput {...props} />);
-  expect(getTextarea()).toHaveValue("未发送文字，继续编辑");
+  expect(getTextarea()).toHaveValue("未发送文字");
   expect(
     await screen.findByRole("button", { name: "预览 图片 1" }),
   ).toBeInTheDocument();
@@ -1426,3 +1867,48 @@ it("引导投递结果未知时保留原有草稿，且不回填、不提示或�
     useSessionStore.setState({ queuedPrompts: [], activeSteerIds: [], steerPhase: undefined });
   }
 });
+
+it("输入栏扩展在 Agent 执行时只回填选区，Enter 和 Esc 均不发送或停止 Agent",async()=>{
+ const {registerComposerAction}=await import("../../../../src/contracts/composer/action.ts")
+ const {Dictation}=await import("../../../../src/plugins/voiceInput/ui/Dictation.tsx")
+ let respond:(event: unknown)=>void=()=>{}
+ const host={devices:()=>Promise.resolve([]),start:vi.fn((_:unknown,f:typeof respond)=>{respond=f;return Promise.resolve()}),control:vi.fn(async()=>{})}
+ const release=registerComposerAction(({field})=><Dictation field={field} host={host}/>)
+ try{
+ const {onSend,onEnqueue,onCancel}=setup({isAgentRunning:true})
+ const el=getTextarea()
+ fireEvent.change(el,{target:{value:"甲乙丙"}})
+ el.setSelectionRange(1,2)
+ fireEvent.click(screen.getByLabelText("语音输入"))
+ expect(el.readOnly).toBe(true)
+ const first=host.start.mock.calls[0]![0] as object
+ act(()=>respond({...first,kind:"recording"}))
+ const card=el.closest(".composer-card")!
+ const fog=card.querySelector<HTMLElement>(".voice-fog")!
+ expect(fog).toBeTruthy()
+ act(()=>respond({...first,kind:"level",level:0.6}))
+ expect(Number(fog.style.getPropertyValue("--voice-power"))).toBeGreaterThan(0)
+ expect(screen.getByLabelText("确认听写").querySelectorAll("i")).toHaveLength(5)
+ act(()=>respond({...first,kind:"preview",segment:0,rev:1,text:"预览"}))
+ expect(screen.getByText("预览").closest("[data-composer-preview]")?.textContent).toBe("甲预览丙")
+ expect(el.value).toBe("甲乙丙")
+ act(()=>respond({...first,kind:"final",segment:0,rev:2,text:"测试"}))
+ expect(el.value).toBe("甲测试丙")
+ act(()=>respond({...first,kind:"final",segment:0,rev:3,text:"重复"}))
+ fireEvent.keyDown(el,{key:"Enter"})
+ expect(host.control).toHaveBeenCalledWith("stop",expect.any(String))
+ const opts=host.start.mock.calls[0]![0] as object
+ act(()=>{respond({...opts,kind:"final",rev:1,text:"测试"});respond({...opts,kind:"done"})})
+ expect(el.value).toBe("甲测试丙")
+ expect(card.querySelector(".voice-fog")).toBeNull()
+ expect(el.readOnly).toBe(false)
+ fireEvent.click(screen.getByLabelText("语音输入"))
+ const second=host.start.mock.calls[1]![0] as object
+ act(()=>respond({...second,kind:"final",segment:0,rev:1,text:"撤销"}))
+ fireEvent.keyDown(el,{key:"Escape"})
+ expect(onSend).not.toHaveBeenCalled()
+ expect(onEnqueue).not.toHaveBeenCalled()
+ expect(onCancel).not.toHaveBeenCalled()
+ expect(el.value).toBe("甲测试丙")
+ }finally{release()}
+})

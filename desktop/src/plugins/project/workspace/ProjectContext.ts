@@ -1,4 +1,4 @@
-import type { SessionInfo } from "../../../contracts/acp/protocol.ts";
+import type { SessionInfo } from "../../../contracts/agent/session.ts";
 
 export class ProjectContext<Session = unknown> {
   private readonly warmups = new Map<

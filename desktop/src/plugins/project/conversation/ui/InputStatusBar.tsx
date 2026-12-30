@@ -1,4 +1,10 @@
+import {modelDisplay} from "../modelDisplay.ts";
+import { BrandIcon } from "../../../../shared/ui/BrandIcon.tsx";
 import { UiIcon } from "../../../../shared/ui/UiIcon.tsx";
+import { isVisibleQueuedPrompt } from "../queuedPrompt.ts";
+import { BotIcon } from "../../../../shared/ui/icons.tsx";
+import { SegmentedControl } from "../../../../shared/ui/controls/SegmentedControl.tsx";
+import type { ThoughtLevel } from "../../../agentRuntime/service.ts";
 import { IconButton } from "../../../../shared/ui/IconButton.tsx";
 import { SessionPerformanceBadge } from "./SessionPerformanceBadge.tsx";
 import { HintSurface } from "../../../../shared/ui/controls/HintSurface.tsx";
@@ -31,6 +37,69 @@ import { StatusChipMenu } from "./StatusChipMenu.tsx";
 /** 模型标识短格式：裸 hash 只留前 12 位（悬停见全量）。 */
 function shortModelLabel(label: string): string {
   return /^[0-9a-f]{16,}$/i.test(label) ? label.slice(0, 12) : label;
+}
+
+// 品牌图标来自 Lobe Icons 和 ZCode，许可证与资源一起保留。
+const modelBrandIcons: readonly (readonly [string, string, "mono"?])[] = [
+  ["claude", "/model-icons/claude-color.svg"],
+  ["glm", "/model-icons/zcode.png"],
+  ["deepseek", "/model-icons/deepseek-color.svg"],
+  ["gemini", "/model-icons/gemini-color.svg"],
+  ["gpt", "/model-icons/openai.svg", "mono"],
+];
+
+// Agent 报的档位名有英文也有中文，常见档位统一成中文。
+const thoughtLevelNames: Readonly<Record<string, string>> = {
+  minimal: "最低",
+  low: "低",
+  medium: "中",
+  high: "高",
+  xhigh: "极高",
+  max: "最高",
+  ultra: "超高",
+  persistent: "持续",
+};
+
+function thoughtLevelName(level: ThoughtLevel, value: string): string {
+  return (
+    thoughtLevelNames[value] ??
+    level.options.find((option) => option.value === value)?.name ??
+    value
+  );
+}
+
+function ThoughtLevelPicker({
+  level,
+  onChange,
+}: {
+  readonly level: ThoughtLevel;
+  readonly onChange: (value: string) => void;
+}): React.JSX.Element {
+  return (
+    // 菜单窄，标签放上面；档位排不下时整档换行，「极高」这类名字不断开。
+    <div className="flex flex-col gap-1 px-2 pb-1.5 whitespace-nowrap">
+      <span className="text-ui-sm text-ink-mute">推理强度</span>
+      <SegmentedControl
+        groupLabel="推理强度"
+        value={level.current}
+        fullWidth
+        options={level.options.map(({ value }) => ({
+          value,
+          label: thoughtLevelName(level, value),
+        }))}
+        onChange={onChange}
+      />
+    </div>
+  );
+}
+
+function ModelIcon({ label }: { readonly label: string }) {
+  const name = label.toLowerCase();
+  const brand = modelBrandIcons.find(([identifier]) => name.includes(identifier));
+  if (!brand)
+    return <BotIcon className="ui-icon-16 shrink-0 text-ink-mute" aria-hidden={true} />;
+  const [, icon, mono] = brand;
+  return <BrandIcon src={icon} mono={mono === "mono"} />;
 }
 
 /** 悬停明细的多行文本。 */
@@ -68,13 +137,21 @@ const RING_CIRCUMFERENCE = 2 * Math.PI * RING_RADIUS;
  *  轨道 opacity 0.25 / 进度弧 0.7，颜色随文字 currentColor）。 */
 export function ContextRing(): React.JSX.Element {
   const usage = useRuntimeValue((state) => state.usage);
+  const sessionUsageAsOf = useRuntimeValue((state) => state.usage?.sessionUsageAsOf ?? null);
   const reportedCapacity = useRuntimeValue(
     (state) => state.usage?.maxContextTokens ?? state.runtime.maxContextTokens,
   );
   const cachedContext = useRuntimeValue((state) => state.cachedContext);
   const hasReportedCapacity =
     reportedCapacity !== null && Number.isFinite(reportedCapacity) && reportedCapacity > 0;
-  const maxContextTokens = hasReportedCapacity ? reportedCapacity : cachedContext?.capacity ?? null;
+  const modelCapacity = useSessionValue((state) => {
+    const id = state.pendingModelId ?? state.currentModelId;
+    return id ? (state.refreshedModels ?? state.availableModels)
+      .find((model) => model.modelId === id)?.maxContextTokens : undefined;
+  });
+  const maxContextTokens = hasReportedCapacity
+    ? reportedCapacity
+    : cachedContext?.capacity ?? modelCapacity ?? null;
   const [open, setOpen] = useState(false);
   const [cardPos, setCardPos] = useState<{
     readonly left: number;
@@ -264,9 +341,14 @@ export function ContextRing(): React.JSX.Element {
                     </div>
                     <div className="space-y-3 border-t border-line pt-3">
                       {hasSessionUsage && (
-                        <div className="flex items-baseline justify-between gap-3 text-ui-sm">
-                          <span className="text-ink-mute">会话总用量</span>
-                          <span className="shrink-0 text-right text-ink"><HintNumber value={tokens(usage.totalSessionTokens)} /></span>
+                        <div className="space-y-1">
+                          <div className="flex items-baseline justify-between gap-3 text-ui-sm">
+                            <span className="text-ink-mute">会话总用量</span>
+                            <span className="shrink-0 text-right text-ink"><HintNumber value={tokens(usage.totalSessionTokens)} /></span>
+                          </div>
+                          {sessionUsageAsOf !== null && (
+                            <p className="text-right text-ui-caption text-ink-mute">截至第 {sessionUsageAsOf} 轮，最新轮未上报</p>
+                          )}
                         </div>
                       )}
                       <div className="flex items-baseline justify-between gap-3 text-ui-sm">
@@ -294,10 +376,12 @@ export function ContextRing(): React.JSX.Element {
 export function ModelTag(): React.JSX.Element {
   const sessionModelLabel = useSessionValue((state) => state.modelLabel);
   const sessionModels = useSessionValue((state) => state.availableModels);
+  const catalogState = useSessionValue((state) => state.modelCatalogState);
   const refreshedModels = useSessionValue((state) => state.refreshedModels);
   const availableModels = refreshedModels ?? sessionModels;
   const currentModelId = useSessionValue((state) => state.currentModelId);
-  const { switchModel, refreshModels } = useSessionCommands();
+  const { switchModel, switchThoughtLevel, refreshModels } = useSessionCommands();
+  const thoughtLevel = useSessionValue((state) => state.thoughtLevel);
   const pendingModelId = useSessionValue((state) => state.pendingModelId);
   const isBound = useSessionValue((state) => state.isBound);
   const modelSelectionError = useSessionValue(
@@ -305,6 +389,13 @@ export function ModelTag(): React.JSX.Element {
   );
   const runtime = useRuntimeValue((state) => state.runtime);
   const selectedModelId = pendingModelId ?? currentModelId;
+  const visibleModels=availableModels.map(m=>({...m,name:catalogState?modelDisplay(m.modelId,m.name):m.name}));
+  const names = new Set<string>();
+  const repeated = new Set<string>();
+  for (const model of visibleModels) {
+    if (names.has(model.name)) repeated.add(model.name);
+    names.add(model.name);
+  }
   const label =
     (selectedModelId !== null
       ? (availableModels.find((model) => model.modelId === selectedModelId)
@@ -313,6 +404,7 @@ export function ModelTag(): React.JSX.Element {
           ?.name ??
         selectedModelId)
       : null) ??
+    (catalogState ? "选择模型" : null) ??
     runtime.modelName ??
     runtime.modelProfileId ??
     sessionModelLabel;
@@ -326,11 +418,12 @@ export function ModelTag(): React.JSX.Element {
   if (availableModels.length === 0 && !isBound) {
     return (
       <span
-        className="flex min-w-0 items-center px-1.5 py-0.5 text-sm text-ink-mute"
-        data-hint={hoverLines([label ?? "", runtime.modelProvider ?? ""])}
+        className="flex min-w-0 items-center gap-1 px-1.5 py-0.5 text-sm text-ink-mute"
+        data-hint={hoverLines([label ?? "", selectedModelId ?? runtime.modelProvider ?? ""])}
       >
+        {label !== null && <ModelIcon label={label} />}
         <span className="truncate">
-          {label === null ? "—" : shortModelLabel(label)}
+          {label === null ? "—" : shortModelLabel(catalogState ? modelDisplay(selectedModelId ?? label,label) : label)}
         </span>
       </span>
     );
@@ -340,38 +433,56 @@ export function ModelTag(): React.JSX.Element {
       title={
         modelSelectionError
           ? `模型切换失败：${modelSelectionError}`
-          : `模型：${label ?? "—"}（仅本会话生效）`
+          : hoverLines([
+              `模型：${label ?? "—"}（仅本会话生效）`,
+              thoughtLevel
+                ? `推理强度：${thoughtLevelName(thoughtLevel, thoughtLevel.current)}`
+                : "",
+              selectedModelId && selectedModelId !== label ? selectedModelId : "",
+              catalogState === "failed" ? "模型清单未刷新" : "",
+            ])
       }
       menuLabel="模型选择"
+      // 窄窗里审批先收成图标，模型名至少留几个字。
+      minWidthClass="min-w-[4.5rem]"
+      leadingIcon={label === null ? undefined : <ModelIcon label={label} />}
+      search={{
+        label: "搜索模型",
+        emptyLabel: catalogState === "failed" ? "模型清单读取失败，请刷新" : catalogState === "pending" ? "正在读取模型" : "暂无可用模型",
+        noMatchesLabel: "未找到匹配的模型",
+        action: isBound ? <RefreshButton label="刷新模型" onRefresh={refreshModels} /> : undefined,
+      }}
       header={
-        isBound && (
+        modelSelectionError ||
+        (catalogState === "failed" && availableModels.length > 0) ||
+        thoughtLevel ? (
           <>
-            <div className="flex items-center justify-between gap-2 pb-0.5 pl-2">
-              <span className="text-ui-sm text-ink-mute">
-                {availableModels.length ? "可用模型" : "暂无可用模型"}
-              </span>
-              <RefreshButton
-                role="menuitem"
-                label="刷新模型"
-                onRefresh={refreshModels}
-              />
-            </div>
-            {modelSelectionError && (
+            {modelSelectionError ? (
               <p role="status" className="px-2 pb-1 text-ui-sm text-danger-ink">
                 模型切换失败：{modelSelectionError}
               </p>
+            ) : catalogState === "failed" && availableModels.length > 0 ? (
+              <p role="status" className="px-2 pb-1 text-ui-sm text-ink-mute">
+                模型清单未刷新，显示上次结果
+              </p>
+            ) : null}
+            {thoughtLevel && (
+              <ThoughtLevelPicker level={thoughtLevel} onChange={switchThoughtLevel} />
             )}
           </>
-        )
+        ) : undefined
       }
       label={
-        <span className="max-w-40 truncate">
-          {label === null ? "—" : shortModelLabel(label)}
+        <span className="block max-w-40 truncate">
+          {label === null ? "—" : shortModelLabel(catalogState ? modelDisplay(selectedModelId ?? label,label) : label)}
         </span>
       }
-      entries={availableModels.map((model) => ({
+      entries={visibleModels.map((model) => ({
         id: model.modelId,
         label: model.name,
+        description:repeated.has(model.name)?model.modelId.split("/")[0]:undefined,
+        icon: <ModelIcon label={model.name} />,
+        isLabelSingleLine: true,
         radio: true,
         selected: model.modelId === effectiveCurrentId,
         onSelect: () => { switchModel(model.modelId); },
@@ -405,7 +516,9 @@ export function TurnStatusRow(): React.JSX.Element | null {
   const isWaitingForActivity = useSessionValue(
     (state) => state.isWaitingForActivity,
   );
-  const queuedCount = useSessionValue((state) => state.queuedPrompts.length);
+  const queuedCount = useSessionValue(
+    (state) => state.queuedPrompts.filter((item) => isVisibleQueuedPrompt(item, state)).length,
+  );
   // 等你回答/审批时轮次还开着（Promise 未 resolve），但相位不是
   // 「思考中/生成中」——是「在等你」，本行退场让位给问答面板
   const pendingCount = useApprovalValue((state) => state.pending.length);

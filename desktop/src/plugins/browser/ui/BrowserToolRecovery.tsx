@@ -90,6 +90,29 @@ function BrowserToolRecoverySession({
     };
   }, [host]);
 
+  const [mcpRefreshTick, setMcpRefreshTick] = useState(0);
+
+  useEffect(() => {
+    let active = true;
+    let unsubscribe = () => {};
+    void host
+      .onMcpStatus?.((event) => {
+        if (active && event.sessionId === sessionId) {
+          setMcpStatus(event.status);
+          setMcpRefreshTick((n) => n + 1);
+        }
+      })
+      .then((release) => {
+        unsubscribe = release;
+        if (!active) release();
+      })
+      .catch(() => {});
+    return () => {
+      active = false;
+      unsubscribe();
+    };
+  }, [host, sessionId]);
+
   useEffect(() => {
     let active = true;
     void Promise.all([
@@ -114,12 +137,30 @@ function BrowserToolRecoverySession({
   }, [
     enabled,
     host,
+    mcpRefreshTick,
     recovering,
+    runtime.lastSessionId,
     runtime.mcpFailures,
     runtime.toolInventoryKnown,
     runtime.toolNames,
     sessionId,
   ]);
+
+  // 会话刚启动或 MCP 握手进行中时兜底短轮询，避免错过绑定/握手完成事件导致横幅误卡。
+  useEffect(() => {
+    if (enabled !== true || recovering) return;
+    const transient =
+      mcpStatus === "not_bound" ||
+      (mcpStatus === "active" && registration?.handshakeComplete === false);
+    if (!transient) return;
+    let remaining = 8;
+    const timer = window.setInterval(() => {
+      remaining -= 1;
+      setMcpRefreshTick((n) => n + 1);
+      if (remaining <= 0) window.clearInterval(timer);
+    }, 1500);
+    return () => window.clearInterval(timer);
+  }, [enabled, mcpStatus, recovering, registration?.handshakeComplete]);
 
   const runtimeKnown = runtime.lastSessionId === sessionId;
   const connectionFailure =
@@ -159,7 +200,7 @@ function BrowserToolRecoverySession({
             <div>
               <p className="font-medium">Agent 浏览器控制已关闭</p>
               <p className="mt-0.5 text-ink-mute">
-                当前会话无法使用浏览器工具，开启后仍需确认重连。
+                当前会话无法使用浏览器工具，重新开启后即可恢复。
               </p>
             </div>
             <ActionButton

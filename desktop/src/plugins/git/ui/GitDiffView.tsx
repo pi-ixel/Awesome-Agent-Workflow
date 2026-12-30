@@ -1,3 +1,5 @@
+import { useSyncExternalStore } from "react";
+import { navigationPreference } from "../../../shared/navigationPreference.ts";
 import type { GitChange, GitDiff } from "../../host/types.ts";
 import { describeUnknownError } from "../../../shared/errors.ts";
 import type { GitService } from "../service.ts";
@@ -8,6 +10,7 @@ import { useProjectGit } from "./useProjectGit.ts";
 import type { ProjectWorkspace } from "../../project/service.ts";
 import { RefreshButton } from "../../../shared/ui/controls/RefreshButton.tsx";
 import { ActionButton } from "../../../shared/ui/controls.tsx";
+import { WrapTextIcon } from "../../../shared/ui/icons.tsx";
 import {
   diffAppearance,
   diffSurfaceClass,
@@ -18,18 +21,26 @@ export function GitDiffView({
   change,
   repoRoot,
   onFile,
+  onLine,
   watchActivity,
 }: {
   project: string;
   gitService: GitService;
   change: GitChange;
   repoRoot: string;
+  onLine?: (path: string, line: number) => void;
   onFile: (path: string) => void;
   watchActivity?: ProjectWorkspace["subscribeWorkspaceActivity"];
 }) {
+  const enabled =
+    useSyncExternalStore(
+      navigationPreference.subscribe,
+      navigationPreference.read,
+    ) === "on";
   const [result, setResult] = useState<{ data?: GitDiff; error?: string }>({});
   const manualRead = useRef<() => Promise<void>>(() => Promise.resolve());
   const [visible, setVisible] = useState(1000);
+  const [hasWrap, setWrap] = useState(true);
   const git = useProjectGit(project, gitService.query, watchActivity);
   const key = JSON.stringify(change);
   const readDiff = useMemo(
@@ -64,6 +75,16 @@ export function GitDiffView({
           {change.status} · {change.path}
         </span>
         <ActionButton
+          tone="ghost"
+          size="compact"
+          aria-pressed={hasWrap}
+          className={hasWrap ? "bg-raised text-ink" : ""}
+          leadingIcon={<WrapTextIcon className="ui-icon-14" />}
+          onClick={() => setWrap(!hasWrap)}
+        >
+          换行
+        </ActionButton>
+        <ActionButton
           tone="secondary"
           size="compact"
           type="submit"
@@ -97,7 +118,9 @@ export function GitDiffView({
         className="min-h-0 flex-1 overflow-auto bg-base"
         aria-label="Git 统一差异"
       >
-        <div className={`w-max min-w-full text-ui-sm ${diffSurfaceClass}`}>
+        <div
+          className={`${hasWrap ? "" : "w-max min-w-full"} text-ui-sm ${diffSurfaceClass}`}
+        >
           {rows.slice(0, visible).map((row, index) => {
             const { row: rowClass, ink } = diffAppearance[row.kind];
             return (
@@ -110,9 +133,29 @@ export function GitDiffView({
                 <span
                   className={`w-[max(48px,6ch)] shrink-0 select-none px-2 text-right tabular-nums ${ink}`}
                 >
-                  {row.next}
+                  {row.next &&
+                  enabled &&
+                  onLine &&
+                  !change.path.split(/[\\/]/).includes("..") ? (
+                    <ActionButton
+                      tone="ghost"
+                      size="compact"
+                      title="跳到当前文件对应行"
+                      onClick={() =>
+                        onLine(`${repoRoot}/${change.path}`, row.next!)
+                      }
+                    >
+                      {String(row.next)}
+                    </ActionButton>
+                  ) : (
+                    row.next
+                  )}
                 </span>
-                <code className="px-3 whitespace-pre">{row.text || " "}</code>
+                <code
+                  className={`px-3 ${hasWrap ? "min-w-0 flex-1 whitespace-pre-wrap wrap-anywhere" : "whitespace-pre"}`}
+                >
+                  {row.text || " "}
+                </code>
               </div>
             );
           })}

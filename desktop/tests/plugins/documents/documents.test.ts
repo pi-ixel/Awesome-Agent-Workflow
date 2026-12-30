@@ -48,7 +48,7 @@ it("installs document contributions and scopes project close to the addressed pr
   );
   try {
     const { project, documents, workbench } = await runtime.ready;
-    expect(workbench.getSnapshot().pathResolvers.map(({ id }) => id)).toEqual(["documents"]);
+    expect(workbench.getSnapshot().pathResolvers.map(({ id }) => id)).toContain("documents");
     expect(workbench.getSnapshot().panels.map(({ id }) => id)).toEqual(
       expect.arrayContaining(["files", "file", "directory"]),
     );
@@ -83,7 +83,7 @@ it("installs document contributions and scopes project close to the addressed pr
     edit(external);
     release();
     edit(other);
-    expect(workbench.navigationGuard.pending()).toBe(true);
+    expect(workbench.navigationGuard.pending()).toBe(false);
     const cancelled = project.projects.removeProject("D:/demo");
     expect(project.projects.removeProject("d:\\DEMO")).toBe(cancelled);
     await vi.waitFor(() =>
@@ -116,6 +116,154 @@ it("installs document contributions and scopes project close to the addressed pr
     await runtime.shutdown();
     if (savedWorkspace === null) localStorage.removeItem(workspaceKey);
     else localStorage.setItem(workspaceKey, savedWorkspace);
+  }
+});
+
+it("keeps manual drafts across navigation and limits close decisions to the removed tabs", async () => {
+  const workspaceKey = "aaw-desktop/workspace/v1";
+  const savedWorkspace = localStorage.getItem(workspaceKey);
+  localStorage.removeItem(workspaceKey);
+  const runtime = createTestDesktopRuntime(
+    { attachPreloading: () => () => {}, close: () => Promise.resolve() },
+    undefined,
+    installDesktopWorkbench,
+  );
+  try {
+    const { workbench, documents, project } = await runtime.ready;
+    const { editor } = documents;
+    const root = "D:/switch-drafts";
+    const alternate = "D:/other-drafts";
+    project.projects.openWorkspace(root);
+    const a = root + "/A.java", b = root + "/B.java", c = alternate + "/C.java";
+    const panels = workbench.panels.getState();
+    const current = () => workbench.panels.getState().projects[root.toLowerCase()]!;
+    const tab = (path: string) => documentTab(path, false);
+    const nav = workbench.navigation.getState();
+    nav.openView("session", root);
+    for (const path of [a, b, c]) {
+      const owner = path === c ? alternate : root;
+      panels.openTab(owner, tab(path));
+      const release = editor.retain(path, owner);
+      editor.receive(path, "saved");
+      editor.edit(path, "draft");
+      release();
+    }
+    expect(current().active).toBe(tab(b).id);
+    panels.activate(root, tab(a).id);
+    expect(current().active).toBe(tab(a).id);
+    panels.collapse(root);
+    expect(current().open).toBe(false);
+    panels.open(root);
+    nav.toggleOverlay("settings");
+    expect(workbench.navigation.getState().overlay).toBe("settings");
+    nav.closeOverlay();
+    nav.openView("session", alternate);
+    expect(workbench.navigation.getState().contextPath).toBe(alternate);
+    expect(editor.unsaved()).toHaveLength(3);
+    expect(workbench.navigationGuard.pending()).toBe(false);
+    project.projects.closeWorkspace();
+    expect(editor.state.getState().confirmationProject).toBe(root);
+    await editor.settle("cancel");
+    expect(project.projects.workspace.getState().activePath).toBe(root);
+    panels.closeTab(root, tab(b).id);
+    expect(workbench.navigationGuard.pending()).toBe(true);
+    expect(editor.state.getState().confirmationPaths).toEqual([b]);
+    await editor.settle("cancel");
+    expect(current().tabs).toHaveLength(2);
+    panels.closeOthers(root, tab(a).id);
+    await editor.settle("discard");
+    expect(current().tabs.map((t) => t.id)).toEqual([tab(a).id]);
+    expect(editor.unsaved().map((doc) => doc.path)).toEqual([a, c]);
+    panels.openTab(root, tab(b));
+    editor.receive(b, "saved");
+    editor.edit(b, "draft");
+    panels.closeAll(root);
+    expect(editor.state.getState().confirmationPaths).toEqual([a, b]);
+    await editor.settle("discard");
+    expect(current().tabs).toHaveLength(0);
+    expect(editor.unsaved().map((doc) => doc.path)).toEqual([c]);
+    const exit = workbench.navigationGuard.confirm();
+    expect(editor.state.getState().confirmationPaths).toBeUndefined();
+    await editor.settle("cancel");
+    await expect(exit).resolves.toBe(false);
+    expect(editor.snapshot(c)?.text).toBe("draft");
+  } finally {
+    await runtime.shutdown();
+    if (savedWorkspace === null) localStorage.removeItem(workspaceKey);
+    else localStorage.setItem(workspaceKey, savedWorkspace);
+  }
+});
+
+it("项目搜索只属于实际可见的文件区域，不跨后台页签、工作区或全屏对话", async () => {
+  const runtime = createTestDesktopRuntime(
+    { attachPreloading: () => () => {}, close: () => Promise.resolve() },
+    undefined, installDesktopWorkbench,
+  );
+  const path = "D:/search-panel";
+  const workspace = localStorage.getItem("aaw-desktop/workspace/v1");
+  const directory = vi.spyOn(NativePanelService.prototype, "directory").mockResolvedValue({ entries: [], truncated: false });
+  let unmount: (() => void) | undefined;
+  try {
+    const { workbench, project, documents } = await runtime.ready;
+    // 文件搜索在原生宿主中注册，jsdom 只替换文件系统会话。
+    Object.assign(documents, { openFileSearch: () => Promise.resolve({
+      page: () => Promise.resolve({ entries: [], next: 0, more: false, done: true, notice: null }),
+      close: () => Promise.resolve(),
+    }) });
+    const panel = workbench.getSnapshot().panels.find(({ id }) => id === "files")!;
+    const overlay = workbench.getSnapshot().overlays.find(({ id }) => id === "documents-global-search")!;
+    const panels = workbench.panels.getState();
+    const tree = { id: "files", kind: "files" };
+    const view = (mounted: boolean) => createElement(WorkbenchContext.Provider, { value: workbench },
+      createElement("textarea", { "aria-label": "聊天区" }),
+      createElement(overlay.View),
+      mounted && createElement(panel.View, { project: path, tab: tree, visible: true, openPath: vi.fn() }),
+    );
+    project.projects.openWorkspace(path);
+    const rendered = render(view(false));
+    unmount = rendered.unmount;
+    const chat = screen.getByLabelText("聊天区");
+    const search = (expected: boolean) => {
+      chat.focus();
+      for (let i = 0; i < 2; i++) {
+        fireEvent.keyDown(chat, { key: "Shift" });
+        fireEvent.keyUp(chat, { key: "Shift" });
+      }
+      const field = screen.queryByRole("searchbox", { name: "全局搜索" });
+      if (expected) {
+        expect(field).toHaveFocus();
+        fireEvent.keyDown(field!, { key: "Escape" });
+      } else {
+        expect(field).toBeNull();
+        expect(chat).toHaveFocus();
+      }
+    };
+    search(false);
+    act(() => panels.openTab(path, tree));
+    rendered.rerender(view(true));
+    search(true);
+    fireEvent.click(screen.getByLabelText("收起目录"));
+    search(false);
+    fireEvent.click(screen.getByLabelText("展开目录"));
+    search(true);
+    act(() => panels.collapse(path));
+    search(false);
+    act(() => panels.open(path));
+    act(() => panels.openNewTab(path));
+    search(false);
+    act(() => panels.activate(path, tree.id));
+    act(() => panels.fullViewOpen(path, "conversation"));
+    search(false);
+    act(() => panels.fullViewPatch(path, { surface: "side-pane" }));
+    search(true);
+    act(() => project.projects.openWorkspace("D:/another"));
+    search(false);
+  } finally {
+    unmount?.();
+    await runtime.shutdown();
+    directory.mockRestore();
+    if (workspace === null) localStorage.removeItem("aaw-desktop/workspace/v1");
+    else localStorage.setItem("aaw-desktop/workspace/v1", workspace);
   }
 });
 
@@ -202,7 +350,7 @@ it("opens the file tree from the registered Project sidebar and retires old docu
     await act(async () => { await fiber.dispose(); });
     finish(entry);
     await expect(pending).resolves.toBe(false);
-    expect(workbench.getSnapshot().pathResolvers).toEqual([]);
+    expect(workbench.getSnapshot().pathResolvers.map(({ id }) => id)).not.toContain("documents");
     workbench.panels.getState().collapse(path);
     old.openFileTree(path);
     expect(workbench.panels.getState().projects[path.toLowerCase()]?.open).toBe(false);
@@ -224,6 +372,7 @@ it("keeps a mounted file annotation editor on the original draft, follows promot
   const path = "D:/annotation-targets";
   const file = path + "/notes.md";
   const quote = "待评审的段落";
+  let stopObserving: (() => void) | undefined;
   const preview = vi.spyOn(NativePanelService.prototype, "preview").mockResolvedValue({
     kind: "text", content: quote, bytes: 18, mime: "text/markdown",
   });
@@ -256,21 +405,52 @@ it("keeps a mounted file annotation editor on the original draft, follows promot
       visible: true,
       openPath: vi.fn(),
     })).unmount;
-    const paragraph = await screen.findByText(quote);
-    const edit = (comment: string) => {
+    // 首次正文提交后立刻选择，不等 findByText 的异步包装刷新被动 effect。
+    const paragraph = await new Promise<HTMLElement>((resolve) => {
+      const existing = screen.queryByText(quote);
+      if (existing) return resolve(existing);
+      const observer = new MutationObserver(() => {
+        const p = screen.queryByText(quote);
+        if (p) {
+          observer.disconnect();
+          resolve(p);
+        }
+      });
+      observer.observe(document.body, { subtree: true, childList: true });
+      stopObserving = () => observer.disconnect();
+    });
+    const selectQuote = () => {
       const text = paragraph.firstChild!;
       const range = document.createRange();
       range.setStart(text, 0);
       range.setEnd(text, quote.length);
+      Object.defineProperty(range, "getClientRects", {
+        value: () => [
+          new DOMRect(200, 120, 44, 16),
+          new DOMRect(244, 120, 66, 16),
+          new DOMRect(220, 140, 140, 16),
+        ],
+      });
       const selection = window.getSelection()!;
       selection.removeAllRanges();
       selection.addRange(range);
+    };
+    const edit = (comment: string) => {
+      selectQuote();
       fireEvent.keyUp(paragraph, { key: "Shift" });
       fireEvent.click(screen.getByRole("button", { name: "批注" }));
       expect(screen.getByRole("dialog", { name: "文档批注" })).toHaveAttribute("data-hint-open", "true");
       fireEvent.change(screen.getByRole("textbox", { name: "批注意见" }), { target: { value: comment } });
     };
     const save = () => fireEvent.click(screen.getByRole("button", { name: "添加到会话" }));
+
+    selectQuote();
+    fireEvent.pointerUp(paragraph, { clientX: 300, clientY: 120 });
+    expect(screen.getByRole("group", { name: "选区操作" })).toHaveStyle({
+      left: "255px",
+      top: "114px",
+    });
+    fireEvent.keyDown(window, { key: "Escape" });
 
     edit("原会话的批注");
     act(() => session.setState({ agentKey: "agent-b" }));
@@ -283,13 +463,14 @@ it("keeps a mounted file annotation editor on the original draft, follows promot
     expect(workbench.navigation.getState().viewId).toBe("project-overview");
 
     act(() => session.setState({ activeSessionId: null }));
-    const newDraft = editor.current(path)!;
+    const otherDraft = editor.current(path)!;
     act(() => session.setState({ agentKey: "agent-c" }));
-    expect(editor.current(path)).toBe(newDraft);
+    const newDraft = editor.current(path)!;
+    expect(newDraft).not.toBe(otherDraft);
     edit("转正后仍在编辑");
     act(() => {
       annotationDraftOwner(project.drafts.annotationDrafts).migrate(
-        draftScopeKey(path, null),
+        draftScopeKey(path, null, "agent-c"),
         draftScopeKey(path, "created", "agent-c"),
       );
       session.setState({ activeSessionId: "created" });
@@ -324,6 +505,7 @@ it("keeps a mounted file annotation editor on the original draft, follows promot
     expect(onTarget).not.toHaveBeenCalled();
     expect(onDraft).not.toHaveBeenCalled();
   } finally {
+    stopObserving?.();
     window.getSelection()?.removeAllRanges();
     unmount?.();
     await runtime.shutdown();
@@ -554,7 +736,7 @@ it("retires document UI, queued reads, annotation navigation and confirmations o
     if (!root || !fiber) throw new Error("Documents fiber is missing");
     const path = "D:/retired/a.md";
     workbench.navigation.getState().openView("project-overview", "D:/retired");
-    const paths = workbench.getSnapshot().pathResolvers[0];
+    const paths = workbench.getSnapshot().pathResolvers.find(({ id }) => id === "documents");
     const openingPath = workbench.openPath("D:/retired", path, 12);
     expect(stat).toHaveBeenCalledWith(path);
     documents.editor.receive(path, "saved");
@@ -605,7 +787,7 @@ it("retires document UI, queued reads, annotation navigation and confirmations o
     await queued;
     await expect(confirm).resolves.toBe(false);
     expect(unload()).toBe(false);
-    expect(workbench.getSnapshot().pathResolvers).toEqual([]);
+    expect(workbench.getSnapshot().pathResolvers.map(({ id }) => id)).not.toContain("documents");
     expect(workbench.getSnapshot().panels.map(({ id }) => id)).not.toContain(
       "files",
     );
@@ -619,8 +801,8 @@ it("retires document UI, queued reads, annotation navigation and confirmations o
 
     await root.plugin(documentsPlugin);
     const replacement = root.documents;
-    expect(workbench.getSnapshot().pathResolvers[0]?.id).toBe("documents");
-    expect(workbench.getSnapshot().pathResolvers[0]).not.toBe(paths);
+    expect(workbench.getSnapshot().pathResolvers.find(({ id }) => id === "documents")?.id).toBe("documents");
+    expect(workbench.getSnapshot().pathResolvers.find(({ id }) => id === "documents")).not.toBe(paths);
     const entry = { path, name: "a.md", directory: false, symlink: false };
     finishStat(entry);
     await expect(openingPath).resolves.toBe(false);

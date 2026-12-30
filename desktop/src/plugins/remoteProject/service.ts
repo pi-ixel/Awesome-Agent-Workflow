@@ -13,6 +13,8 @@ import type {
   RemoteFileWriteResult,
   RemoteMcpBindResult,
   RemoteProjectRecord,
+  RemoteProjectGroup,
+  SaveRemoteProjectGroup,
   RemoteProjectStoreSnapshot,
   RemoteProjectUi,
   RemoteTerminalPrepareResult,
@@ -31,10 +33,34 @@ export interface RemoteProjectService {
   readonly projects: ReadonlySnapshot<RemoteProjectStoreSnapshot>;
   getByPath(path: string): RemoteProjectRecord | null;
   getById(projectId: string): RemoteProjectRecord | null;
-  listProjectsForConnection(connectionId: string): readonly RemoteProjectRecord[];
-  addProject(connectionId: string, remoteRoot: string, name?: string): RemoteProjectRecord;
-  removeProjectByPath(path: string): void;
-  recordRecentDir(connectionId: string, dirPath: string): void;
+  listProjectsForConnection(
+    connectionId: string,
+  ): readonly RemoteProjectRecord[];
+  addProject(
+    connectionId: string,
+    remoteRoot: string,
+    name?: string,
+  ): Promise<RemoteProjectRecord>;
+  saveProjectGroup(
+    connectionId: string,
+    remoteRoot: string,
+    name: string | undefined,
+    relatedRoots: readonly string[],
+    existingPath?: string,
+    save?: SaveRemoteProjectGroup,
+  ): Promise<RemoteProjectGroup>;
+  repairProject(
+    path: string,
+    connectionId: string,
+    relatedPaths?: readonly string[],
+  ): Promise<RemoteProjectRecord>;
+  restoreProjectGroup(
+    path: string,
+    relatedPaths: readonly string[],
+    save: SaveRemoteProjectGroup,
+  ): Promise<boolean>;
+  removeProjectByPath(path: string, retainAssociation?: boolean): Promise<void>;
+  recordRecentDir(connectionId: string, dirPath: string): Promise<void>;
   listConnections(): Promise<readonly RemoteConnectionDTO[]>;
   createConnection(input: RemoteConnectionInput): Promise<RemoteConnectionDTO>;
   updateConnection(
