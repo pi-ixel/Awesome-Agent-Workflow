@@ -17,7 +17,10 @@ export default defineConfig({
     screenshot: "only-on-failure",
   },
   webServer: {
-    command: "npm run dev -- --host 127.0.0.1 --port 4178 --strictPort",
+    command:
+      process.env.AAW_VISUAL_MODE === "bundle"
+        ? "node scripts/visual-server.mjs"
+        : "npm run dev -- --host 127.0.0.1 --port 4178 --strictPort",
     env: { AAW_VITE_TEST_CACHE: "playwright" },
     url: "http://127.0.0.1:4178/tests/visual/fixture.html",
     reuseExistingServer: false,
