@@ -132,6 +132,33 @@ for (const theme of ["暖白", "暗夜"])
     ).toBeLessThanOrEqual(1);
   });
 
+test("克隆在本机和 SSH 间切换时，选择器与输入框保持等高同圆角", async ({
+  page,
+}) => {
+  await page.setViewportSize({ width: 390, height: 720 });
+  await page.goto("/tests/visual/uiScaleFixture.html?git-navigation&trees&ssh");
+  const panel = page.getByLabel("项目 Git 操作");
+  const location = panel.getByRole("combobox", { name: "克隆位置" });
+  const url = panel.getByLabel("仓库地址");
+  await url.fill("https://example.org/repo.git");
+  const frame = (node: Element) => {
+    const style = getComputedStyle(node);
+    const { width, height } = node.getBoundingClientRect();
+    return [width, height, style.borderRadius, style.fontSize];
+  };
+  const target = await url.evaluate(frame);
+  expect(await location.evaluate(frame)).toEqual(target);
+  expect(
+    await panel.getByRole("button", { name: "选择父目录" }).evaluate(frame),
+  ).toEqual(target);
+  await location.click();
+  await page.getByRole("option", { name: "SSH · fixture" }).click();
+  const parent = panel.getByRole("combobox", { name: "SSH 父目录" });
+  await expect(parent).toHaveText("/repo");
+  expect(await parent.evaluate(frame)).toEqual(target);
+  await expect(url).toHaveValue("https://example.org/repo.git");
+});
+
 for (const theme of ["暖白", "暗夜"])
   test(
     "从新建会话进入克隆，控件与分支菜单对齐 " + theme,

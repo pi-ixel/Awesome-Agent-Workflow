@@ -1655,7 +1655,7 @@ export function SessionView({
             （完整视图浮窗收起态按它裁剪）；普通块级包裹，不改布局、composer
             不重挂 */}
                   <div
-                    data-composer-dock
+                    data-composer-dock={isCenteredEmpty ? "center" : "bottom"}
                     data-composer-costume={fullView?.isFloating ? undefined : worn?.id}
                     className={fullView?.messagesHidden ? "[&>:not([data-chat-input])]:hidden" : undefined}
                   >

@@ -30,6 +30,8 @@
 
 ## 控件怎么选
 
+弹窗内并列的文字输入、选择按钮和下拉框分别使用 `dialogInputClass`、`ActionButton size="field"` 和 `Listbox size="field"`。带前导图标列的整行字段使用 [IconField](../../src/shared/ui/IconField.tsx)。输入和选择共享外框与最小行高，点击输入区的图标可聚焦文本，点击选择行可打开选择器。选择结果在操作行上方展开。
+
 | 操作 | 使用方式 |
 | --- | --- |
 | 开启或关闭单个设置 | 用 `ToggleSwitch`，圆点位置和底色一起反映状态，提供可读名称 |

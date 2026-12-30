@@ -3876,6 +3876,14 @@
     },
     "targets": []
   },
+  "shared/ui/IconField.tsx": {
+    "definitions": {
+      "编辑输入": [
+        "IconField"
+      ]
+    },
+    "targets": []
+  },
   "shared/ui/InlineConfirm.tsx": {
     "definitions": {
       "提示与确认": [

@@ -640,41 +640,85 @@ test("项目悬浮卡可以跨过侧栏边缘并点击编辑", async ({ page }) 
   await expect(card).toHaveCount(0);
 });
 
-test("项目表单文字和前导图标垂直居中，并共用字号和行高", async ({ page }) => {
+test("项目表单在不同材质、主题和字号下共用外框、字号和图文对齐", async ({
+  page,
+}) => {
   await page.goto("/tests/visual/treeMotionFixture.html?project-form");
   const name = page.getByRole("textbox", { name: "项目名称" });
   const add = page.getByRole("button", { name: "添加文件夹" });
-  for (const size of [14, 20]) {
-    await page.evaluate((fontSize) => {
-      document.documentElement.style.setProperty("--ui-font-size", fontSize + "px");
-    }, size);
-    const inputLayout = await name.evaluate((el) => {
-      const rect = el.getBoundingClientRect();
-      const style = getComputedStyle(el);
-      const icon = el.parentElement!.querySelector("svg")!.getBoundingClientRect();
-      const contentOffset = (parseFloat(style.paddingTop) - parseFloat(style.paddingBottom)) / 2;
-      return {
-        centerGap: Math.abs(rect.y + rect.height / 2 + contentOffset - icon.y - icon.height / 2),
-        lineHeight: style.lineHeight,
-        fontSize: style.fontSize,
-      };
-    });
-    const actionLayout = await add.evaluate((el) => {
-      const icon = el.querySelector("svg")!.getBoundingClientRect();
-      const range = document.createRange();
-      range.selectNodeContents(el);
-      const text = Array.from(range.getClientRects()).at(-1)!;
-      const style = getComputedStyle(el);
-      return {
-        centerGap: Math.abs(text.y + text.height / 2 - icon.y - icon.height / 2),
-        lineHeight: style.lineHeight,
-        fontSize: style.fontSize,
-      };
-    });
-    expect(inputLayout.fontSize).toBe(`${size - 2}px`);
-    expect(inputLayout.fontSize).toBe(actionLayout.fontSize);
-    expect(inputLayout.lineHeight).toBe(actionLayout.lineHeight);
-    expect(inputLayout.centerGap).toBeLessThanOrEqual(1);
-    expect(actionLayout.centerGap).toBeLessThanOrEqual(1);
-  }
+  for (const warm of [true, false])
+    for (const glass of [true, false])
+      for (const size of [12, 14, 20]) {
+        await page.evaluate(
+          ({ warm, glass, size }) => {
+            const root = document.documentElement;
+            root.classList.toggle("theme-warm", warm);
+            root.classList.toggle("theme-glass", glass);
+            root.style.setProperty("--ui-font-size", size + "px");
+          },
+          { warm, glass, size },
+        );
+        const geometry = (control: HTMLElement | SVGElement) => {
+          const frame = control.parentElement!;
+          const style = getComputedStyle(frame);
+          const rect = frame.getBoundingClientRect();
+          const icon = frame.querySelector("svg")!.getBoundingClientRect();
+          const text = control.querySelector(".action-button-label") ?? control;
+          return {
+            x: rect.x,
+            width: rect.width,
+            height: rect.height,
+            radius: style.borderRadius,
+            border: style.border,
+            icon: icon.x + icon.width / 2,
+            indent:
+              text.getBoundingClientRect().x +
+              parseFloat(getComputedStyle(text).paddingLeft),
+          };
+        };
+        const input = await name.evaluate(geometry);
+        expect(await add.evaluate(geometry)).toEqual(input);
+        expect(input.radius).toBe("8px");
+        expect(input.height).toBeGreaterThanOrEqual(42);
+        const inputLayout = await name.evaluate((el) => {
+          const rect = el.getBoundingClientRect();
+          const style = getComputedStyle(el);
+          const icon = el
+            .parentElement!.querySelector("svg")!
+            .getBoundingClientRect();
+          const contentOffset =
+            (parseFloat(style.paddingTop) - parseFloat(style.paddingBottom)) /
+            2;
+          return {
+            centerGap: Math.abs(
+              rect.y +
+                rect.height / 2 +
+                contentOffset -
+                icon.y -
+                icon.height / 2,
+            ),
+            lineHeight: style.lineHeight,
+            fontSize: style.fontSize,
+          };
+        });
+        const actionLayout = await add.evaluate((el) => {
+          const icon = el.querySelector("svg")!.getBoundingClientRect();
+          const range = document.createRange();
+          range.selectNodeContents(el);
+          const text = Array.from(range.getClientRects()).at(-1)!;
+          const style = getComputedStyle(el);
+          return {
+            centerGap: Math.abs(
+              text.y + text.height / 2 - icon.y - icon.height / 2,
+            ),
+            lineHeight: style.lineHeight,
+            fontSize: style.fontSize,
+          };
+        });
+        expect(inputLayout.fontSize).toBe(`${size - 2}px`);
+        expect(inputLayout.fontSize).toBe(actionLayout.fontSize);
+        expect(inputLayout.lineHeight).toBe(actionLayout.lineHeight);
+        expect(inputLayout.centerGap).toBeLessThanOrEqual(1);
+        expect(actionLayout.centerGap).toBeLessThanOrEqual(1);
+      }
 });

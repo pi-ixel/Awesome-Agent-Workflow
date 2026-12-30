@@ -44,7 +44,8 @@ function position(node: HTMLElement, before?: Position): Position | null {
   }
   if (node.matches("[data-composer-dock]")) {
     const card = node.querySelector(".composer-card")?.getBoundingClientRect();
-    return { x: card?.left ?? rect.left, y: rect.bottom };
+    // 底部留白归属会切换，位移以可见卡片为准。
+    return { x: card?.left ?? rect.left, y: card?.bottom ?? rect.bottom };
   }
   return { x: rect.left, y: rect.top };
 }

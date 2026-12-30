@@ -73,6 +73,9 @@ for (const theme of ["暗夜", "暖白"]) {
     );
     const button = (name: string) =>
       page.getByRole("button", { name, exact: true });
+    const box = page.locator(".composer-card");
+    const input = page.locator("[data-composer-dock] > [data-chat-input]");
+    await expect(input).toHaveCSS("padding-bottom", "16px");
     await button("设置").click();
     await button(theme).click();
     await page.getByRole("switch", { name: "玻璃效果" }).press("Space");
@@ -85,7 +88,6 @@ for (const theme of ["暗夜", "暖白"]) {
     const source = page.getByRole("treeitem", { name: "src" });
     await expect(source).toBeVisible();
     await expect(page.locator("[data-panel-slide]")).toHaveCount(0);
-    const box = page.locator(".composer-card");
     const rect = (await box.boundingBox())!;
     const right = Math.round(rect.x + rect.width);
     const top = Math.round(rect.y);
@@ -97,6 +99,9 @@ for (const theme of ["暗夜", "暖白"]) {
     };
     const drawer = page.locator('[data-edge-drawer="right"]');
     const dock = (await drawer.boundingBox())!;
+    const sidebar = (await page.locator(".workspace-sidebar").boundingBox())!;
+    expect(rect.y + rect.height).toBeCloseTo(sidebar.y + sidebar.height, 0);
+    expect(rect.y + rect.height).toBeCloseTo(dock.y + dock.height, 0);
     for (const pane of [page.locator(".workspace-sidebar"), box, drawer]) {
       await expectInsetEdges(pane, "wallpaper");
     }

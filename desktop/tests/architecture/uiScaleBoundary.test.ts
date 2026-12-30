@@ -176,6 +176,33 @@ it("routes desktop glyphs, text and control heights through scalable UI styles",
         }
         const classes =
           jsxAttribute(node, "className")?.initializer?.getText(ast) ?? "";
+        const controlSize = jsxAttribute(node, "size")?.initializer;
+        const isField =
+          controlSize &&
+          ts.isStringLiteral(controlSize) &&
+          controlSize.text === "field";
+        if (
+          tag === "Listbox" &&
+          (file === "plugins/project/ui/CloneProject.tsx" ||
+            ts.findAncestor(
+              node,
+              (parent) =>
+                ts.isJsxElement(parent) &&
+                parent.openingElement.tagName.getText(ast) === "GitField",
+            )) &&
+          !isField
+        ) {
+          report(node, "Git 表单的选择框必须和输入框共用 field 尺寸");
+        }
+        if (
+          (tag === "IconField" ||
+            (isField && (tag === "ActionButton" || tag === "Listbox")) ||
+            /\bdialogInputClass\b/.test(classes)) &&
+          (jsxAttribute(node, "style") ||
+            /\b(?:rounded-|(?:min-|max-)?h-|py-|text-ui-)/.test(classes))
+        ) {
+          report(node, "表单字段的高度、圆角和字号由共享组件提供");
+        }
         if (isIcon) {
           for (const token of classes.split(/[\s"'`]+/)) {
             if (/^[\w-]+$/.test(token)) iconClasses.add(token);
@@ -308,7 +335,7 @@ it("routes desktop glyphs, text and control heights through scalable UI styles",
   expect(violations).toEqual([]);
 });
 
-it("shares project form fields across new, edit and repair flows", () => {
+it("新建、编辑和修复项目共用字段组件，输入和选择复用同一外框", () => {
   const form = readFileSync(
     "src/plugins/remoteProject/ui/AddRemoteProjectModal.tsx",
     "utf8",
@@ -318,10 +345,31 @@ it("shares project form fields across new, edit and repair flows", () => {
     "utf8",
   );
   expect(form).toContain("<ProjectFolderFields");
-  expect(fields).toMatch(
-    /aria-label="项目名称"[\s\S]*?className=\{[^\n]*text-ui-sm/,
+  expect(fields).toContain("shared/ui/IconField.tsx");
+  const ast = ts.createSourceFile(
+    "form.tsx",
+    fields,
+    ts.ScriptTarget.Latest,
+    true,
   );
-  expect(fields).toMatch(
-    /className=\{[^\n]*text-ui-sm[^\n]*\n\s*leadingIcon=\{<PlusIcon[^\n]*\n\s*align="start"\s*>\s*添加文件夹/,
-  );
+  const controls: string[][] = [];
+  function visit(node: ts.Node) {
+    if (
+      (ts.isJsxOpeningElement(node) || ts.isJsxSelfClosingElement(node)) &&
+      node.tagName.getText(ast) === "IconField"
+    ) {
+      controls.push(
+        ["kind", "label"].map((prop) => {
+          const value = jsxAttribute(node, prop)?.initializer;
+          return value && ts.isStringLiteral(value) ? value.text : "";
+        }),
+      );
+    }
+    ts.forEachChild(node, visit);
+  }
+  visit(ast);
+  expect(controls).toEqual([
+    ["text", "项目名称"],
+    ["action", "添加文件夹"],
+  ]);
 });

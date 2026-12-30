@@ -416,6 +416,29 @@ html.theme-glass {
     html.theme-glass .modal-panel[data-glass-layer="floating"] {
       --glass-blur: 18px;
       background: var(--glass-chrome), var(--glass-gloss), var(--glass-sheet);
+      /* 弹窗只采样一次。组合字段、选项列表和次级标记从面板取色。 */
+      --glass-content-fill: var(--glass-inset);
+      --glass-surface-fill: var(--glass-control);
+      --glass-raised-fill: var(--glass-control);
+      --color-raised: var(--color-glass-active);
+      --color-surface-subtle: var(--glass-inset);
+      --color-line-strong: color-mix(
+        in srgb,
+        var(--color-glass-ink) 21%,
+        transparent
+      );
+      --color-ink-ghost: var(--color-glass-subtle);
+      :where(.border.rounded-control):is(
+          .bg-surface,
+          .bg-base,
+          .bg-surface-subtle
+        ):not(.bg-transparent) {
+        background-image: var(--glass-reflection);
+      }
+      /* 组合输入框已经在外层绘制底色，图标和文字之间不再分成两块。 */
+      :is(input, textarea).bg-transparent {
+        background: transparent;
+      }
     }
 
     html.theme-glass [data-modal-layer="settings"] {
@@ -424,11 +447,6 @@ html.theme-glass {
         --glass-blur: 22px;
         --color-ink-mute: var(--color-glass-subtle);
         --color-line: var(--glass-divider);
-        --color-line-strong: color-mix(
-          in srgb,
-          var(--color-glass-ink) 21%,
-          transparent
-        );
         --color-surface-hover: var(--glass-hover);
         --color-surface-subtle: var(--glass-field);
         --color-selected: var(--color-glass-active);
@@ -749,6 +767,10 @@ html.theme-glass {
           color-mix(in srgb, var(--color-base) 62%, transparent) 20%,
           transparent
         );
+      }
+      /* 玻璃工作台已在整个窗口四周留白。居中欢迎页和独立输入框保留原间距。 */
+      [data-workbench-conversation] [data-composer-dock="bottom"] {
+        --composer-bottom-inset: 0px;
       }
       .conversation-scroll table {
         background-color: var(--glass-surface-fill);

@@ -839,7 +839,7 @@ export function GitActions({
 
   const remoteSelect = <GitField label="远程仓库">
     <div className="min-w-0 flex-1">{remotes.length ? (
-      <Listbox label="远程仓库" fullWidth className="min-h-[34px] text-ui-base" triggerLabel={<span className="flex items-center gap-2"><CloudIcon className="ui-icon-14 shrink-0"/><span className="truncate">{remote}</span></span>}
+      <Listbox label="远程仓库" size="field" triggerLabel={<span className="flex items-center gap-2"><CloudIcon className="ui-icon-14 shrink-0"/><span className="truncate">{remote}</span></span>}
         value={remote} options={remotes.map(r=>({value:r,label:r}))}
         onChange={v=>{
           reset();
@@ -980,7 +980,7 @@ export function GitActions({
       <>
         {input("目标提交", target, setTarget)}
         <GitField label="回退方式">
-          <Listbox fullWidth className="min-h-[34px] text-ui-base" label="回退方式" value={mode}
+          <Listbox size="field" label="回退方式" value={mode}
             options={Object.entries(resetNames).map(([value,name])=>({value,label:name+" ("+value+")"}))}
             onChange={v=>{reset();setMode(v as typeof mode)}}/>
         </GitField>
