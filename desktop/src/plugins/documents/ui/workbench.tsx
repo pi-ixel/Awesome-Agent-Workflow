@@ -162,7 +162,7 @@ export function documentPanels(
             anchor,
             present(tab) {
               const file = readDocumentTab(tab, "file");
-              if (!preview || !file || !insidePath(root, file.path)) return false;
+              if (!file || !insidePath(root, file.path)) return false;
               preview(file.path, file.line);
               return true;
             },

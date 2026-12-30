@@ -720,7 +720,6 @@ export function PanelTabStrip({
           <IconButton
             type="button"
             aria-label="关闭右栏"
-            data-panel-close=""
             className={`${GHOST_ICON_MD} bg-selected!`}
             onClick={() => readRightPanel(workbenchLayout).collapse(project)}
           >

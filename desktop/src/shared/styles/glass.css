@@ -828,16 +828,13 @@ html.theme-glass {
       .workspace-tabs :is(button, [role="tab"]) {
         border-radius: var(--radius-control);
       }
-      .workspace-tools {
+      .workspace-tools:not(:empty) {
         display: flex;
         gap: 2px;
         padding: 3px 4px;
         border-radius: var(--radius-panel);
         background: var(--glass-gloss), var(--color-glass-input);
         box-shadow: var(--glass-rim);
-      }
-      .workspace-tools:empty {
-        display: none;
       }
       .workspace-tools
         button:is([aria-pressed="true"], [aria-expanded="true"]) {
@@ -875,9 +872,6 @@ html.theme-glass {
           inset-block-start: calc(-1 * var(--glass-header-height));
           padding-block-start: calc(var(--glass-header-height) - 4px);
         }
-        & + div [data-panel-close] {
-          display: none;
-        }
       }
       .workspace-header
         + div:has(> [data-panel-slide], > [data-panel-width-motion]) {
@@ -900,40 +894,31 @@ html.theme-glass {
       [data-panel-frame="overlay"] > button {
         border-radius: var(--radius-composer) !important;
       }
+      /* 分隔条、标签宽度和关闭按钮由工作台统一管理。保留边框占位，避免改变可用宽度。 */
       .workspace-panel-body {
-        border: 0;
+        border-color: transparent;
         border-radius: inherit;
       }
       .workspace-tabs {
         --color-tab-selected: var(--glass-highlight);
-        padding-inline: 4px;
-        height: 2.75rem;
-        border: 0;
+        border-color: transparent;
       }
       .workspace-tabs [role="tab"][aria-selected="true"] {
         transition-property: box-shadow;
         color: var(--color-glass-accent);
-      }
-      .workspace-tabs [data-side-pane-tab-id="files"] {
-        flex: 0 0 5.75rem;
-      }
-      @media (hover: hover) {
-        .workspace-tabs [role="tab"]:not(:hover, :focus-within) > button {
-          opacity: 0;
-          pointer-events: none;
-        }
-        .workspace-tabs [role="tab"]:not(:hover, :focus-within) > span {
-          --tab-fade-offset: 0px;
-        }
       }
       [data-side-pane-content-slot]:not(
         [data-pane-kind="start"],
         [data-pane-kind="files"],
         [data-pane-kind="directory"]
       ) {
-        margin: 0 8px 8px;
+        margin-block-end: 8px;
         border-radius: var(--radius-popover);
-        /* 保留网页视口的边距，浏览器工具栏和空白页不再套第二层卡片。 */
+        /* 仅给原生网页矩形留出圆角安全距离，工具栏和其他面板按整栏宽度响应。 */
+        &[data-pane-kind="browser"]
+          [data-browser-viewport]:not([data-browser-empty]) {
+          margin-inline: 8px;
+        }
         &:not([data-pane-kind="browser"]) {
           background: var(--glass-chrome), var(--glass-card);
           box-shadow: var(--glass-rim);
@@ -1002,16 +987,12 @@ html.theme-glass {
           box-shadow: var(--glass-rim);
         }
       }
-      .file-manager {
-        position: relative;
-        container: file-manager / inline-size;
-      }
       .file-manager-tools {
         background: transparent;
         border-color: transparent;
       }
       .file-manager-preview {
-        margin: 0 8px 8px;
+        margin-block-end: 8px;
         height: auto;
         overflow: hidden;
         border-radius: var(--radius-popover);
@@ -1023,28 +1004,6 @@ html.theme-glass {
       }
       .file-manager-search input {
         background: transparent;
-      }
-      @container file-manager (width < 640px) {
-        [data-tree-only] .file-manager-tools {
-          position: absolute;
-          inset: 4px 8px auto auto;
-          z-index: 1;
-        }
-        [data-tree-only] [data-file-manager-header],
-        [data-tree-only] .file-manager-preview,
-        [data-tree-only] .file-manager-split > [role="separator"] {
-          display: none;
-        }
-        [data-tree-only] .file-manager-split > div:first-child {
-          width: 100% !important;
-        }
-        [data-tree-only] > [role="alert"],
-        [data-tree-only] .file-manager-search {
-          padding-inline: 14px 5.5rem;
-        }
-        [data-tree-only] > [role="alert"] {
-          min-height: 3rem;
-        }
       }
     }
   }
