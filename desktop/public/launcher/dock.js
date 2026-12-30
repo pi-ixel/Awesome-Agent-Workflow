@@ -56,8 +56,13 @@ function createDock({
     const button = target
       ?.closest?.(".dock-tile")
       ?.querySelector(".dock-button");
-    const name = button?.getAttribute("aria-label") ?? "";
-    const label = button?.querySelector(".dock-name");
+    // 工具中心与默认标题同名，保留标题和数量，避免切换时跳动。
+    if (!button || button.dataset.id === "builtin:tools") {
+      hint.textContent = "";
+      return;
+    }
+    const name = button.getAttribute("aria-label") ?? "";
+    const label = button.querySelector(".dock-name");
     const needsHint =
       root.dataset.showNames !== "true" ||
       label?.textContent !== name ||
