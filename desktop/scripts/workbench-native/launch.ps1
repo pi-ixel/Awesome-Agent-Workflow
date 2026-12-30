@@ -44,8 +44,12 @@ if ($Mode -eq "composer") {
   $second = [byte[]]([Text.Encoding]::UTF8.GetBytes('//乙') + $first)
   $verifiedFirst = $false
 }
-Add-Type -Path "$PSScriptRoot/I1V2.cs"
-Add-Type -Path "$PSScriptRoot/TreeProbe.cs"
+# 每个验收作业使用新建的独立工作区。只编译一次，后续进程重新加载，静态状态不共享。
+$probes = Join-Path $root 'workbench-probes.dll'
+if (!(Test-Path -LiteralPath $probes)) {
+  Add-Type -Path "$PSScriptRoot/I1V2.cs","$PSScriptRoot/TreeProbe.cs" -OutputAssembly $probes
+}
+Add-Type -LiteralPath $probes
 $listener=[Net.Sockets.TcpListener]::new([Net.IPAddress]::Loopback,0)
 $listener.Start()
 $port=$listener.LocalEndpoint.Port
