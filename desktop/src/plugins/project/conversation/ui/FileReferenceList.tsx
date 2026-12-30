@@ -72,6 +72,7 @@ export function FileReferenceList({
   return (
     <div
       className={`flex min-w-0 max-w-full items-center gap-1.5 ${expanded ? "flex-wrap" : ""}`}
+      data-file-reference-list=""
       aria-label="文件与目录引用"
     >
       {visible.map((file) => {

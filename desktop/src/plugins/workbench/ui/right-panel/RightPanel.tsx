@@ -209,6 +209,8 @@ export function PanelWorkspace({
       data-panel-dragging={resizingLeft || !!drag}
       data-right-dragging={!!drag || undefined}
       data-panel-docked={(open && !overlay && !sidePaneFullScreen) || undefined}
+      data-panel-full={sidePaneFullScreen || undefined}
+      data-panel-frame={visible && !sidePaneFullScreen ? (overlay ? "overlay" : "docked") : undefined}
       className="relative flex h-full min-h-0 min-w-0"
     >
       <RightPanelSlotContext.Provider value={slotValue}>
@@ -241,6 +243,7 @@ export function PanelWorkspace({
         {project && (
           <EdgeDrawer
             side="right"
+            data-glass-layer="chrome"
             drawerRef={asideRef}
             open={open}
             visible={visible}
@@ -277,7 +280,7 @@ export function PanelWorkspace({
                 }}
               />
             )}
-            <div className="flex min-h-0 w-full justify-end overflow-hidden border-l border-line">
+            <div className="workspace-panel-body flex min-h-0 w-full justify-end overflow-hidden border-l border-line">
               <div
                 className="flex h-full min-w-0 shrink-0"
                 style={{ width: widthMotion && !open && !overlay ? panelWidth : "100%" }}
@@ -353,6 +356,7 @@ function ProjectPanel({
       <div
         ref={setSlot}
         data-side-pane-content-slot=""
+        data-pane-kind={activeView?.id ?? "start"}
         className="relative min-h-0 flex-1 overflow-hidden"
       >
         {!conversationFill && !activeView && (

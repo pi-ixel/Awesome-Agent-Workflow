@@ -1018,7 +1018,7 @@ export function FilePreview({
     </div>
   );
   const header = (
-    <div className="flex h-10 min-w-0 shrink-0 items-center gap-2 border-b border-line bg-surface/30">
+    <div className="file-preview-tools flex h-10 min-w-0 shrink-0 items-center gap-2 border-b border-line bg-surface/30">
       {headerInner}
     </div>
   );
@@ -1070,7 +1070,7 @@ export function FilePreview({
           void documents.editor.save(path);
         }
       }}
-      className="flex h-full flex-col overflow-hidden bg-base"
+      className="file-preview flex h-full flex-col overflow-hidden bg-base"
     >
       {outline && element && grant && outline.grant === grant && outline.path === path && outline.text === structureText &&
         <FileStructure provided={structure.page} owner={outline.owner} selectedId={structure.active?.symbolId} documents={documents} grant={grant} path={path} text={outline.text} view={element} close={()=>setOutline(undefined)} />}

@@ -853,6 +853,42 @@ test("原生任务胶囊保留计数，任务行无浮层且完成项可展开",
   await expect(card.getByText("梳理范围", { exact: true })).toBeVisible();
 });
 
+test("悬浮玻璃会话状态和 Git 菜单透出背景，悬停不变成实色条", async ({ page, context }) => {
+  await page.goto("/tests/visual/uiScaleFixture.html");
+  await page.getByRole("switch", { name: "玻璃效果", exact: true }).press("Space");
+  const session = await context.newPage();
+  await session.setViewportSize({ width: 1200, height: 760 });
+  await session.goto("/tests/visual/sessionStatusOverlayFixture.html?appearance&right-panel&git=clean");
+  await session.getByRole("button", { name: /^展开会话状态/ }).click();
+  const card = session.getByRole("region", { name: "会话状态", exact: true });
+  const entry = card.getByRole("button", { name: /^变更 Awesome-Agent-Workflow:/ });
+  const menu = session.getByRole("region", { name: "Git 操作" });
+  for (const theme of ["暖白", "暗夜"]) {
+    await page.getByRole("button", { name: theme, exact: true }).click();
+    await expect(session.locator("html")).toHaveClass(theme === "暖白" ? /theme-warm/ : /^(?!.*theme-warm)/);
+    await entry.hover();
+    await expect(menu).toBeInViewport();
+    for (const surface of [card, menu]) {
+      await expect(surface).toHaveCSS("backdrop-filter", /blur/);
+      const fill = await color(surface, "background-color");
+      expect(fill[3]).toBeGreaterThan(0.25);
+      expect(fill[3]).toBeLessThan(0.7);
+      // 轮廓和底色分别验收。暖白背景上的半透明白边即使存在也几乎不可见。
+      const face = blend(fill, await color(surface, "--color-glass-canvas"));
+      for (const side of ["left", "bottom"]) {
+        await expect(surface).toHaveCSS(`border-${side}-width`, "1px");
+        const edge = blend(await color(surface, `border-${side}-color`), face);
+        expect(ratio(edge, face)).toBeGreaterThan(1.4);
+      }
+      expect(ratio(await color(surface, "color"), blend(fill, await color(surface, "--color-base")))).toBeGreaterThanOrEqual(4.5);
+    }
+    expect((await color(entry, "background-color"))[3]).toBeLessThan(0.5);
+    await session.keyboard.press("Escape");
+    await expect(entry).toBeFocused();
+    await session.mouse.move(1, 1);
+  }
+});
+
 test("Git 悬停仅显示查看全部分支，Esc 返回仓库行，分支在右栏筛选", async ({ page }) => {
   await page.setViewportSize({ width: 1200, height: 760 });
   await page.goto("/tests/visual/sessionStatusOverlayFixture.html?right-panel&git=clean");

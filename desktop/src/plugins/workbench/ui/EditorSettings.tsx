@@ -257,7 +257,7 @@ export function EditorSettings() {
         </SettingCard>
       )}
       {(service.supports("autoSave") || service.supports("tabSize")) && (
-        <div className="border-b border-line bg-surface">
+        <div className="settings-group border-b border-line bg-surface">
           <ActionButton
             tone="ghost"
             align="start"

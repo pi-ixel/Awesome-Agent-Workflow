@@ -13,6 +13,8 @@ import { StrictMode, cloneElement, useEffect, useState } from "react";
 import { createStorageSettings } from "../../src/plugins/diagnostics/ui/StorageSettings.tsx";
 import { createUsageSettingsEntry } from "../../src/plugins/project/usage/settingsEntry.ts";
 import { bindSecondaryWindowAppearance } from "../../src/plugins/workbench/appearance/windowAppearance.ts";
+import { bindWorkbenchAppearance } from "../../src/plugins/workbench/appearance/appearance.ts";
+import { workbenchSettings } from "../../src/plugins/workbench/ui/settingsContributions.tsx";
 import { createStore, useStore } from "zustand";
 import { ApprovalModal } from "../../src/plugins/project/interactions/ui/ApprovalModal.tsx";
 import { createProjectForeground } from "../../src/plugins/project/conversation/foreground.ts";
@@ -716,9 +718,26 @@ function ActivityRailSettingsFixture() {
 }
 
 export function RightPanelFixture() {
-  const { Wrapper, workbench, git, review } = createGitWorkbench();
+  const { Wrapper, workbench, git, review, documents } = createGitWorkbench();
   if (gitScenario) git.query = queryGit;
   const params = new URLSearchParams(location.search);
+  const hasSettings = params.has("glass-motion");
+  // 保留真实右栏、文件树和指针捕获，只替代测试目录的磁盘读取与监听。
+  if (params.has("fusion")) {
+    Object.assign(documents, { usesPointerFileDrag: true });
+    documents.directory = (root) => Promise.resolve({
+      entries: root === path ? ["src", "sample.ts"].map((name) => ({
+        name, path: root + "/" + name, directory: name === "src", symlink: false,
+      })) : [],
+      truncated: false,
+    });
+    documents.watch = () => Promise.resolve(() => {});
+  }
+  if (hasSettings)
+    for (const entry of workbenchSettings) workbench.register("settings", entry);
+  useEffect(() => {
+    if (hasSettings) return bindWorkbenchAppearance(document.documentElement, workbench.appearance);
+  }, [hasSettings, workbench]);
   if (params.has("git-actions")) {
     git.diff = () =>
       Promise.resolve({
@@ -877,7 +896,7 @@ export function RightPanelFixture() {
     <div className="flex h-full flex-col">
       <ContextBar />
       <ToastHost />
-      {params.has("activity-rail-icons") && <ActivityRailSettingsFixture />}
+      {(params.has("activity-rail-icons") || hasSettings) && <ActivityRailSettingsFixture />}
       {isPeekPanel && (
         <div className="px-3 py-2">
           <ActionButton size="compact" tone="secondary" onClick={openPetQuestion}>
@@ -953,7 +972,9 @@ createRoot(document.getElementById("root")!).render(
       {(params.has("model-brand-icons") || params.has("native-tasks")) && <HintTooltip />}
       {params.has("approval") && <ApprovalFixture />}
       {params.has("borrow-session") ? <BorrowedSessionFixture /> : NavigationDetails ? <NavigationDetails /> : params.has("right-panel") ? (
-        <RightPanelFixture />
+        <ConversationDocumentContext.Provider value={fileReferenceFixture}>
+          <RightPanelFixture />
+        </ConversationDocumentContext.Provider>
       ) : isPetPreview ? (
         <PetPreview />
       ) : params.has("stream-playback") ? (

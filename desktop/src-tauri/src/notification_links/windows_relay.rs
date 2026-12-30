@@ -8,6 +8,7 @@ use super::{ROUTE_LIMIT, valid_launch_route, valid_route};
 
 const INSTANCE_SUFFIX: &str = "&aawNotificationInstance=";
 pub(super) const ACTIVATE: &str = "aaw://activate";
+const RECOVERY_ARG: &str = "--aaw-recover-workbench";
 const RETRY_WINDOW: Duration = Duration::from_secs(10);
 const CONNECT_TIMEOUT: Duration = Duration::from_millis(200);
 const REPLY_TIMEOUT: Duration = Duration::from_secs(2);
@@ -37,8 +38,39 @@ fn admit(root: &Path) -> io::Result<Option<File>> {
     }
 }
 
+/// 恢复时只传入交接标记，不重放最初启动时的通知或打开项目参数。
+pub(super) fn recovery_command() -> io::Result<std::process::Command> {
+    use std::os::windows::process::CommandExt;
+    use windows_sys::Win32::System::Threading::CREATE_NO_WINDOW;
+    let mut command = std::process::Command::new(std::env::current_exe()?);
+    command.arg(RECOVERY_ARG).creation_flags(CREATE_NO_WINDOW);
+    Ok(command)
+}
+
 pub(super) fn prepare(route: Option<&str>) -> io::Result<Option<File>> {
-    prepare_in(&crate::instance_dir::instance_dir()?, route)
+    let root = crate::instance_dir::instance_dir()?;
+    if std::env::args_os()
+        .skip(1)
+        .eq([std::ffi::OsString::from(RECOVERY_ARG)])
+    {
+        return wait_for_handoff(&root, RETRY_WINDOW).map(Some);
+    }
+    prepare_in(&root, route)
+}
+
+/// 旧进程仍持有实例锁并在执行退出清理，不能向它投递唤起请求。
+/// 只有拿到同一把独占锁才能开始初始化，超时也不绕过单实例保护。
+fn wait_for_handoff(root: &Path, timeout: Duration) -> io::Result<File> {
+    let deadline = Instant::now() + timeout;
+    loop {
+        if let Some(presence) = admit(root)? {
+            return Ok(presence);
+        }
+        if Instant::now() >= deadline {
+            return Err(resident_unresponsive());
+        }
+        std::thread::sleep(Duration::from_millis(60));
+    }
 }
 
 fn prepare_in(root: &Path, route: Option<&str>) -> io::Result<Option<File>> {
@@ -325,6 +357,43 @@ mod tests {
                 }
             }
         })
+    }
+
+    #[test]
+    fn recovery_never_replays_the_original_launch_arguments() -> io::Result<()> {
+        let command = recovery_command()?;
+        assert_eq!(command.get_program(), std::env::current_exe()?.as_os_str());
+        assert!(command.get_args().eq([std::ffi::OsStr::new(RECOVERY_ARG)]));
+        Ok(())
+    }
+
+    #[test]
+    fn recovery_waits_for_the_lock_without_activating_the_old_process() -> io::Result<()> {
+        let root = TestDirectory::new()?;
+        let old = admit(root.path())?.expect("old owner");
+        let listener = TcpListener::bind((Ipv4Addr::LOCALHOST, 0))?;
+        listener.set_nonblocking(true)?;
+        descriptor(root.path(), "notification-relay", &listener)?;
+        assert_eq!(
+            wait_for_handoff(root.path(), Duration::ZERO)
+                .unwrap_err()
+                .kind(),
+            io::ErrorKind::TimedOut,
+        );
+        let exiting = std::thread::spawn(move || {
+            std::thread::sleep(Duration::from_millis(100));
+            drop(old);
+        });
+        let new_owner = wait_for_handoff(root.path(), Duration::from_secs(2))?;
+        exiting.join().expect("old owner exited");
+        assert_eq!(
+            listener.accept().unwrap_err().kind(),
+            io::ErrorKind::WouldBlock
+        );
+        assert!(admit(root.path())?.is_none());
+        drop(new_owner);
+        assert!(admit(root.path())?.is_some());
+        Ok(())
     }
 
     #[test]

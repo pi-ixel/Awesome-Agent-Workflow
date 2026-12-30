@@ -551,6 +551,8 @@ pub(super) async fn create_validated_tab(
     let _creating = if opener.is_none(){Some(host.site_lifecycle.read().await)}else{None};
     super::data::ensure_partition_available(host, session_id)?;
     validate_native_bounds(bounds.width, bounds.height)?;
+    #[cfg(windows)]
+    super::webview2::check_memory_before_open()?;
     let tab = {
         let mut runtime = host.runtime.lock().map_err(|_| "BROWSER_LOCK_FAILED")?;
         runtime.assert_session_control(session_id, source)?;
@@ -836,7 +838,7 @@ async fn create_native_tab(
             pointer_token,
         )?;
         register_permission_bridge(&created, app, session_id, &tab.tab_id)?;
-        register_process_failure_bridge(&created, app, session_id, &tab.tab_id)?;
+        register_process_failure_bridge(&created, app, session_id, &tab.tab_id, tab.generation)?;
         register_zoom_bridge(&created, app, session_id, &tab.tab_id, tab.generation)?;
         #[cfg(windows)]
         super::webview2::observe_popups(&created, app, session_id, &tab.tab_id, tab.generation)
@@ -961,6 +963,8 @@ pub(super) async fn recover_tab_for(
         .lock()
         .map_err(|_| "BROWSER_LOCK_FAILED")?
         .assert_session_control(session_id, PageSource::User)?;
+    #[cfg(windows)]
+    super::webview2::check_memory_before_open()?;
     let key = format!("{session_id}::{tab_id}");
     if let Some(label) = state
         .labels
@@ -2022,10 +2026,15 @@ pub fn retire_page(app: &AppHandle, window_id: &str) {
         })
         .unwrap_or_default();
     for session_id in session_ids {
+        super::native_glass::release_session(app, &session_id);
+        let prefix = format!("{session_id}::");
+        if let Ok(mut targets) = host.cdp_targets.lock() {
+            targets.retain(|key, _| !key.starts_with(&prefix));
+        }
         let labels = host.labels.lock();
         if let Ok(labels) = labels {
             for (key, label) in labels.iter() {
-                if key.starts_with(&format!("{session_id}::"))
+                if key.starts_with(&prefix)
                     && let Some(webview) = app.get_webview(label)
                 {
                     let _ = webview.close();
@@ -2033,7 +2042,7 @@ pub fn retire_page(app: &AppHandle, window_id: &str) {
             }
         }
         if let Ok(mut labels) = host.labels.lock() {
-            labels.retain(|key, _| !key.starts_with(&format!("{session_id}::")));
+            labels.retain(|key, _| !key.starts_with(&prefix));
         }
         if let Ok(mut runtime) = host.runtime.lock() {
             runtime.spaces.remove(&session_id);
@@ -2412,12 +2421,43 @@ fn register_zoom_bridge(
     Err("ZOOM_BRIDGE_NOT_SUPPORTED".into())
 }
 
+#[cfg(any(windows, test))]
+fn crash_current_tab(
+    runtime: &mut BrowserRuntime,
+    session: &str,
+    tab: &str,
+    generation: u64,
+) -> bool {
+    // 恢复网页后，旧控制器仍可能送达延迟的退出事件。
+    let is_current = runtime.spaces.get(session)
+        .and_then(|space| space.tabs.get(tab))
+        .is_some_and(|current| {
+            current.generation == generation
+                && current.lifecycle == super::model::TabLifecycle::Ready
+        });
+    is_current && runtime.crash_tab(session, tab).is_ok()
+}
+
+#[test]
+fn webview_recovery_ignores_duplicate_and_retired_tab_failures() {
+    let mut runtime = BrowserRuntime::default();
+    runtime.create_space("main", "workspace", "session").unwrap();
+    let old = runtime.create_tab("session", "about:blank").unwrap();
+    let id = old.tab_id.as_str();
+    assert!(crash_current_tab(&mut runtime, "session", id, old.generation));
+    assert!(!crash_current_tab(&mut runtime, "session", id, old.generation));
+    let new = runtime.recover_tab("session", id).unwrap();
+    assert!(!crash_current_tab(&mut runtime, "session", id, old.generation));
+    assert!(crash_current_tab(&mut runtime, "session", id, new.generation));
+}
+
 #[cfg(windows)]
 fn register_process_failure_bridge(
     webview: &tauri::Webview,
     app: &AppHandle,
     session_id: &str,
     tab_id: &str,
+    generation: u64,
 ) -> Result<(), String> {
     use webview2_com::ProcessFailedEventHandler;
     let session = session_id.to_owned();
@@ -2427,10 +2467,15 @@ fn register_process_failure_bridge(
     let received_error = registration_error.clone();
     webview
         .with_webview(move |platform| {
-            let handler = ProcessFailedEventHandler::create(Box::new(move |_sender, _args| {
+            let handler = ProcessFailedEventHandler::create(Box::new(move |_sender, args| {
+                if crate::webview_recovery::failure(args.as_ref()).is_none() {
+                    return Ok(());
+                }
                 let host = app.state::<BrowserHost>();
-                if let Ok(mut runtime) = host.runtime.lock() {
-                    let _ = runtime.crash_tab(&session, &tab);
+                if !host.runtime.lock().is_ok_and(|mut runtime| {
+                    crash_current_tab(&mut runtime, &session, &tab, generation)
+                }) {
+                    return Ok(());
                 }
                 if let Ok(mut approvals) = host.approvals.lock() {
                     for approval in approvals.records.values_mut() {
@@ -2477,6 +2522,7 @@ fn register_process_failure_bridge(
     _app: &AppHandle,
     _session_id: &str,
     _tab_id: &str,
+    _generation: u64,
 ) -> Result<(), String> {
     Err("PROCESS_FAILURE_BRIDGE_NOT_SUPPORTED".into())
 }

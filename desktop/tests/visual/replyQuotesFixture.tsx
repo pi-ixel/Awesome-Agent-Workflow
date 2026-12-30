@@ -15,15 +15,20 @@ import {
 } from "../../src/plugins/project/ui/bindings/projectView.tsx";
 import { ProjectPreferencesContext } from "../../src/plugins/project/ui/preferencesView.tsx";
 import { emptyWorkspace } from "../../src/plugins/project/workspace/types.ts";
+import { bindSecondaryWindowAppearance } from "../../src/plugins/workbench/appearance/windowAppearance.ts";
 import { HintTooltip } from "../../src/shared/ui/controls/HintTooltip.tsx";
 import { createTestProjectPreferences } from "../helpers/projectPreferences.tsx";
 import "../../src/shared/styles/index.css";
 
 const params = new URLSearchParams(location.search);
-document.documentElement.classList.toggle(
-  "theme-warm",
-  params.get("theme") !== "dark",
-);
+if (params.has("appearance")) {
+  bindSecondaryWindowAppearance(document.documentElement);
+} else {
+  document.documentElement.classList.toggle(
+    "theme-warm",
+    params.get("theme") !== "dark",
+  );
+}
 
 const path = "D:/reply-quotes";
 const reply = (id: string, text: string): SessionItem => ({

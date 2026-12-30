@@ -149,6 +149,7 @@ export function WorkbenchShell({ children }: { readonly children: ReactNode }) {
   return (
     <div
       ref={shell}
+      data-workbench-shell=""
       data-layout-moving={(moving || settling) && !resizing || undefined}
       className="grid h-full min-h-0 data-[layout-moving=true]:motion-safe:transition-[grid-template-columns] data-[layout-moving=true]:duration-200 data-[layout-moving=true]:ease-out"
       style={{

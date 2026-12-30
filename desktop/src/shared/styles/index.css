@@ -13,11 +13,22 @@
 @source "../../../src";
 @source "../../../tests/visual";
 
+/* 工作台与 portal 挂载的菜单、弹窗统一使用此处引入的材质。 */
 @import "./glass.css";
 
 /* 浮层的共享阴影。 */
 @theme inline {
   --shadow-floating: var(--shadow-md);
+}
+
+/* 全选、跨栏拖选时 Chromium 仍可能给替换元素着色。只排除界面图标，
+   正文、编辑器、附件及文件预览仍可正常选择和拖动。 */
+:where(.workspace-rail, .hint-surface[role="tooltip"], [data-icon-hover-button], [data-model-icon],
+  .ui-icon, svg[aria-hidden="true"], img[class*="ui-icon-"],
+  img[aria-hidden="true"], [data-rail-account] img) {
+  user-select: none;
+  -webkit-user-drag: none;
+  &::selection { background: transparent; }
 }
 
 @utility keyboard-focus-marker {
@@ -54,7 +65,6 @@
     inline-size: round(nearest, calc(32 * var(--ui-icon-unit)), var(--ink-switch-pixel, 1px));
   }
   --ink-switch-off: color-mix(in oklab, var(--color-ink) 30%, transparent);
-  --ink-switch-on: var(--color-ink);
   background: var(--ink-switch-off);
   isolation: isolate;
   overflow: hidden;
@@ -63,7 +73,7 @@
   position: absolute;
   inset: 0;
   z-index: -1;
-  background: var(--color-ink);
+  background: var(--ink-switch-on, var(--color-ink));
   clip-path: circle(0 at 27.38% 50%);
 }
 .ink-switch-knob {
@@ -77,7 +87,7 @@
   transition: inset-inline-start 520ms cubic-bezier(.3, 1.45, .5, 1);
 }
 .ink-switch-track[data-checked="true"] {
-  background: var(--ink-switch-on);
+  background: var(--ink-switch-on, var(--color-ink));
 }
 .ink-switch-track[data-checked="true"] .ink-switch-knob {
   inset-inline-start: calc(100% - var(--ink-switch-knob-size) - var(--ui-icon-unit));
@@ -100,7 +110,7 @@
   inline-size: calc(2 * var(--ui-icon-unit));
   block-size: calc(2 * var(--ui-icon-unit));
   transform: translate(-50%, -50%);
-  background: var(--color-ink);
+  background: var(--ink-switch-on, var(--color-ink));
   opacity: 0;
 }
 @media (hover: hover) and (pointer: fine) {
@@ -442,6 +452,10 @@ html.theme-warm {
 .conversation-scroll {
   scrollbar-width: auto;
 }
+/* 滚动条伪元素继承动画值，正文在第一层截断，避免收栏时逐帧重算全部历史消息。 */
+.conversation-scroll > * {
+  --conversation-thumb-opacity: initial;
+}
 /* 滚动范围按 CSS 像素取整，文字合成还会按设备像素取整。Windows 每 25% 一档，
    4px 在各档都对应整数个设备像素。仅把整列不足 4px 的余量留在顶部，保持末行基线。 */
 .conversation-turns {
@@ -613,6 +627,22 @@ html.theme-warm {
      与运行时渲染不一致，实测截图：暗色侧栏 #2b2b2b 与输入框/卡片同调，
      内容区 #161616；侧栏比内容亮一档，靠 1px 白 10% 描边分隔） */
   --color-base: #161616; /* 内容区底：Zai dark background */
+  /* 窗口、浮层和代码阅读区共享玻璃色板。 */
+  --color-glass-canvas: #111526;
+  --color-glass-sky: #23395c;
+  --color-glass-blush: #442349;
+  --color-glass-sidebar: #151d3587;
+  --color-glass-pane: #191e3482;
+  --color-glass-input: #171b32a1;
+  --color-glass-edge: #e6edff40;
+  --color-glass-light: #dfebff1d;
+  --color-glass-shadow: #02031075;
+  --color-glass-tint: #02071b26;
+  --color-glass-active: #ced9ff29;
+  --color-glass-message: #45426288;
+  --color-glass-ink: #e9edfc;
+  --color-glass-subtle: #c2cbe3;
+  --color-glass-accent: #cabaff;
   --color-sidebar-start: #2b2a29;
   --color-sidebar-middle: #28292c;
   --color-sidebar-end: #26282d;
@@ -902,6 +932,8 @@ html.theme-warm {
  * 浅色主题由根元素的 `theme-warm` 类启用。
  */
 :root {
+  --glass-art: url("./glass-dark.svg");
+  --glass-frosted-art: url("./glass-dark.svg#frosted");
   --color-voice-cyan: #37cbed;
   --color-voice-blue: #5994ff;
   --color-voice-violet: #9861ff;
@@ -936,6 +968,23 @@ html.theme-warm {
 
 html.theme-warm {
   --color-base: #ffffff; /* 内容区底 */
+  --glass-art: url("./glass-warm.svg");
+  --glass-frosted-art: url("./glass-warm.svg#frosted");
+  --color-glass-canvas: #f6f8ff;
+  --color-glass-sky: #ccedff;
+  --color-glass-blush: #f8dcea;
+  --color-glass-sidebar: #f2f5ff70;
+  --color-glass-pane: #fbfaff70;
+  --color-glass-input: #ffffff80;
+  --color-glass-edge: #ffffffce;
+  --color-glass-light: #ffffff95;
+  --color-glass-shadow: #30396721;
+  --color-glass-tint: #454a840e;
+  --color-glass-active: #ffffff94;
+  --color-glass-message: #ebeaf792;
+  --color-glass-ink: #262739;
+  --color-glass-subtle: #424c65;
+  --color-glass-accent: #6e50b1;
   --color-sidebar-start: #fbfaf8;
   --color-sidebar-middle: #f8f8fa;
   --color-sidebar-end: #f6f7fb;
@@ -1404,10 +1453,6 @@ body:has([data-toast-host]) .archive-notice {
 [data-feedback-tone="danger"] { --feedback-tint: var(--color-danger-ink); }
 [data-feedback-tone="warn"] { --feedback-tint: var(--color-warn-ink); }
 [data-feedback-tone="ok"] { --feedback-tint: var(--color-ok-ink); }
-html.theme-glass [data-feedback-tone] > div {
-  background-color: color-mix(in srgb, color-mix(in srgb, var(--feedback-tint, transparent) 8%, var(--color-base)) 88%, transparent);
-  backdrop-filter: blur(22px);
-}
 @keyframes toast-in {
   from {
     opacity: 0;

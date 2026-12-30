@@ -664,6 +664,7 @@ export function ContextMenu({
           <span
             className={`min-w-0 flex-1 ${entry.isLabelSingleLine ? "truncate" : "[overflow-wrap:anywhere]"}`}
             data-hint={entry.isLabelSingleLine ? entry.label : undefined}
+            data-hint-overflow={entry.isLabelSingleLine || undefined}
           >
             {entry.label}
           </span>
