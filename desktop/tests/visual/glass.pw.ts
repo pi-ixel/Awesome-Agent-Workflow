@@ -112,6 +112,17 @@ for (const theme of ["暗夜", "暖白"]) {
     const drawer = page.locator('[data-edge-drawer="right"]');
     const dock = (await drawer.boundingBox())!;
     const sidebar = (await page.locator(".workspace-sidebar").boundingBox())!;
+    // 光晕透明区域不应再覆盖整个视口，固定定位仍然独立于面板滚动。
+    const halo = await page.evaluate(() => {
+      const style = getComputedStyle(document.body, "::before");
+      return [style.position, style.width, style.height, style.backgroundImage];
+    });
+    expect(halo).toEqual([
+      "fixed",
+      "1008px",
+      "144px",
+      expect.stringContaining("radial-gradient"),
+    ]);
     expect(rect.y + rect.height).toBeCloseTo(sidebar.y + sidebar.height, 0);
     expect(rect.y + rect.height).toBeCloseTo(dock.y + dock.height, 0);
     for (const pane of [page.locator(".workspace-sidebar"), box, drawer]) {

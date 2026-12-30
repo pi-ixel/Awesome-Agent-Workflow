@@ -1392,11 +1392,19 @@ html.theme-warm {
 body::before {
   content: "";
   position: fixed;
-  inset: 0;
+  /* 光晕在半径的 70% 处已全透明。只覆盖有颜色的区域，保留独立合成，
+     拖动和滚动时不让整个工作台重新绘制这层装饰。 */
+  --halo-x: 720px;
+  --halo-y: 320px;
+  --halo-center: -80px;
+  inset: 0 0 auto;
+  margin-inline: auto;
+  width: min(100%, calc(1.4 * var(--halo-x)));
+  height: min(100%, calc(0.7 * var(--halo-y) + var(--halo-center)));
   z-index: -1;
   pointer-events: none;
   background: radial-gradient(
-    720px 320px at 50% -80px,
+    var(--halo-x) var(--halo-y) at 50% var(--halo-center),
     var(--color-window-halo),
     transparent 70%
   );
