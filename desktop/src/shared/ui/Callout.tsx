@@ -113,6 +113,7 @@ export function Callout({
     <div
       role={role}
       aria-label={label}
+      data-glass-layer={floating ? "floating" : undefined}
       className={`flex items-start gap-2.5 ${floating ? "rounded-popover" : "rounded-control"} border px-3 py-2 text-ui-sm text-ink ${toneClass[tone]} ${compact ? rowHeight : ""} ${className}`}
     >
       <div

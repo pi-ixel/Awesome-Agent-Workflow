@@ -111,7 +111,8 @@ html.theme-glass [data-composer-costume] .composer-card:focus-within {
     var(--glass-shadow),
     inset 0 0 0 1px
       color-mix(in srgb, var(--color-festival-glow) 45%, transparent),
-    0 0 14px color-mix(in srgb, var(--color-festival-glow) 16%, transparent);
+    inset 0 0 14px
+      color-mix(in srgb, var(--color-festival-glow) 16%, transparent);
 }
 
 /* ---- 彩灯 ---- */

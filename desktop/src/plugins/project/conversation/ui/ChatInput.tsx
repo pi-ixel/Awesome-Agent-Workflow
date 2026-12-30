@@ -2096,7 +2096,7 @@ export function ChatInput({
                 aria-label={
                   !steering && turnState === "cancelling" ? "正在取消" : "停止"
                 }
-                className="flex shrink-0 items-center justify-center rounded-control bg-raised text-ink transition-colors hover:bg-raised/80 disabled:pointer-events-none disabled:opacity-50"
+                className="action-secondary flex shrink-0 items-center justify-center rounded-control bg-raised text-ink transition-colors hover:bg-raised/80 disabled:pointer-events-none disabled:opacity-50"
               >
                 <StopIcon />
               </IconButton>

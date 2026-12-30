@@ -1431,7 +1431,7 @@ export function SessionView({
     <div className="flex h-full min-h-0">
       <section
         aria-label="会话视图"
-        className="relative flex h-full min-h-0 min-w-0 flex-1 flex-col bg-base"
+        className="workspace-session relative flex h-full min-h-0 min-w-0 flex-1 flex-col bg-base"
       >
         <div
           ref={sendMorphLayerRef}
@@ -1764,6 +1764,7 @@ export function SessionView({
               {/* 宽度切换：钉在会话区左上角（外层定位容器），三档循环（标准 / 宽 / 全宽），档位持久化 */}
               {!fullView?.isFloating && !isPlain && <IconButton iconSize="compact"
                 type="button"
+                data-glass-layer="floating"
                 aria-label={`内容宽度：${
                   chatWidthOptions.find((option) => option.value === chatWidth)
                     ?.label ?? "标准"
@@ -1778,7 +1779,7 @@ export function SessionView({
                 onClick={() => {
                   preferences?.setChatWidth(nextWidth);
                 }}
-                className="absolute left-3 top-2 z-10 rounded-control border border-line bg-surface/80 text-ink-faint backdrop-blur transition-colors hover:border-ink-faint hover:text-ink-soft"
+                className="conversation-width-toggle absolute left-3 top-2 z-10 rounded-control border border-line bg-surface/80 text-ink-faint transition-colors hover:border-ink-faint hover:text-ink-soft"
               >
                 {chatWidth === "wide" ? (
                   <WidthWideIcon className="ui-icon-14" />

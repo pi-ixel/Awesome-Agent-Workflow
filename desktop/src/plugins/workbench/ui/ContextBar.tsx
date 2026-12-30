@@ -93,9 +93,7 @@ function DockToggle({ id, launcher }: { id: string; launcher: WorkbenchLauncher 
   );
 }
 
-/** 分栏开关（ZCode WorkspaceSidePaneToggleButton :20-46 同构）：开合右栏。
- *  右栏打开时**整钮不渲染**（ZCode ActionSection :75-82 同款——右栏自带
- *  ✕ 收起钮），挂载条件与原 PanelButtons 相同（overlay===null 且已选项目）。 */
+/** 开合右栏时保留同一按钮的焦点和位置。 */
 function SidePaneToggle({ project }: { readonly project: string }) {
   const workbenchLayout = useWorkbenchLayout();
   const hint = hintTooltipProps("展开侧工具栏 / 收起侧工具栏");
@@ -155,7 +153,7 @@ export function ContextBar() {
     <header
       data-testid="workspace-header"
       aria-label="上下文条"
-      className="@container/workspace-header relative flex w-full shrink-0 bg-base border-b border-border/50"
+      className="workspace-header @container/workspace-header relative flex w-full shrink-0 bg-base border-b border-border/50"
     >
       <div
         className="flex h-12 min-w-0 flex-1 items-center justify-between gap-2 overflow-hidden p-2"
@@ -180,16 +178,18 @@ export function ContextBar() {
           </div>
         )}
         <div className="flex shrink-0 items-center gap-0.5">
-          {rightIndicators.map(({ id, View }) => (
-            <View key={id} />
-          ))}
-          <HelpMenuButton />
-          {overlay === null && !sidebarPage && docks.map(({ id, launcher }) =>
-            launcher && <DockToggle key={id} id={id} launcher={launcher} />,
-          )}
-          {overlay === null && !sidebarPage && contextPath !== null && (
-            <SidePaneToggle project={contextPath} />
-          )}
+          <div className="workspace-tools contents">
+            {rightIndicators.map(({ id, View }) => (
+              <View key={id} />
+            ))}
+            <HelpMenuButton />
+            {overlay === null && !sidebarPage && docks.map(({ id, launcher }) =>
+              launcher && <DockToggle key={id} id={id} launcher={launcher} />,
+            )}
+            {overlay === null && !sidebarPage && contextPath !== null && (
+              <SidePaneToggle project={contextPath} />
+            )}
+          </div>
           <WindowControls />
         </div>
       </div>

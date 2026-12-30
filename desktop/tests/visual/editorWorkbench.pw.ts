@@ -1,6 +1,7 @@
-import { expect, test } from "@playwright/test";
+import { expect, test, type Page } from "@playwright/test";
+import { blend, color, ratio } from "./contrast.ts";
 
-test("工作台保留未保存的代码并允许打开设置和切换文件", async ({ page, baseURL }) => {
+async function openWorkspace(page: Page, baseURL: string | undefined) {
   test.setTimeout(90_000);
   await page.setViewportSize({ width: 1600, height: 900 });
   await page.route("**/*", (route) =>
@@ -10,7 +11,6 @@ test("工作台保留未保存的代码并允许打开设置和切换文件", as
   );
   await page.goto("/tests/visual/editorWorkbench.html");
   const button = (name: string) => page.getByRole("button", { name, exact: true });
-  const text = (value: string) => page.getByText(value, { exact: true });
   const manual = button("手动输入身份登录");
   const first = page.locator("input:visible").first();
   await expect(first.or(manual).first()).toBeVisible({ timeout: 60_000 });
@@ -21,6 +21,351 @@ test("工作台保留未保存的代码并允许打开设置和切换文件", as
   await button("添加项目").click();
   await button("添加文件夹").click();
   await button("创建项目").click();
+}
+
+test("玻璃开合时工作台同步平移，设置窗口和开关不动，反向切换从当前位置继续", async ({ page, baseURL }) => {
+  await openWorkspace(page, baseURL);
+  const button = (name: string) => page.getByRole("button", { name, exact: true });
+  await button("P0-workspace").first().hover();
+  await button("浏览项目文件").first().click();
+  await button("新增标签").press("Enter");
+  await expect(page.locator("[data-panel-slide]")).toHaveCount(0);
+  await button("设置").click();
+  const glass = page.getByRole("switch", { name: "玻璃效果", exact: true });
+  const track = page.locator('[role="switch"][aria-label="玻璃效果"] + .ink-switch-track');
+  const root = page.locator("html");
+  const idle = async () => {
+    await expect(root).not.toHaveAttribute("data-glass-moving", "");
+  };
+  // 触发前就开始观察。在同一帧读取位移和材质，避免跨进程等待时动画已结束。
+  const sample = (origin: number | null = null) => page.waitForFunction((from) => {
+    const rect = (selector: string) => document.querySelector(selector)!.getBoundingClientRect();
+    const left = rect(".workspace-sidebar").left;
+    if (from !== null && (
+      !document.documentElement.hasAttribute("data-glass-moving") || Math.abs(left - from) <= 1
+    )) return null;
+    const card = rect('.modal-panel');
+    const dialog = document.querySelector(".modal-panel")!;
+    const knob = rect('[role="switch"][aria-label="玻璃效果"] + .ink-switch-track');
+    const launcher = document.querySelector<HTMLElement>(".launcher-content")!;
+    return {
+      pinned: [card.x, card.y, card.width, card.height, knob.x, knob.y],
+      left,
+      dialogBlur: getComputedStyle(dialog).backdropFilter,
+      sidebarBlur: getComputedStyle(document.querySelector(".workspace-sidebar")!).backdropFilter,
+      glossOpacity: Number(getComputedStyle(dialog, "::before").opacity),
+      right: rect('[data-edge-drawer="right"]').top,
+      nav: rect(".settings-navigation").left,
+      groupImage: getComputedStyle(document.querySelector(".settings-group")!).backgroundImage,
+      title: rect(".launcher-content h2").top,
+      textSize: getComputedStyle(launcher).fontSize,
+      layout: document.querySelector(".workspace-content")!.clientWidth,
+    };
+  }, origin, { timeout: 5000 }).then(async (handle) => (await handle.jsonValue())!);
+  await expect(track).toBeVisible();
+  await expect(page.locator(".modal-panel")).toHaveCSS("transform", "none");
+  for (const theme of ["暖白", "暗夜"]) {
+    await button(theme).click();
+    const before = await sample();
+    const [during] = await Promise.all([sample(before.left), track.click()]);
+    await expect(glass).toBeChecked();
+    await idle();
+    const after = await sample();
+    expect(after.pinned).toEqual(before.pinned);
+    expect(during.pinned).toEqual(before.pinned);
+    expect(during.layout).toBe(after.layout);
+    expect(during.textSize).toBe(before.textSize);
+    expect(during.groupImage).toBe("none");
+    expect(after.groupImage).not.toBe("none");
+    for (const key of ["left", "right", "nav", "title"] as const) {
+      expect(during[key]).toBeGreaterThan(Math.min(before[key], after[key]));
+      expect(during[key]).toBeLessThan(Math.max(before[key], after[key]));
+    }
+    const [returning] = await Promise.all([sample(after.left), glass.press("Space")]);
+    expect(returning.pinned).toEqual(before.pinned);
+    expect(returning.left).toBeGreaterThan(before.left);
+    expect(returning.left).toBeLessThan(after.left);
+    // 半透明底色消退以前不能提前撤掉磨砂，否则下面的文字会闪现。
+    expect(returning.dialogBlur).toContain("blur");
+    expect(returning.sidebarBlur).toContain("blur");
+    expect(returning.glossOpacity).toBeGreaterThan(0);
+    expect(returning.glossOpacity).toBeLessThan(1);
+    await glass.press("Space");
+    await idle();
+    await expect(glass).toBeFocused();
+    expect(await sample()).toEqual(after);
+    await glass.press("Space");
+    await idle();
+    expect(await sample()).toEqual(before);
+    await expect(page.locator(".modal-panel")).toHaveCSS("backdrop-filter", "none");
+  }
+});
+
+test("减少动态效果时立即切换玻璃，窄设置页在原处接收连续点击", async ({ page, baseURL }) => {
+  await page.emulateMedia({ reducedMotion: "reduce" });
+  await openWorkspace(page, baseURL);
+  await page.getByRole("button", { name: "设置", exact: true }).click();
+  const track = page.locator('[role="switch"][aria-label="玻璃效果"] + .ink-switch-track');
+  const glass = page.getByRole("switch", { name: "玻璃效果" });
+  for (const width of [810, 540]) {
+    await page.setViewportSize({ width, height: 780 });
+    await track.scrollIntoViewIfNeeded();
+    const box = (await track.boundingBox())!;
+    for (const checked of [true, false]) {
+      await page.mouse.click(box.x + box.width / 2, box.y + box.height / 2);
+      await expect(glass).toBeChecked({ checked });
+      await expect(page.locator("html")).not.toHaveAttribute("data-glass-moving", "");
+      expect(await track.boundingBox()).toEqual(box);
+    }
+  }
+});
+
+test("悬浮玻璃设置分组和确认弹窗随双主题切换，关闭后恢复焦点", async ({ page, baseURL }) => {
+  await openWorkspace(page, baseURL);
+  const button = (name: string) => page.getByRole("button", { name, exact: true });
+  const dialog = page.getByRole("dialog", { name: "设置", exact: true });
+  const navigation = dialog.getByRole("navigation", { name: "设置分组" });
+  const tab = navigation.getByRole("tab", { name: "外观", exact: true });
+  const reset = button("恢复默认设置");
+  const glass = dialog.getByRole("switch", { name: "玻璃效果", exact: true });
+  await button("设置").click();
+  const plainRadius = await navigation.evaluate((node) => getComputedStyle(node).borderRadius);
+  await glass.press("Space");
+  for (const theme of ["暖白", "暗夜"]) {
+    await button(theme).click();
+    await expect(navigation).not.toHaveCSS("border-radius", plainRadius);
+    await expect(navigation).toHaveCSS("backdrop-filter", "none");
+    await expect(tab).toHaveAttribute("aria-selected", "true");
+    const surface = blend(await color(tab, "background-color"), await color(dialog, "--color-glass-canvas"));
+    expect(ratio(await color(tab, "color"), surface)).toBeGreaterThanOrEqual(4.5);
+    await reset.click();
+    const confirm = page.getByRole("alertdialog", { name: "恢复默认设置确认" });
+    await expect(confirm).toHaveCSS("backdrop-filter", /blur/);
+    await expect(confirm).not.toHaveCSS("background-image", "none");
+    await page.keyboard.press("Escape");
+    await expect(reset).toBeFocused();
+  }
+  await glass.press("Space");
+  await expect(navigation).toHaveCSS("border-radius", plainRadius);
+});
+
+test("全选文字时侧栏的所有悬停图标仍显示原色", async ({ page, baseURL }) => {
+  await openWorkspace(page, baseURL);
+  await page.getByRole("button", { name: "设置", exact: true }).click();
+  await page.getByRole("switch", { name: "玻璃效果" }).press("Space");
+  await page.getByRole("button", { name: "关闭设置" }).click();
+  await page.locator(".workspace-content").click({ position: { x: 310, y: 190 } });
+  await page.keyboard.press("Control+a");
+  expect(await page.evaluate(() => getSelection()?.toString().length)).toBeGreaterThan(0);
+  const icons = page.locator(".workspace-rail button").filter({ has: page.locator("img") });
+  expect(await icons.count()).toBeGreaterThanOrEqual(6);
+  for (const button of await icons.all()) {
+    await button.hover();
+    const image = button.locator("img");
+    await expect(image).toBeVisible();
+    await expect(image).toHaveCSS("user-select", "none");
+    expect(await image.evaluate((el) => getComputedStyle(el, "::selection").backgroundColor)).toBe("rgba(0, 0, 0, 0)");
+  }
+});
+
+test("悬浮玻璃侧栏悬停保留底色，独立工作区共享玻璃分区", async ({ page, baseURL }) => {
+  await openWorkspace(page, baseURL);
+  const button = (name: string) => page.getByRole("button", { name, exact: true });
+  const create = page.locator(".workspace-sidebar").getByRole("button", { name: "新建会话", exact: true }).first();
+  await button("设置").click();
+  await page.getByRole("switch", { name: "玻璃效果" }).press("Space");
+  for (const theme of ["暗夜", "暖白"]) {
+    await button(theme).click();
+    await button("关闭设置").click();
+    await create.hover();
+    await expect.poll(async () => (await color(create, "background-color"))[3]).toBeGreaterThan(0.03);
+    await expect.poll(async () => (await color(create, "background-color"))[3]).toBeLessThan(0.5);
+    await button("设置").click();
+  }
+  await button("关闭设置").click();
+  for (const name of ["插件管理", "工作流", "任务看板", "自动任务", "代码审查"]) {
+    await button(name).first().click();
+    const area = page.getByRole("region", { name: name + "工作区", exact: true });
+    await expect(area).not.toHaveCSS("border-radius", "0px");
+    await expect(area).not.toHaveCSS("background-image", "none");
+    await expect(area).toHaveCSS("backdrop-filter", "none");
+  }
+});
+
+test("悬浮玻璃新标签页居中聚合，整行高亮并支持键盘直达", async ({ page, baseURL }) => {
+  await openWorkspace(page, baseURL);
+  const button = (name: string) => page.getByRole("button", { name, exact: true });
+  await page.setViewportSize({ width: 1900, height: 960 });
+  await button("设置").click();
+  await page.getByRole("switch", { name: "玻璃效果" }).press("Space");
+  await button("暖白").click();
+  await button("关闭设置").click();
+  await button("P0-workspace").first().hover();
+  await button("浏览项目文件").first().click();
+  await button("新增标签").press("Enter");
+  const pane = page.locator("[data-side-pane-content-slot]");
+  const items = pane.getByRole("button");
+  const first = items.first();
+  const last = items.last();
+  await expect(first).toBeFocused();
+  await expect(first).not.toHaveCSS("box-shadow", "none");
+  await page.keyboard.press("Tab");
+  await expect(items.nth(1)).toBeFocused();
+  await first.hover();
+  await expect.poll(async () => (await color(first, "background-color"))[3]).toBeGreaterThan(0.1);
+  await expect(first).toHaveCSS("backdrop-filter", "none");
+  const bounds = (await pane.boundingBox())!;
+  const top = (await pane.getByRole("heading", { name: "新标签页" }).boundingBox())!.y;
+  const end = (await last.boundingBox())!;
+  expect(Math.abs(top + end.y + end.height - 2 * bounds.y - bounds.height)).toBeLessThan(10);
+  await page.setViewportSize({ width: 1152, height: 500 });
+  await expect(first).toBeInViewport();
+  await last.press("Shift+Tab");
+  await expect(items.nth(-2)).toBeInViewport();
+});
+
+test("停靠右栏与左栏共用磨砂材质，浏览器空白页从窗控到边缘保持连续", async ({ page, baseURL }) => {
+  await openWorkspace(page, baseURL);
+  const button = (name: string) => page.getByRole("button", { name, exact: true });
+  await button("P0-workspace").first().hover();
+  await button("浏览项目文件").first().click();
+  await button("新增标签").press("Enter");
+  await page.locator('[data-new-tab-item="browser"]').click();
+  const panel = page.locator('[data-panel-frame="docked"] > [data-edge-drawer="right"]');
+  const blank = panel.locator("[data-browser-empty]");
+  await expect(blank).toBeVisible();
+  const material = (selector: string) => page.locator(selector).evaluate((node) => {
+    const style = getComputedStyle(node);
+    return [style.backdropFilter, style.backgroundColor, style.backgroundImage, style.boxShadow];
+  });
+  for (const theme of ["暖白", "暗夜"]) {
+    await button("设置").click();
+    if (theme === "暖白") await page.getByRole("switch", { name: "玻璃效果" }).press("Space");
+    await button(theme).click();
+    await button("关闭设置").click();
+    await expect(page.locator("html")).not.toHaveAttribute("data-glass-moving", "");
+    await expect(panel).toHaveCSS("backdrop-filter", "none");
+    await expect(panel).toHaveCSS("background-image", /#frosted/);
+    await expect(panel).toHaveCSS("background-attachment", /fixed/);
+    expect(await material('[data-edge-drawer="right"]')).toEqual(await material(".workspace-sidebar"));
+    for (const layer of [".workspace-tabs", '[data-pane-kind="browser"]', ".browser-toolbar", "[data-browser-empty]"]) {
+      expect(await material(layer)).toEqual(["none", "rgba(0, 0, 0, 0)", "none", "none"]);
+    }
+    await expect(panel.getByRole("alert")).toHaveCount(0);
+    await expect(panel.getByRole("textbox", { name: "地址栏" })).toBeVisible();
+  }
+});
+
+test("玻璃双主题下右栏与标题栏衔接，紧凑文件树打开独立标签并保留草稿", async ({ page, baseURL }) => {
+  await openWorkspace(page, baseURL);
+  const button = (name: string) => page.getByRole("button", { name, exact: true });
+  const toggle = page.getByTestId("side-pane-toggle");
+  const panel = page.locator('[data-edge-drawer="right"]');
+  const sidebar = page.locator(".workspace-sidebar");
+  const glass = page.getByRole("switch", { name: "玻璃效果" });
+  await button("设置").click();
+  await glass.press("Space");
+  await button("关闭设置").click();
+  await page.setViewportSize({ width: 1320, height: 850 });
+  await expect(page.locator("html")).not.toHaveAttribute("data-glass-moving", "");
+  const start = (await toggle.boundingBox())!;
+  await button("P0-workspace").first().hover();
+  await button("浏览项目文件").first().click();
+  await expect(panel).toBeVisible();
+  for (const theme of ["暖白", "暗夜"]) {
+    await button("设置").click();
+    await button(theme).click();
+    await button("关闭设置").click();
+    await expect(panel).not.toHaveCSS("border-radius", "0px");
+    await expect.poll(async () => (await panel.boundingBox())!.y).toBe((await sidebar.boundingBox())!.y);
+    await expect(button("关闭右栏")).not.toBeVisible();
+    await expect(page.getByLabel("预览区")).not.toBeVisible();
+    await toggle.click();
+    await expect(panel).not.toBeVisible();
+    expect(await toggle.boundingBox()).toEqual(start);
+    await toggle.click();
+    await expect(panel).toBeVisible();
+    expect(await toggle.boundingBox()).toEqual(start);
+  }
+  await page.setViewportSize({ width: 900, height: 700 });
+  await expect(button("关闭右栏遮罩")).toBeVisible();
+  await expect(panel).toHaveCSS("backdrop-filter", "none");
+  const alpha = await panel.evaluate((element) => {
+    const canvas = document.createElement("canvas");
+    const ctx = canvas.getContext("2d")!;
+    ctx.fillStyle = getComputedStyle(element).backgroundColor;
+    ctx.fillRect(0, 0, 1, 1);
+    return ctx.getImageData(0, 0, 1, 1).data[3];
+  });
+  expect(alpha).toBe(255);
+  await toggle.click();
+  await page.setViewportSize({ width: 1320, height: 850 });
+  await toggle.click();
+  await page.getByRole("treeitem", { name: "SysUserMapper.java" }).click();
+  await expect(panel.getByRole("tab", { name: /SysUserMapper/ })).toBeVisible();
+  const line = page.locator(".cm-content:visible .cm-line").nth(11);
+  await line.click({ position: { x: 50, y: 8 } });
+  await page.keyboard.type("Z");
+  await expect(line).toContainText("Z");
+  await button("进入完整视图").click();
+  await expect(button("退出全屏视图")).toBeVisible();
+  await expect(line).toContainText("Z");
+  const editor = page.locator(".cm-editor:visible").first();
+  const gutters = editor.locator(".cm-gutters");
+  await expect(editor).not.toHaveCSS("background-image", "none");
+  await expect(line).toHaveCSS("backdrop-filter", "none");
+  expect((await color(gutters, "background-color"))[3]).toBe(1);
+  expect(ratio(await color(gutters, "color"), await color(gutters, "background-color"))).toBeGreaterThanOrEqual(4.5);
+  await expect.poll(() => gutters.locator(".cm-activeLineGutter").evaluateAll(
+    (nodes) => nodes.filter((node) => getComputedStyle(node).boxShadow !== "none").length,
+  )).toBe(1);
+  // 总览文本会从收窄到零宽的会话栏穿透玻璃全屏页。
+  await expect(page.locator("[data-workbench-conversation]")).toHaveCSS("overflow-x", "clip");
+  await button("退出全屏视图").click();
+  await button("终端").click();
+  await expect(page.getByTestId("terminal-panel")).toBeVisible();
+  await button("终端").click();
+  await expect(page.getByTestId("terminal-panel")).not.toBeVisible();
+  await button("设置").click();
+  await glass.press("Space");
+  await button("关闭设置").click();
+  await expect(sidebar).toHaveCSS("backdrop-filter", "none");
+  await expect(panel).toHaveCSS("backdrop-filter", "none");
+  await expect(button("关闭右栏")).toBeVisible();
+  await expect(line).toContainText("Z");
+});
+
+test("宽玻璃栏并排预览，收窄和降低透明度仍保留编辑内容", async ({ page, baseURL }) => {
+  await openWorkspace(page, baseURL);
+  await page.setViewportSize({ width: 1900, height: 900 });
+  const button = (name: string) => page.getByRole("button", { name, exact: true });
+  await button("设置").click();
+  await page.getByRole("switch", { name: "玻璃效果" }).press("Space");
+  await button("关闭设置").click();
+  await button("P0-workspace").first().hover();
+  await button("浏览项目文件").first().click();
+  await expect(page.getByLabel("预览区")).toBeVisible();
+  await page.getByRole("treeitem", { name: "SysUserMapper.java" }).click();
+  const line = page.getByLabel("预览区").locator(".cm-line").nth(11);
+  await line.click({ position: { x: 48, y: 8 } });
+  await page.keyboard.type("Z");
+  await expect(line).toContainText("Z");
+  await page.setViewportSize({ width: 1300, height: 800 });
+  await expect(line).toBeVisible();
+  const session = await page.context().newCDPSession(page);
+  await session.send("Emulation.setEmulatedMedia", {
+    features: [{ name: "prefers-reduced-transparency", value: "reduce" }],
+  });
+  await expect(page.locator(".workspace-sidebar")).toHaveCSS("backdrop-filter", "none");
+  await expect(page.locator('[data-edge-drawer="right"]')).toHaveCSS("backdrop-filter", "none");
+  await expect(page.locator("html")).toHaveClass(/theme-glass/);
+  await expect(line).toContainText("Z");
+});
+
+test("工作台保留未保存的代码并允许打开设置和切换文件", async ({ page, baseURL }) => {
+  await openWorkspace(page, baseURL);
+  const button = (name: string) => page.getByRole("button", { name, exact: true });
+  const text = (value: string) => page.getByText(value, { exact: true });
   await button("P0-workspace").first().hover();
   await button("浏览项目文件").first().click();
   await text("SysUserMapper.java").first().click();

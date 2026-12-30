@@ -375,7 +375,7 @@ function BoundEmbeddedSession({
           {isRunning ? (
             <IconButton
               iconSize="compact"
-              className="shrink-0 rounded-control bg-raised text-ink hover:bg-surface-hover"
+              className="action-secondary shrink-0 rounded-control bg-raised text-ink hover:bg-surface-hover"
               aria-label="停止生成"
               data-hint="停止生成"
               onClick={() => cancel(target)}

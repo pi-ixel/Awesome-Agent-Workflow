@@ -1,4 +1,6 @@
 import { expect, test } from "@playwright/test";
+import { color } from "./contrast.ts";
+
 for (const theme of ["暖白", "暗夜"]) {
   test(
     theme + "：全局消息居中、合并，展开与窄屏不挤动标题栏",
@@ -69,6 +71,14 @@ for (const theme of ["暖白", "暗夜"]) {
         .poll(async () => Math.abs((await disclosure.boundingBox())!.y - toggle.y))
         .toBeLessThan(0.5);
       await shot("detail");
+      const glass = page.getByRole("switch", { name: "玻璃效果", exact: true });
+      const alert = host.getByRole("alert").first();
+      await glass.press("Space");
+      await expect(alert).toHaveCSS("backdrop-filter", /blur/);
+      expect((await color(alert, "background-color"))[3]).toBeLessThan(0.7);
+      await expect(host.getByText("查看详情")).toBeVisible();
+      await glass.press("Space");
+      await expect(alert).toHaveCSS("backdrop-filter", "none");
       await view.setViewportSize({ width: 380, height: 620 });
       await expect(host).toHaveCSS("width", "348px");
       expect(await host.evaluate((n) => n.scrollWidth <= n.clientWidth)).toBe(

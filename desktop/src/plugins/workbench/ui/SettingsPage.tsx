@@ -188,12 +188,12 @@ function SettingsContent({
           <XIcon className="ui-icon-16" strokeWidth={1.5} />
         </IconButton>
       </header>
-      <section className="relative flex min-h-0 flex-1 flex-row max-[560px]:flex-col">
+      <section className="settings-sections relative flex min-h-0 flex-1 flex-row max-[560px]:flex-col">
         {/* 设置导航独立滚动；窄窗口改为上下布局，留足内容宽度。 */}
         <nav
           aria-label="设置分组"
           inert={isResetConfirmOpen}
-          className="flex w-48 shrink-0 flex-col gap-1 overflow-y-auto px-3 pb-4 max-[700px]:w-40 max-[560px]:max-h-36 max-[560px]:w-full"
+          className="settings-navigation flex w-48 shrink-0 flex-col gap-1 overflow-y-auto px-3 pb-4 max-[700px]:w-40 max-[560px]:max-h-36 max-[560px]:w-full"
         >
           <div
             role="tablist"
@@ -264,7 +264,7 @@ function SettingsContent({
           ref={contentRef}
           data-glass-root
           inert={isResetConfirmOpen}
-          className="@container/settings min-h-0 min-w-0 flex-1 overflow-auto bg-surface pb-12 text-ui-base text-ink"
+          className="settings-content @container/settings min-h-0 min-w-0 flex-1 overflow-auto bg-surface pb-12 text-ui-base text-ink"
         >
           <div className="mx-auto w-full max-w-[880px] px-6 pb-6 max-[880px]:px-4">
             {tabs.map((tab) => (
@@ -279,7 +279,7 @@ function SettingsContent({
         </div>
         <p
           role="status"
-          className="pointer-events-none absolute bottom-4 right-6 flex items-center gap-2 rounded-control bg-base/90 px-2 py-1 text-xs text-ink-mute"
+          className="settings-save-status pointer-events-none absolute bottom-4 right-6 flex items-center gap-2 rounded-control bg-base/90 px-2 py-1 text-xs text-ink-mute"
         >
           <span aria-hidden="true" className="size-1 rounded-pill bg-ok-ink" />
           {storage.saving

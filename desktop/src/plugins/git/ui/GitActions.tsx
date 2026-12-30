@@ -192,6 +192,7 @@ export function Suggest({
       )}
       {error && (
         <span
+          data-glass-layer={compact ? "floating" : undefined}
           className={
             compact
               ? "absolute right-0 top-full z-10 w-44 rounded-control bg-menu p-2 text-danger-ink shadow-floating"

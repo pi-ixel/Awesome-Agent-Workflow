@@ -3,15 +3,20 @@ const clamp = (v: number, lo: number, hi: number) =>
   Math.max(lo, Math.min(v, hi));
 
 // 圆角矩形的间距等于内核矩形之间的距离减去两端半径。
-function contact(box: DOMRect, card: DOMRect, x: number, y: number) {
-  const radius = 16 + Math.min(12, card.height / 2);
+function contact(
+  box: DOMRect,
+  card: DOMRect,
+  x: number,
+  y: number,
+  radius: number,
+) {
   const dx =
     Math.abs(x - box.left - box.width / 2) - (box.width + card.width) / 2;
   const dy =
     Math.abs(y - box.top - box.height / 2) - (box.height + card.height) / 2;
-  const gap =
-    Math.hypot(Math.max(0, dx + radius), Math.max(0, dy + radius)) - radius;
-  return gap;
+  return (
+    Math.hypot(Math.max(0, dx + radius), Math.max(0, dy + radius)) - radius
+  );
 }
 
 const unit = (x: number) => clamp(x, 0, 1);
@@ -21,33 +26,77 @@ function smooth(x: number) {
 }
 
 // 局部距离场。只在接近输入框时分配像素缓冲，复用至收尾结束。
-function surface(canvas: HTMLCanvasElement, card: DOMRect) {
+function surface(
+  canvas: HTMLCanvasElement,
+  card: DOMRect,
+  target: HTMLElement,
+) {
+  const cached = surfaces.get(canvas);
+  if (cached?.target === target) return cached;
+  // 命中检测与绘制共用实际圆角。切换输入框时只更新目标的尺寸。
+  const boxRadius = parseFloat(getComputedStyle(target).borderTopLeftRadius);
+  if (cached) {
+    cached.target = target;
+    cached.boxRadius = boxRadius;
+    return cached;
+  }
   const ctx = canvas.getContext("2d");
   if (!ctx) return;
   const style = getComputedStyle(canvas.parentElement!);
   const color = (value: string) => {
+    // 填色、描边分别取样，半透明描边不能叠上上次取色的底色。
+    ctx.clearRect(0, 0, 1, 1);
     ctx.fillStyle = value;
     ctx.fillRect(0, 0, 1, 1);
     return ctx.getImageData(0, 0, 1, 1).data;
   };
   const fill = color(style.backgroundColor),
     line = color(style.borderColor);
+  const cardRadius = Math.min(
+    parseFloat(style.borderTopLeftRadius),
+    card.height / 2,
+    card.width / 2,
+  );
   const res = Math.min(devicePixelRatio, 1.5);
   const W = (canvas.width = Math.ceil((card.width + 128) * res));
   const H = (canvas.height = Math.ceil((card.height + 128) * res));
   canvas.style.width = W / res + "px";
   canvas.style.height = H / res + "px";
   const pixels = ctx.createImageData(W, H);
-  return { ctx, W, H, res, pixels, fill, line, key: "" };
+  const state = {
+    ctx,
+    W,
+    H,
+    res,
+    pixels,
+    fill,
+    line,
+    target,
+    boxRadius,
+    cardRadius,
+    key: "",
+  };
+  surfaces.set(canvas, state);
+  return state;
 }
-const surfaces = new WeakMap<
-  HTMLCanvasElement,
-  NonNullable<ReturnType<typeof surface>>
->();
+interface Surface {
+  ctx: CanvasRenderingContext2D;
+  W: number;
+  H: number;
+  res: number;
+  pixels: ImageData;
+  fill: Uint8ClampedArray;
+  line: Uint8ClampedArray;
+  target: HTMLElement;
+  boxRadius: number;
+  cardRadius: number;
+  key: string;
+}
+const surfaces = new WeakMap<HTMLCanvasElement, Surface>();
 const { abs, min, max, sqrt } = Math;
 
 function connect(
-  canvas: HTMLCanvasElement,
+  state: Surface,
   r: DOMRect,
   card: DOMRect,
   x: number,
@@ -55,11 +104,8 @@ function connect(
   spread: number,
   wave = 0,
 ) {
-  const state = surfaces.get(canvas) ?? surface(canvas, card);
-  if (!state) return;
-  surfaces.set(canvas, state);
-  const { ctx, W, H, res, pixels, fill, line } = state;
-  canvas.parentElement!.toggleAttribute("data-joined", true);
+  const { ctx, W, H, res, pixels, fill, line, cardRadius, boxRadius } = state;
+  const canvas = ctx.canvas;
   canvas.style.visibility = "visible";
   const w = card.width / 2,
     h = card.height / 2;
@@ -70,19 +116,34 @@ function connect(
     max(r.top - y, -h - 64),
     min(r.bottom - y, h + 64),
     spread,
+    boxRadius,
     wave,
   ].join();
-  if (state.key === key) return;
+  if (state.key === key && canvas.parentElement!.hasAttribute("data-joined"))
+    return;
   state.key = key;
   const buf = pixels.data,
     ox = -W / (2 * res),
     oy = -H / (2 * res);
   const bx = r.left + r.width / 2 - x,
     by = r.top + r.height / 2 - y,
-    hw = r.width / 2 - 16,
-    hh = r.height / 2 - 16;
-  const hx = w - 12,
-    hy = h - 12;
+    hw = r.width / 2 - boxRadius,
+    hh = r.height / 2 - boxRadius;
+  const hx = w - cardRadius,
+    hy = h - cardRadius;
+  const fillAlpha = fill[3]!;
+  const isTranslucent = fillAlpha < 255;
+  const edgeOpacity = isTranslucent ? line[3]! / 255 : 1;
+  // 只有靠近边线时才需要跨过原来的描边。拖进卡片后避免模糊按钮和正文。
+  const gapX = abs(bx) - r.width / 2 - w;
+  const gapY = abs(by) - r.height / 2 - h;
+  let side = "";
+  if (isTranslucent && max(gapX + 2 * w, gapY + 2 * h) >= 0) {
+    if (gapX > gapY) side = bx < 0 ? "right" : "left";
+    else side = by < 0 ? "bottom" : "top";
+  }
+  const preview = canvas.parentElement!;
+  if (preview.dataset.joined !== side) preview.dataset.joined = side;
   buf.fill(0);
   for (let j = 0; j < H; j++) {
     const v = (j + 0.5) / res + oy,
@@ -94,9 +155,10 @@ function connect(
       const u = (i + 0.5) / res + ox,
         z = abs(u - bx) - hw,
         dx = abs(u) - hx;
-      const dropD = min(max(dx, dy), 0) + sqrt(max(0, dx) ** 2 + dd) - 12;
+      const dropD =
+        min(max(dx, dy), 0) + sqrt(max(0, dx) ** 2 + dd) - cardRadius;
       if (dropD > 62) continue;
-      const boxD = min(max(z, b), 0) + sqrt(max(0, z) ** 2 + bb) - 16;
+      const boxD = min(max(z, b), 0) + sqrt(max(0, z) ** 2 + bb) - boxRadius;
       const local = unit(1 - (u * u + v * v) / 11250);
       const db = boxD - wave * local * local;
       // 平滑并集同时决定外沿、描边和阴影，交叠内部不再保留两条边。
@@ -109,14 +171,18 @@ function connect(
         buf[k + 3] = 21 * (1 - dist / 11) ** 2 * fade * unit(boxD / 6);
         continue;
       }
-      const edge = unit(1.15 - abs(dist + 0.45));
+      const edge = unit(1.15 - abs(dist + 0.45)) * edgeOpacity;
       for (let c = 0; c < 3; c++)
         buf[k + c] = fill[c]! + (line[c]! - fill[c]!) * edge;
+      // 玻璃连接处只绘制一层。进入输入框内的部分逐渐让出原有底色。
+      const coverage = isTranslucent
+        ? smooth((boxD + 6) / 18)
+        : max(unit(2 - dropD), unit((boxD + 5) / 3));
       buf[k + 3] =
-        255 *
+        (fillAlpha + (255 - fillAlpha) * edge) *
         unit(0.55 - dist) *
         fade *
-        max(unit(2 - dropD), unit((boxD + 5) / 3));
+        coverage;
     }
   }
   ctx.putImageData(pixels, 0, 0);
@@ -143,15 +209,25 @@ export function fileDropTarget(
     if (!target.isConnected || !target.matches(selector)) continue;
     const box = target.getBoundingClientRect();
     if (!box.width || !box.height) continue;
-    const gap = contact(box, card, x, y);
+    if (
+      x < box.left - card.width / 2 - 38 ||
+      x > box.right + card.width / 2 + 38 ||
+      y < box.top - card.height / 2 - 38 ||
+      y > box.bottom + card.height / 2 + 38
+    )
+      continue;
+    const state = surface(canvas, card, target);
+    if (!state) continue;
+    const radius = state.boxRadius;
+    const gap = contact(box, card, x, y, radius + state.cardRadius);
     if (gap > 38) continue;
     const hit = document.elementFromPoint(
-      clamp(x, box.left + 16, box.right - 16),
-      clamp(y, box.top + 16, box.bottom - 16),
+      clamp(x, box.left + radius, box.right - radius),
+      clamp(y, box.top + radius, box.bottom - radius),
     );
     if (!hit || !target.contains(hit)) continue;
     const spread = 4 + 41.8 * smooth(1 - gap / 76);
-    connect(canvas, box, card, x, y, spread);
+    connect(state, box, card, x, y, spread);
     return gap <= spread / 2 ? target : null;
   }
   canvas.style.visibility = "hidden";
@@ -179,14 +255,11 @@ export function absorbFile(preview: HTMLElement, target: HTMLElement) {
   const copy = preview.cloneNode(true) as HTMLElement;
   const canvas = copy.querySelector<HTMLCanvasElement>("[data-fusion]")!;
   const original = preview.querySelector<HTMLCanvasElement>("[data-fusion]")!;
-  const state = surfaces.get(original);
-  if (state) {
-    const ctx = canvas.getContext("2d");
-    if (ctx) {
-      ctx.drawImage(original, 0, 0);
-      surfaces.set(canvas, { ...state, ctx });
-    }
-  }
+  const previous = surfaces.get(original);
+  const ctx = canvas.getContext("2d");
+  if (!previous || !ctx) return;
+  ctx.drawImage(original, 0, 0);
+  const state = { ...previous, ctx };
   document.body.append(copy);
   const start = performance.now();
   // 仅在收尾期间逐帧收拢连接处。复用松手时的尺寸，不在动画中触发布局读取。
@@ -200,7 +273,7 @@ export function absorbFile(preview: HTMLElement, target: HTMLElement) {
     const x = card.left + card.width / 2 + dx * progress;
     const y = card.top + card.height / 2 + dy * progress;
     const wave = Math.sin(t * Math.PI * 3.3) * Math.exp(-t * 2.8) * 7.65;
-    connect(canvas, box, card, x, y, 45.8, wave);
+    connect(state, box, card, x, y, 45.8, wave);
     copy.style.translate = `${dx * progress}px ${dy * progress}px`;
     copy.style.opacity = String(1 - smooth((t - 0.34) / 0.66));
     requestAnimationFrame(settle);

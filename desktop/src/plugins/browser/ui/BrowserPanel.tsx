@@ -550,8 +550,10 @@ function BrowserPanelSession({
   }, [hasOpened, host, refresh, sessionId, workspaceId]);
 
   const nativeTabId = activeTab?.tabId;
+  const [nativeOccluded, setNativeOccluded] = useState(false);
   useEffect(() => {
-    if (!nativeTabId || !visible) return;
+    // 被设置窗口等完全挡住时暂停原生定位，重新显示前先同步最终矩形。
+    if (!nativeTabId || !visible || nativeOccluded) return;
     const element = viewportRef.current;
     if (!element) return;
     const drawer = element.closest("[data-edge-drawer]");
@@ -567,7 +569,7 @@ function BrowserPanelSession({
     const synchronize = () => {
       frame = null;
       if (isSending) return;
-      if (isMoving) schedule();
+      if (isMoving || document.documentElement.hasAttribute("data-glass-moving")) schedule();
       const rect = element.getBoundingClientRect();
       if (rect.width <= 0 || rect.height <= 0) return;
       const next = calculateBrowserBounds(rect, window.devicePixelRatio || 1);
@@ -602,6 +604,9 @@ function BrowserPanelSession({
     const observer =
       typeof ResizeObserver === "undefined" ? null : new ResizeObserver(schedule);
     observer?.observe(element);
+    // 玻璃平移只改坐标，不触发 ResizeObserver 或抽屉的 CSS 过渡事件。
+    const motion = new MutationObserver(schedule);
+    motion.observe(document.documentElement, { attributeFilter: ["data-glass-moving"] });
     drawer?.addEventListener("transitionrun", observeMotion);
     drawer?.addEventListener("transitionend", observeMotion);
     drawer?.addEventListener("transitioncancel", observeMotion);
@@ -612,14 +617,14 @@ function BrowserPanelSession({
       isDisposed = true;
       if (frame !== null) window.cancelAnimationFrame(frame);
       observer?.disconnect();
+      motion.disconnect();
       drawer?.removeEventListener("transitionrun", observeMotion);
       drawer?.removeEventListener("transitionend", observeMotion);
       drawer?.removeEventListener("transitioncancel", observeMotion);
       window.removeEventListener("resize", schedule);
       document.removeEventListener("scroll", schedule, true);
     };
-  }, [host, nativeTabId, sessionId, visible]);
-  const [nativeOccluded, setNativeOccluded] = useState(false);
+  }, [host, nativeTabId, sessionId, visible, nativeOccluded]);
   useEffect(() => {
     if (!nativeTabId || !visible || !host.onNativePointer) return;
     let stopped = false;
@@ -849,7 +854,7 @@ function BrowserPanelSession({
     <section
       aria-label="内嵌浏览器"
       data-testid="browser-panel"
-      className="@container/browser relative flex h-full min-h-0 min-w-0 flex-col bg-base text-ink"
+      className="browser-panel @container/browser relative flex h-full min-h-0 min-w-0 flex-col bg-base text-ink"
       onKeyDown={(event) => {
         if (!event.ctrlKey) return;
         if (event.key === "0") changeZoom("reset");
@@ -858,7 +863,7 @@ function BrowserPanelSession({
       }}
     >
       {/* 窄栏的横向滚动留在工具条内，避免键盘聚焦时挤动右栏。 */}
-      <div className="flex min-h-10 min-w-0 flex-nowrap items-center gap-0.5 overflow-x-auto overscroll-x-contain border-b border-line px-1">
+      <div className="browser-toolbar flex min-h-10 min-w-0 flex-nowrap items-center gap-0.5 overflow-x-auto overscroll-x-contain border-b border-line px-1">
         <IconButton
           type="button"
           aria-label="后退"
@@ -1090,7 +1095,7 @@ function BrowserPanelSession({
         </div>
       )}
       {restore.tabs.length > 0 && (
-        <div className="flex min-h-8 items-center gap-1 overflow-x-auto border-b border-line px-2">
+        <div className="browser-tabs flex min-h-8 items-center gap-1 overflow-x-auto border-b border-line px-2">
           {restore.tabs.map(({ id, url, native: tab }) => {
               const label = browserTabLabel(tab?.title, url);
               const FallbackIcon = url?.startsWith("file:")
@@ -1168,6 +1173,7 @@ function BrowserPanelSession({
       <div
         ref={viewportRef}
         data-browser-viewport={sessionId}
+        data-browser-empty={!activeTab || undefined}
         className="relative min-h-0 flex-1 bg-base"
         onWheel={(event) => {
           if (!event.ctrlKey) return;
@@ -1194,7 +1200,8 @@ function BrowserPanelSession({
           </div>
         )}
         {!activeTab && (
-          <div className="flex h-full items-center justify-center text-sm text-ink-muted">
+          <div className="flex h-full flex-col items-center justify-center gap-3 text-sm text-ink-muted">
+            <span className="browser-empty-icon hidden" aria-hidden="true"><GlobeIcon className="ui-icon-24" /></span>
             输入地址或新建标签页开始浏览
           </div>
         )}
@@ -1205,7 +1212,7 @@ function BrowserPanelSession({
         </div>
       )}
       {evidenceUrl && (
-        <div className=" right-4 top-20 z-20 max-w-[80%] rounded-popover border border-line bg-base p-2 shadow-floating">
+        <div data-glass-layer="floating" className="right-4 top-20 z-20 max-w-[80%] rounded-popover border border-line bg-base p-2 shadow-floating">
           <div className="mb-2 flex justify-end gap-2">
             <ActionButton tone="ghost" size="compact"
               type="button"
@@ -1224,7 +1231,8 @@ function BrowserPanelSession({
       {downloads.length > 0 && (
         <section
           aria-label="下载列表"
-          className=" inset-x-4 top-20 z-20 rounded-popover border border-line bg-base p-3 text-xs shadow-floating"
+          data-glass-layer="floating"
+          className="inset-x-4 top-20 z-20 rounded-popover border border-line bg-base p-3 text-xs shadow-floating"
         >
           <h2 className="font-medium">下载</h2>
           <div className="mt-2 max-h-40 space-y-2 overflow-auto">

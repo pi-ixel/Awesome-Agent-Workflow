@@ -48,7 +48,7 @@ if (params.has("native-browser")) {
   });
   workbench.panels.getState().openTab(project, { id: "browser", kind: "browser" });
 }
-if (params.has("tree-position-motion"))
+if (params.has("tree-position-motion") || params.has("glass-motion"))
   bindWorkbenchAppearance(document.documentElement, workbench.appearance);
 else if (params.has("appearance"))
   bindSecondaryWindowAppearance(document.documentElement);
