@@ -269,6 +269,14 @@ function treeSession(name: RegExp | string): HTMLElement {
 describe("项目树 → 项目总览", () => {
   it("恢复空白会话时也在首发前准备模型", async () => {
     seedProjectWithSessions();
+    const panels = services.workbench.panels.getState();
+    panels.tool(PATH, "files");
+    panels.selectScope(PATH, {
+      agent: resumeContext.agents.selectedId,
+      session: null,
+    });
+    panels.tool(PATH, "git");
+    panels.selectScope(PATH);
     services.workbench.navigation
       .getState()
       .restoreContextView({ contextPath: null, viewId: null });
@@ -286,6 +294,9 @@ describe("项目树 → 项目总览", () => {
     });
     const dispose = bindWorkbenchResume(resumeContext);
     try {
+      expect(
+        services.workbench.panels.getState().projects[pathKey(PATH)]?.active,
+      ).toBe("git");
       await waitFor(() =>
         expect(openRealWorkspace).toHaveBeenCalledWith(
           PATH,

@@ -1,4 +1,5 @@
 import { fireEvent } from "@testing-library/react";
+import { panelSession } from "../../../helpers/panelLocation.tsx";
 import type {
   GitChange,
   GitDiff,
@@ -320,6 +321,27 @@ vi.mock(
   },
 );
 
+it("恢复变更来源并重新核对文件差异，目标消失时允许重试", async () => {
+  const status = vi.mocked(panelService.gitStatus);
+  status.mockResolvedValue({ ...snapshot, changes: [staged] });
+  const wrapper = panelSession();
+  const open = () =>
+    render(<GitPanel git={fixture.git} project="D:/repo" />, { wrapper });
+  const view = open();
+  await userEvent.click(
+    await screen.findByRole("button", { name: "展开 src/a.txt" }),
+  );
+  await screen.findAllByText("target A");
+  view.unmount();
+  status.mockResolvedValue({ ...snapshot, changes: [a] });
+  open();
+  await screen.findByText(/原差异已不存在/);
+  status.mockResolvedValue({ ...snapshot, changes: [staged] });
+  vi.mocked(panelService.gitDiff).mockResolvedValue(diff("new content"));
+  await userEvent.click(screen.getByRole("button", { name: "重试" }));
+  await screen.findAllByText("new content");
+});
+
 it("进入历史才读取提交，选中后展示提交详情和文件", async () => {
   const user = userEvent.setup();
   const hash = "a".repeat(40);
@@ -340,7 +362,10 @@ it("进入历史才读取提交，选中后展示提交详情和文件", async (
     .spyOn(panelService, "gitInspect")
     .mockResolvedValue("新增文档\n\nREADME.md\n");
   vi.spyOn(panelService, "gitBranches").mockResolvedValue([]);
-  render(<GitPanel project="D:/repo" git={fixture.git} />);
+  const wrapper = panelSession();
+  const open = () =>
+    render(<GitPanel project="D:/repo" git={fixture.git} />, { wrapper });
+  const view = open();
   await screen.findByLabelText("变更与提交");
   expect(history).not.toHaveBeenCalled();
   await user.click(screen.getByText("提交历史"));
@@ -349,6 +374,9 @@ it("进入历史才读取提交，选中后展示提交详情和文件", async (
   await user.click(row);
   await screen.findByText(/README.md/);
   expect(inspect).toHaveBeenCalledWith("D:/repo", { kind: "detail", hash });
+  view.unmount();
+  open();
+  await screen.findByText(/README.md/);
 });
 
 it("历史列头只在确认时查询，取消保留已应用的条件，清除时重置分页", async () => {

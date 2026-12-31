@@ -5,6 +5,7 @@ import type { SendOptions } from "../conversation/sessionStore.ts";
 import { removeSessionDraft } from "../composer/draftStore.ts";
 import {
   sameSessionAgent,
+  sessionAgentId,
   type DeleteSessionTarget,
 } from "../sessions/sessionDeletion.ts";
 import { draftScopeKey } from "../composer/scope.ts";
@@ -320,7 +321,17 @@ export class DesktopProject {
           await indexes.relocateProjectSessions(from, to);
         },
         dismissArchiveNotice: dismissNotice,
-        archiveWithNotice,
+        archiveWithNotice: (path,session) => {
+          const layout = this.getLayout();
+          const owner = this.catalog.getState().agentKey;
+          if (!layout || !owner) return archiveWithNotice(path,session);
+          const closing = layout.panels.getState().closingSession(path,{agent:sessionAgentId(owner) ?? owner, session});
+          if (!closing.tabs.length) return archiveWithNotice(path,session);
+          return layout.navigationGuard.confirm(closing).then(allowed => {
+            if (allowed && this.isActive() && this.catalog.getState().agentKey === owner)
+              return archiveWithNotice(path,session);
+          });
+        },
         unarchiveSession,
         startNewSession: this.startNewSession.bind(this),
         lendForeground: this.lendForeground.bind(this),
@@ -541,6 +552,21 @@ export class DesktopProject {
       this,
       (agentKey) => this.operations.busySessionIds(agentKey),
       this.loggerFactory("session-archive"),
+      (path, session) => {
+        const layout = this.getLayout();
+        const owner = this.catalog.getState().agentKey;
+        if (!layout || !owner) return false;
+        return (
+          layout.navigationGuard.hasUnsaved?.(() =>
+            layout.panels
+              .getState()
+              .closingSession(path, {
+                agent: sessionAgentId(owner) ?? owner,
+                session,
+              }),
+          ) ?? false
+        );
+      },
     );
     const release = () => {
       if (this.stopArchive !== release) return;
@@ -732,7 +758,17 @@ export class DesktopProject {
       () => !this.stopping && this.getLayout() === layout,
       () => this.navigationQueue.supersede(),
       this.loggerFactory("app"),
-      () => { for (const listener of this.sessionEntryListeners) listener(path); },
+      () => {
+        const owner = agentKey ?? this.catalog.getState().agentKey;
+        if (owner)
+          layout.panels
+            .getState()
+            .selectScope(path, {
+              agent: sessionAgentId(owner) ?? owner,
+              session: sessionId,
+            });
+        for (const listener of this.sessionEntryListeners) listener(path);
+      },
     );
   }
 

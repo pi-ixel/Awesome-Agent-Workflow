@@ -1,3 +1,4 @@
+import { usePanelLocation } from "../../../shared/ui/panelLocation.ts";
 import { webviewStorage } from "../../host/service.ts";
 import { IndexIndicator } from "./IndexIndicator.tsx";
 import { ArrowLeftIcon, ArrowRightIcon, FileTreeIcon } from "../../../shared/ui/icons.tsx";
@@ -376,6 +377,7 @@ function PreviewBody({
           />
         ) : (
           <FileMarkdownPreview
+            path={path}
             text={data.content}
             fileRoot={root}
             fileBase={base}
@@ -425,7 +427,7 @@ function PreviewBody({
       documents={documents}
       toolbar={toolbar}
       editor={isSource || (markdown && mode === "code") ? editor : null}
-      project={project}
+      project={ownerProject}
       scope={scope}
       path={path}
       text={data.content}
@@ -546,15 +548,19 @@ export function FilePreview({
   );
   const initialAnnotation =
     documents.annotationNavigation.getState()?.annotation;
-  const [mode, setMode] = useState<"preview" | "code">(
-    initialAnnotation?.path === path && initialAnnotation.project === project
+  const location = usePanelLocation();
+  const [mode, setMode] = useState<"preview" | "code">(() =>
+    initialAnnotation?.path === path && initialAnnotation.project === ownerProject
       ? initialAnnotation.source
         ? "code"
         : "preview"
-      : line
+      : line || location?.read("mode/" + path) === "code"
         ? "code"
         : "preview",
   );
+  useEffect(() => {
+    location?.save("mode/" + path, mode);
+  }, [location, path, mode]);
   const annotationRequest = useStore(documents.annotationNavigation);
   const [lastAnnotationRequest, setLastAnnotationRequest] =
     useState(annotationRequest);
@@ -565,7 +571,7 @@ export function FilePreview({
     setLastAnnotationRequest(annotationRequest);
     if (
       annotationRequest?.annotation.path === path &&
-      annotationRequest.annotation.project === project
+      annotationRequest.annotation.project === ownerProject
     )
       setMode(requestedMode);
   }
@@ -622,7 +628,7 @@ export function FilePreview({
       const navigation = documents.annotationNavigation.getState();
       const nonce =
         navigation?.annotation.path === path &&
-        navigation.annotation.project === project
+        navigation.annotation.project === ownerProject
           ? navigation.nonce
           : null;
       const fetchPreview = async () => {
@@ -719,7 +725,7 @@ export function FilePreview({
       if (
         state?.nonce !== previous?.nonce &&
         state?.annotation.path === path &&
-        state.annotation.project === project
+        state.annotation.project === ownerProject
       )
         load();
     });
@@ -1138,6 +1144,10 @@ export function FilePreview({
           className={`break-words p-3 text-sm ${fileMissing ? "text-ink-subtlest" : "text-danger-ink"}`}
         >
           {safeError}
+          <ActionButton tone="secondary" size="compact" onClick={()=>{
+            setResult({path});
+            refreshWindow(n=>n+1);
+          }}>重试</ActionButton>
         </p>
       ) : effectiveData ? (
         <RouteCommand.Provider value={routes.command}>

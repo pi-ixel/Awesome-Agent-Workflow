@@ -1,4 +1,5 @@
-import { useState } from "react";
+import { useCallback, useState } from "react";
+import { usePanelLocation } from "./panelLocation.ts";
 import { pathKey, pathName, projectFolderPath } from "../panelPaths.ts";
 import type { ReadonlySnapshot } from "../state/readonlySnapshot.ts";
 import { useRegisteredSnapshot } from "../state/useRegisteredSnapshot.ts";
@@ -24,7 +25,15 @@ export function useToolProject(
       ? state?.projectFolders?.[pathKey(primary)]?.relatedPaths
       : undefined,
   );
-  const [selected, select] = useState<string>();
+  const location = usePanelLocation();
+  const [selected, setSelected] = useState(() => location?.read("root"));
+  const select = useCallback(
+    (path: string) => {
+      setSelected(path);
+      location?.save("root", path);
+    },
+    [location],
+  );
   const root = primary ? projectFolderPath(primary) : null;
   const projects = root ? [root, ...(related ?? [])] : [];
   const project = projects.find((path) => path === selected) ?? root;

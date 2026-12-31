@@ -1,4 +1,5 @@
 import { webcrypto } from "node:crypto";
+import { panelSession } from "../../../helpers/panelLocation.tsx";
 import type { Context } from "cordis";
 import { fireEvent, render, screen, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
@@ -72,11 +73,20 @@ it("Git Changes 批注归入会话草稿，准确匹配版本，并兼容发送�
   const Panel = workbench
     .getSnapshot()
     .panels.find(({ id }) => id === "git")!.View;
-  const rendered = render(
-    <Panel project={owner} tab={undefined} openPath={() => {}} visible />,
-  );
+  const wrapper = panelSession();
+  const open = () =>
+    render(
+      <Panel project={owner} tab={undefined} openPath={() => {}} visible />,
+      { wrapper },
+    );
+  const first = open();
   await userEvent.click(screen.getByRole("combobox", { name: "Git 项目" }));
   await userEvent.click(screen.getByRole("option", { name: "subfolder" }));
+  first.unmount();
+  const rendered = open();
+  expect(screen.getByRole("combobox", { name: "Git 项目" })).toHaveTextContent(
+    "subfolder",
+  );
   await userEvent.click(
     await screen.findByRole("button", { name: "展开 renamed.ts" }),
   );

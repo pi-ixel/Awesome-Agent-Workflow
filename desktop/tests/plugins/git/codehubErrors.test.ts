@@ -73,9 +73,98 @@ it("成功结果中的用户名和警告文本不参与故障判定", async () =
   await expect(cli.user()).resolves.toMatchObject({ username: "forbidden" });
 });
 
-it("批注读取区分空列表与缺失的响应正文", async () => {
-  const empty = client({ ok: true, stdout: '{"discussions":[]}' });
-  await expect(empty.threads("team/repo", 7)).resolves.toEqual([]);
-  const missing = client({ ok: true, stdout: "" });
-  await expect(missing.threads("team/repo", 7)).rejects.toThrow("JSON");
+const issue = {
+  path: "src/a.ts",
+  line: 3,
+  side: "new",
+  body: "请检查。",
+} as const;
+
+it("查询或新建 Issue 成功且无诊断信息时允许空白输出，用户查询仍需 JSON", async () => {
+  for (const stdout of ["", "  \r\n", '{"discussions":[]}']) {
+    const cli = client({ ok: true, code: 0, stdout });
+    await expect(cli.threads("team/repo", 7)).resolves.toEqual([]);
+  }
+  const blank = client({ ok: true, code: 0 });
+  await expect(
+    blank.createReview("team/repo", 7, issue, "open"),
+  ).resolves.toBeUndefined();
+  await expect(blank.user()).rejects.toThrow("JSON");
+  await expect(client({}).threads("team/repo", 7)).rejects.toMatchObject({
+    kind: "unknown",
+  });
+  const expired = client({ ok: true, code: 0, stderr: "session expired" });
+  await expect(expired.threads("team/repo", 7)).rejects.toMatchObject({
+    kind: "auth",
+  });
+});
+
+it.each(["data", "result"])(
+  "新建 Issue 时即使退出码为零也要识别 %s 中的权限错误",
+  async (key) => {
+    const cli = client({
+      ok: true,
+      code: 0,
+      stdout: JSON.stringify({
+        [key]: { success: false, error: { code: 403 } },
+      }),
+    });
+    await expect(
+      cli.createReview("team/repo", 7, issue, "open"),
+    ).rejects.toMatchObject({ kind: "permission" });
+  },
+);
+
+it.each([
+  '{"code":403,"data":null}',
+  '{"data":{"error":{"code":403},"discussions":null}}',
+  '{"success":false,"message":"权限不足","items":null}',
+  '{"data":{"result":{"success":false,"error":{"code":403}}}}',
+])("讨论列表为空时仍报告权限问题 %s", async (stdout) => {
+  const cli = client({ ok: true, code: 0, stdout });
+  await expect(cli.threads("team/repo", 7)).rejects.toMatchObject({
+    kind: "permission",
+  });
+});
+
+it.each(["null", "{}", "[]", '{"data":{"items":null,"total":0}}'])(
+  "空响应 %s 伴随明确的权限错误时，查询和创建均失败",
+  async (stdout) => {
+    const cli = client({
+      ok: true,
+      code: 0,
+      stdout,
+      stderr: "HTTP 403 Forbidden",
+    });
+    await expect(cli.threads("team/repo", 7)).rejects.toMatchObject({
+      kind: "permission",
+    });
+    await expect(
+      cli.createReview("team/repo", 7, issue, "open"),
+    ).rejects.toMatchObject({ kind: "permission" });
+  },
+);
+
+it("创建时逐层检查响应状态，忽略 Issue 正文中的错误关键词", async () => {
+  const response = (result: unknown) =>
+    client({
+      ok: true,
+      code: 0,
+      stdout: JSON.stringify({ data: { result } }),
+    }).createReview("team/repo", 7, issue, "open");
+  await expect(
+    response({ success: false, error: { code: 403 } }),
+  ).rejects.toMatchObject({ kind: "permission" });
+  await expect(
+    response({ id: 7, body: "HTTP 403 Forbidden" }),
+  ).resolves.toBeUndefined();
+});
+
+it.each([
+  "not JSON",
+  '{"discussions":"bad"}',
+  '{"total":1,"discussions":null}',
+])("讨论列表格式异常时仍抛错 %s", async (stdout) => {
+  const cli = client({ ok: true, code: 0, stdout });
+  await expect(cli.threads("team/repo", 7)).rejects.toThrow(/JSON|列表格式/);
 });

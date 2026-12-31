@@ -70,7 +70,7 @@ html.theme-glass {
     }
   }
 
-  /* 浮层需要对下面的内容实时磨砂。常驻分区直接使用色带的磨砂视图。 */
+  /* 浮层需要对下面的内容实时磨砂。常驻分区直接使用壁纸的磨砂视图。 */
   html.theme-glass
     :is([data-glass-layer="chrome"], .composer-card):where(
       :not([data-workbench-shell] *)
@@ -135,7 +135,7 @@ html.theme-glass {
   }
 }
 
-/* 大面积的色带只随窗口尺寸变化，不在消息、代码行或拖动事件上重复采样。 */
+/* 大面积的壁纸只随窗口尺寸变化，不在消息、代码行或拖动事件上重复采样。 */
 @supports (backdrop-filter: blur(1px)) {
   @media (prefers-reduced-transparency: no-preference) and (forced-colors: none) {
     /* 保留普通模式的原有磨砂。在玻璃模式中由实际面板负责，不让整窗遮罩再采样一次。 */
@@ -149,6 +149,14 @@ html.theme-glass {
       .conversation-width-toggle {
         @apply backdrop-blur;
       }
+    }
+    html.theme-warm.theme-glass {
+      --color-base: var(--color-glass-canvas);
+      /* 象牙纸和面板明度接近，用内描边分开两侧栏和正文，不挤占布局。 */
+      --glass-frame:
+        inset 0 0 0 1px
+          color-mix(in srgb, var(--color-glass-ink) 16%, transparent),
+        inset 0 0 2px 1px var(--color-glass-light);
     }
     /* 弹窗和菜单通过 portal 挂到 body，独立窗口也使用同一组材质。 */
     html:is(.theme-glass, [data-glass-moving]) {
@@ -592,11 +600,11 @@ html.theme-glass {
       }
     }
 
-    /* 色带单独淡入淡出。普通模式下不加载色带，也不保留合成层。 */
+    /* 壁纸单独淡入淡出。普通模式下不加载壁纸，也不保留合成层。 */
     [data-workbench-shell] {
       position: relative;
       isolation: isolate;
-      /* 色带下始终是当前主题的底色，首尾帧不会短暂露出 body 的渐变。 */
+      /* 壁纸下始终是当前主题的底色，首尾帧不会短暂露出 body 的渐变。 */
       background-color: var(--color-base);
     }
     [data-workbench-shell]::before {
@@ -609,33 +617,8 @@ html.theme-glass {
     }
     html:is(.theme-glass, [data-glass-moving]) [data-workbench-shell] {
       /* 原图与磨砂视图共用窗口坐标。拖动分隔条时只改变可见区域。 */
-      --glass-art-position: center / 105% 105% no-repeat;
-      --glass-ambient:
-        radial-gradient(
-            ellipse 38% 74% at 96% 15%,
-            var(--color-glass-sky) 8%,
-            transparent
-          )
-          fixed,
-        radial-gradient(
-            ellipse 64% 71% at 64% 35%,
-            var(--color-base) 14%,
-            transparent 98%
-          )
-          fixed,
-        radial-gradient(
-            ellipse 42% 72% at 5% 23%,
-            var(--color-glass-sky),
-            transparent
-          )
-          fixed,
-        radial-gradient(
-            ellipse 50% 98% at 95% 95%,
-            var(--color-glass-blush),
-            transparent
-          )
-          fixed,
-        linear-gradient(var(--color-glass-canvas) 0 0);
+      --glass-art-position: center / 100% 100% no-repeat;
+      --glass-ambient: linear-gradient(var(--color-glass-canvas) 0 0);
       &::before {
         background:
           var(--glass-art) var(--glass-art-position),
@@ -828,16 +811,13 @@ html.theme-glass {
       .workspace-tabs :is(button, [role="tab"]) {
         border-radius: var(--radius-control);
       }
-      .workspace-tools {
+      .workspace-tools:not(:empty) {
         display: flex;
         gap: 2px;
         padding: 3px 4px;
         border-radius: var(--radius-panel);
         background: var(--glass-gloss), var(--color-glass-input);
         box-shadow: var(--glass-rim);
-      }
-      .workspace-tools:empty {
-        display: none;
       }
       .workspace-tools
         button:is([aria-pressed="true"], [aria-expanded="true"]) {
@@ -875,9 +855,6 @@ html.theme-glass {
           inset-block-start: calc(-1 * var(--glass-header-height));
           padding-block-start: calc(var(--glass-header-height) - 4px);
         }
-        & + div [data-panel-close] {
-          display: none;
-        }
       }
       .workspace-header
         + div:has(> [data-panel-slide], > [data-panel-width-motion]) {
@@ -900,40 +877,31 @@ html.theme-glass {
       [data-panel-frame="overlay"] > button {
         border-radius: var(--radius-composer) !important;
       }
+      /* 分隔条、标签宽度和关闭按钮由工作台统一管理。保留边框占位，避免改变可用宽度。 */
       .workspace-panel-body {
-        border: 0;
+        border-color: transparent;
         border-radius: inherit;
       }
       .workspace-tabs {
         --color-tab-selected: var(--glass-highlight);
-        padding-inline: 4px;
-        height: 2.75rem;
-        border: 0;
+        border-color: transparent;
       }
       .workspace-tabs [role="tab"][aria-selected="true"] {
         transition-property: box-shadow;
         color: var(--color-glass-accent);
-      }
-      .workspace-tabs [data-side-pane-tab-id="files"] {
-        flex: 0 0 5.75rem;
-      }
-      @media (hover: hover) {
-        .workspace-tabs [role="tab"]:not(:hover, :focus-within) > button {
-          opacity: 0;
-          pointer-events: none;
-        }
-        .workspace-tabs [role="tab"]:not(:hover, :focus-within) > span {
-          --tab-fade-offset: 0px;
-        }
       }
       [data-side-pane-content-slot]:not(
         [data-pane-kind="start"],
         [data-pane-kind="files"],
         [data-pane-kind="directory"]
       ) {
-        margin: 0 8px 8px;
+        margin-block-end: 8px;
         border-radius: var(--radius-popover);
-        /* 保留网页视口的边距，浏览器工具栏和空白页不再套第二层卡片。 */
+        /* 仅给原生网页矩形留出圆角安全距离，工具栏和其他面板按整栏宽度响应。 */
+        &[data-pane-kind="browser"]
+          [data-browser-viewport]:not([data-browser-empty]) {
+          margin-inline: 8px;
+        }
         &:not([data-pane-kind="browser"]) {
           background: var(--glass-chrome), var(--glass-card);
           box-shadow: var(--glass-rim);
@@ -1002,16 +970,12 @@ html.theme-glass {
           box-shadow: var(--glass-rim);
         }
       }
-      .file-manager {
-        position: relative;
-        container: file-manager / inline-size;
-      }
       .file-manager-tools {
         background: transparent;
         border-color: transparent;
       }
       .file-manager-preview {
-        margin: 0 8px 8px;
+        margin-block-end: 8px;
         height: auto;
         overflow: hidden;
         border-radius: var(--radius-popover);
@@ -1023,28 +987,6 @@ html.theme-glass {
       }
       .file-manager-search input {
         background: transparent;
-      }
-      @container file-manager (width < 640px) {
-        [data-tree-only] .file-manager-tools {
-          position: absolute;
-          inset: 4px 8px auto auto;
-          z-index: 1;
-        }
-        [data-tree-only] [data-file-manager-header],
-        [data-tree-only] .file-manager-preview,
-        [data-tree-only] .file-manager-split > [role="separator"] {
-          display: none;
-        }
-        [data-tree-only] .file-manager-split > div:first-child {
-          width: 100% !important;
-        }
-        [data-tree-only] > [role="alert"],
-        [data-tree-only] .file-manager-search {
-          padding-inline: 14px 5.5rem;
-        }
-        [data-tree-only] > [role="alert"] {
-          min-height: 3rem;
-        }
       }
     }
   }
@@ -1084,7 +1026,7 @@ html.theme-glass {
         background-color var(--glass-motion),
         border-radius var(--glass-motion);
     }
-    /* 渐变图像本身不能插值。只在切换期间将高光拆到背景层，与色带一起淡入淡出。 */
+    /* 渐变图像本身不能插值。只在切换期间将高光拆到背景层，与壁纸一起淡入淡出。 */
     [data-modal-layer="settings"] :is(.settings-group, .settings-navigation) {
       position: relative;
       isolation: isolate;

@@ -1,3 +1,4 @@
+import { UpdateCard } from "./UpdateCard.tsx";
 import { Disclosure } from "../../../shared/ui/Disclosure.tsx";
 import { TextLink } from "../../../shared/ui/TextLink.tsx";
 import {
@@ -337,7 +338,7 @@ export function UpdateSettings({
           label="空闲时自动安装"
           desc={
             snapshot.installed
-              ? "安装包准备好后，等会话、任务结束且文件已保存时自动重启升级"
+              ? "每天 00:00–09:30，更新准备好且会话、任务已结束、文件已保存时，自动重启并安装。"
               : "便携版请手动下载并替换"
           }
         >
@@ -515,7 +516,7 @@ export function UpdateSettings({
             snapshot.installed &&
             preferences.autoInstall && (
               <span className="ml-2 text-ui-caption text-ink-mute">
-                下载完成后将在空闲时自动安装
+                下载完成后将在 00:00–09:30 空闲时自动安装
               </span>
             )}
           {snapshot.ready ? (
@@ -591,7 +592,11 @@ export function UpdateController({
       </ModalShell>
     );
   }
-  if (!open || !snapshot?.ready) return null;
+  if (
+    !snapshot?.ready ||
+    (!open && (!snapshot.installed || snapshot.phase !== "ready"))
+  )
+    return null;
   const ready = snapshot.ready;
   const dismiss = () => {
     if (installing) return;
@@ -610,6 +615,7 @@ export function UpdateController({
       }
       return;
     }
+    updates.setDialog(true);
     const currentWork = workbench.getExitWork("update");
     const force = currentWork.length > 0;
     if (currentWork.some((work) => !exitWork.includes(work))) {
@@ -632,6 +638,73 @@ export function UpdateController({
     }
   };
   const ConfirmButton = confirmBusy ? DangerButton : "button";
+  const feedback = (
+    <>
+      {confirmBusy ? (
+        <div className="mb-4 space-y-1 text-ui-sm text-warn-ink" role="status">
+          {exitWork.map((work) => (
+            <p key={work}>{work}</p>
+          ))}
+        </div>
+      ) : null}
+      {error ? (
+        <p role="alert" className="mb-3 text-sm text-danger-ink">
+          {error}
+        </p>
+      ) : null}
+      {error ? (
+        <TextLink
+          type="button"
+          className="mb-3"
+          onClick={() => {
+            void updates.openFolder();
+          }}
+        >
+          打开安装包位置
+        </TextLink>
+      ) : null}
+    </>
+  );
+  const actions = (
+    <>
+      <ConfirmButton
+        type="button"
+        disabled={installing}
+        className={`${confirmBusy ? "" : "update-restart " + btnPrimary} px-3 py-1.5 text-sm whitespace-nowrap`}
+        onClick={() => {
+          void install().catch((e: unknown) => setError(String(e)));
+        }}
+      >
+        {installing
+          ? "正在准备安装…"
+          : !snapshot.installed
+            ? "打开下载页面"
+            : confirmBusy
+              ? "确认更新"
+              : "立即重启"}
+      </ConfirmButton>
+    </>
+  );
+  // 设置本身是模态层，沿用原有二级弹窗以保留焦点和键盘操作。
+  if (
+    snapshot.installed &&
+    !(open && document.querySelector('[data-modal-layer="settings"]'))
+  ) {
+    return (
+      <UpdateCard
+        manual={open}
+        autoInstall={snapshot.preferences.autoInstall}
+        key={ready.version}
+        release={ready}
+        currentVersion={snapshot.currentVersion}
+        openExternal={updates.openExternal}
+        dismiss={dismiss}
+        installing={installing}
+        actions={actions}
+        feedback={feedback}
+      />
+    );
+  }
   return (
     <ModalShell label="Desktop 更新" onDismiss={dismiss}>
       <section className="p-6">
@@ -655,32 +728,7 @@ export function UpdateController({
         {!snapshot.installed ? (
           <p className="mb-4 text-sm">便携版请下载新版后手动替换。</p>
         ) : null}
-        {confirmBusy ? (
-          <div
-            className="mb-4 space-y-1 text-ui-sm text-warn-ink"
-            role="status"
-          >
-            {exitWork.map((work) => (
-              <p key={work}>{work}</p>
-            ))}
-          </div>
-        ) : null}
-        {error ? (
-          <p role="alert" className="mb-3 text-sm text-danger-ink">
-            {error}
-          </p>
-        ) : null}
-        {error ? (
-          <TextLink
-            type="button"
-            className="mb-3"
-            onClick={() => {
-              void updates.openFolder();
-            }}
-          >
-            打开安装包位置
-          </TextLink>
-        ) : null}
+        {feedback}
         <div className="mt-4 flex flex-wrap items-center justify-end gap-2">
           <ActionButton
             tone="secondary"
@@ -689,24 +737,9 @@ export function UpdateController({
             className="px-3 py-1.5 text-sm whitespace-nowrap"
             onClick={dismiss}
           >
-            稍后
+            {snapshot.installed ? "稍后更新" : "稍后"}
           </ActionButton>
-          <ConfirmButton
-            type="button"
-            disabled={installing}
-            className={`${confirmBusy ? "" : btnPrimary} px-3 py-1.5 text-sm whitespace-nowrap`}
-            onClick={() => {
-              void install().catch((e: unknown) => setError(String(e)));
-            }}
-          >
-            {installing
-              ? "正在准备安装…"
-              : !snapshot.installed
-                ? "打开下载页面"
-                : confirmBusy
-                  ? "确认更新"
-                  : "重启更新"}
-          </ConfirmButton>
+          {actions}
         </div>
       </section>
     </ModalShell>

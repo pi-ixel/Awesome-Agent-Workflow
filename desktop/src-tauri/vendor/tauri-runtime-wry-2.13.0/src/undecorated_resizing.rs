@@ -88,6 +88,41 @@ mod windows {
   use windows::Win32::{Graphics::Gdi::*, UI::Shell::DefSubclassProc};
   use windows::core::*;
 
+  // tao 0.38 在投递前锁定拖动，只有 WM_EXITSIZEMOVE 才会解锁。
+  // 快速松手时系统可能根本没进入移动循环。和原生边框一样直接投递，
+  // 由 Windows 管理本次拖动，不让后续请求依赖上一轮结束消息。
+  pub(crate) fn start_drag(hwnd: isize, direction: Option<tauri_runtime::ResizeDirection>) {
+    use tauri_runtime::ResizeDirection::*;
+    use windows::Win32::UI::Input::KeyboardAndMouse::ReleaseCapture;
+
+    let hit = match direction {
+      None => HTCAPTION,
+      Some(North) => HTTOP,
+      Some(South) => HTBOTTOM,
+      Some(East) => HTRIGHT,
+      Some(West) => HTLEFT,
+      Some(NorthWest) => HTTOPLEFT,
+      Some(NorthEast) => HTTOPRIGHT,
+      Some(SouthWest) => HTBOTTOMLEFT,
+      Some(SouthEast) => HTBOTTOMRIGHT,
+    };
+    // Wry 在窗口所属线程处理请求。lParam 按值携带两个有符号屏幕坐标。
+    unsafe {
+      let mut pos = POINT::default();
+      if GetCursorPos(&mut pos).is_err() {
+        return;
+      }
+      let coords = (pos.x as u16 as u32) | ((pos.y as u32) << 16);
+      let _ = ReleaseCapture();
+      let _ = PostMessageW(
+        Some(HWND(hwnd as _)),
+        WM_NCLBUTTONDOWN,
+        WPARAM(hit as _),
+        LPARAM(coords as _),
+      );
+    }
+  }
+
   impl HitTestResult {
     fn to_win32(self) -> i32 {
       match self {
@@ -375,16 +410,11 @@ mod windows {
           };
 
           if res != HitTestResult::NoWhere {
-            let points = POINTS {
-              x: cx as i16,
-              y: cy as i16,
-            };
-
             let _ = PostMessageW(
               Some(parent),
               WM_NCLBUTTONDOWN,
               WPARAM(res.to_win32() as _),
-              LPARAM(&points as *const _ as _),
+              lparam,
             );
           }
 

@@ -1,4 +1,8 @@
 import { describeUnknownError } from "../../../../shared/errors.ts";
+import {
+  PanelLocationContext,
+  type PanelLocation,
+} from "../../../../shared/ui/panelLocation.ts";
 import { ActionButton } from "../../../../shared/ui/controls.tsx";
 import { useRightPanelValue, readRightPanel, readWorkbenchUi, useWorkbenchLayout } from "../bindings/layoutView.ts";
 import {
@@ -80,6 +84,9 @@ export function PanelWorkspace({
   );
   const panel = useRightPanelValue((state) =>
     project ? (state.projects[pathKey(project)] ?? emptyPanel) : emptyPanel,
+  );
+  const panelScope = useRightPanelValue((state) =>
+    project ? state.scopes[pathKey(project)]?.visit : undefined,
   );
   // 模型 a 完整视图：surface=side-pane 时会话列隐藏、右栏 flex-1 占满
   // 内容区（对话收成浮窗输入条，由 ContentArea 外层渲染）——不用 fixed，
@@ -286,7 +293,7 @@ export function PanelWorkspace({
                 style={{ width: widthMotion && !open && !overlay ? panelWidth : "100%" }}
               >
                 <ScopedErrorBoundary scope="项目工具栏" resetKey={project}>
-                  <ProjectPanel key={pathKey(project)} project={project} visible={visible} />
+                  <ProjectPanel key={panelScope || pathKey(project)} project={project} visible={visible} />
                 </ScopedErrorBoundary>
               </div>
             </div>
@@ -294,6 +301,42 @@ export function PanelWorkspace({
         )}
       </RightPanelSlotContext.Provider>
     </div>
+  );
+}
+
+function TabLocation({
+  project,
+  id,
+  children,
+}: {
+  project: string;
+  id?: string;
+  children: ReactNode;
+}) {
+  const layout = useWorkbenchLayout();
+  const key = pathKey(project);
+  const location = useMemo<PanelLocation | undefined>(() => {
+    if (!id || !layout) return undefined;
+    const scope = layout.panels.getState().scopes[key];
+    const slot = (name: string, tab: string) =>
+      "tab/" + JSON.stringify([tab, name]);
+    return {
+      read: (name, tab = id) =>
+        layout.panels.getState().projects[key]?.toolViews?.[slot(name, tab)],
+      save(name, value, tab = id) {
+        const current = layout.panels.getState();
+        current.setToolView(project, slot(name, tab), value, {
+          scope: scope?.key ?? "",
+          visit: scope?.visit,
+          tab,
+        });
+      },
+    };
+  }, [layout, key, project, id]);
+  return (
+    <PanelLocationContext.Provider value={location}>
+      {children}
+    </PanelLocationContext.Provider>
   );
 }
 
@@ -308,6 +351,7 @@ function ProjectPanel({
     (state) => state.projects[pathKey(project)] ?? emptyPanel,
   );
   const setSlot = useRightPanelSlotSetter();
+  const layout = useWorkbenchLayout();
   const openWorkbenchPath = useWorkbenchPathOpener();
   const [error, setError] = useState<string | null>(null);
   const request = useRef(0);
@@ -338,7 +382,13 @@ function ProjectPanel({
   // 恢复历史布局时只加载前台页签，访问后才保留，关闭即释放。
   const [visited, setVisited] = useState<readonly string[]>([]);
   const retainedIds = visited.filter(id => panel.tabs.some(item => item.kind===id))
-  if(visible && activeTab && !retainedIds.includes(activeTab.kind))retainedIds.push(activeTab.kind)
+  if (
+    visible &&
+    panel.fullView?.surface !== "conversation" &&
+    activeTab &&
+    !retainedIds.includes(activeTab.kind)
+  )
+    retainedIds.push(activeTab.kind);
   if(retainedIds.length!==visited.length||retainedIds.some((id,i)=>id!==visited[i]))setVisited(retainedIds)
   const activeView = panels.find(({ id }) => id === activeTab?.kind);
   // 完整视图对话面：中央 SessionView 由 FullViewHost fixed 铺满 slot，
@@ -360,26 +410,55 @@ function ProjectPanel({
         className="relative min-h-0 flex-1 overflow-hidden"
       >
         {!conversationFill && !activeView && (
-          <NewTabPane project={project} />
+          activeTab && activeTab.kind !== "new-tab" ? (
+            <div className="flex flex-wrap items-center gap-2 p-3 text-ui-sm text-ink-soft">
+              <span role="status">工具暂时不可用，已保留原标签。</span>
+              <ActionButton
+                tone="secondary"
+                size="compact"
+                onClick={() => readRightPanel(layout).activate(project, activeTab.id)}
+              >
+                重试
+              </ActionButton>
+              <ActionButton
+                tone="ghost"
+                size="compact"
+                onClick={() => readRightPanel(layout).closeTab(project, activeTab.id)}
+              >
+                关闭
+              </ActionButton>
+            </div>
+          ) : <NewTabPane project={project} />
         )}
         {panels.map((panel) => {
           const active =
             visible && !conversationFill && activeView === panel;
           // 页签存在期间保留视图，关闭时释放，不让后台插件误读其他页签的数据。
-          const retained = panel.keepMounted === "while-open";
-          const tab = retained ? panelState.tabs.find((item) => item.kind === panel.id) : activeTab;
-          if (!active && (!panel.keepMounted || (retained && (!tab || !retainedIds.includes(panel.id))))) return null;
+          const tab = active
+            ? activeTab
+            : panelState.tabs.find((item) => item.kind === panel.id);
+          if (
+            !active &&
+            (!panel.keepMounted || !tab || !retainedIds.includes(panel.id))
+          )
+            return null;
           const key =
             panel.key?.({ project, tab }) ??
             (panel.keepMounted ? "" : (activeTab?.id ?? ""));
           return (
-            <div key={`${panel.id}:${key}`} hidden={!active} className="absolute inset-0">
-              <panel.View
-                project={project}
-                tab={tab}
-                visible={active}
-                openPath={openPath}
-              />
+            <div
+              key={`${panel.id}:${key}`}
+              hidden={!active}
+              className="absolute inset-0"
+            >
+              <TabLocation project={project} id={tab?.id}>
+                <panel.View
+                  project={project}
+                  tab={tab}
+                  visible={active}
+                  openPath={openPath}
+                />
+              </TabLocation>
             </div>
           );
         })}

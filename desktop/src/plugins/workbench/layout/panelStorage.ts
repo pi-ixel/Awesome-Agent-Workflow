@@ -140,9 +140,14 @@ export function persistPanels(
   storage: HostStorage,
   projects: Record<string, ProjectPanel>,
   compatibility: readonly PanelLayoutCompatibility[],
+  target = storageKey,
 ): void {
   try {
-    const flatKinds = new Map(compatibility.flatMap(({ tabs }) => tabs.map(tab=>[tab.kind,tab] as const)));
+    const flatKinds = new Map(
+      compatibility.flatMap(({ tabs }) =>
+        tabs.map((tab) => [tab.kind, tab] as const),
+      ),
+    );
     // 最近关闭和新建占位只在当前进程有效。
     const serialized = Object.fromEntries(
       Object.entries(projects).map(([key, panel]) => [
@@ -154,14 +159,19 @@ export function persistPanels(
             .filter((tab) => tab.kind !== "new-tab")
             .map(({ data, id, kind, openedAt }) =>
               flatKinds.has(kind)
-                ? { ...persistentFields(data,flatKinds.get(kind)), id, kind, openedAt }
+                ? {
+                    ...persistentFields(data, flatKinds.get(kind)),
+                    id,
+                    kind,
+                    openedAt,
+                  }
                 : { id, kind, openedAt, data },
             ),
         },
       ]),
     );
     storage.setItem(
-      storageKey,
+      target,
       JSON.stringify({ version: 1, projects: serialized }),
     );
   } catch {

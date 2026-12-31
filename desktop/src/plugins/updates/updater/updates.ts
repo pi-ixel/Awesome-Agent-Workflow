@@ -10,6 +10,15 @@ import { createLogger } from "../../../shared/logging/logger.ts";
 import { createSnapshotView } from "../../../shared/state/readonlySnapshot.ts";
 import { withDeadline } from "../../../shared/asyncDeadline.ts";
 
+export function inAutoInstallWindow(now = new Date()): boolean {
+  return now.getHours() * 60 + now.getMinutes() < 9 * 60 + 30;
+}
+
+// 按本地整分钟重新判断，避免白天频繁轮询或跨时区后沿用旧边界。
+export function untilNextMinute(now = new Date()): number {
+  return 60000 - now.getSeconds() * 1000 - now.getMilliseconds();
+}
+
 export function createUpdates(
   host: UpdatesHost,
   openExternal: UpdatesService["openExternal"],
@@ -136,6 +145,12 @@ export function createUpdates(
       }
       try {
         if (storage.getItem(key) === version) return;
+        if (!inAutoInstallWindow()) {
+          stopListening?.();
+          stopListening = undefined;
+          waiting = setTimeout(changed, untilNextMinute());
+          return;
+        }
         // 后台连接等原生状态并不都发布前端事件，只在等待安装时兜底复查。
         waiting = setTimeout(changed, 250);
         stopListening ??= exit.subscribeExitWork?.(changed);

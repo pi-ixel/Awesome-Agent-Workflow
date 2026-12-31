@@ -166,8 +166,12 @@ fn prepare(mut args: Vec<String>) -> Result<Vec<String>, String> {
         }
     }
 
-    // 每种查询只接收对应的只读选项，不转发额外的位置参数。
+    // 查询只接收对应的只读选项。唯一的写操作要求显式站点和完整的行级位置。
     let options: &[&str] = match (parts.next(), parts.next()) {
+        (Some("review"), Some("create")) if args[0] == "-H" => {
+            issue::validate(parts.by_ref())?;
+            &[]
+        }
         (Some("user"), Some("view")) => &[],
         (Some("project"), Some("view")) => {
             if !parts
@@ -227,11 +231,17 @@ fn prepare(mut args: Vec<String>) -> Result<Vec<String>, String> {
 }
 
 mod install;
+mod issue;
 
 // 读请求和安装探测共用同一个启动器，Windows 批处理参数只在此处转义。
 fn program_command(program: &str, args: &[String]) -> Result<Command, String> {
     #[cfg(windows)]
     {
+        if issue::is_create(args)
+            && let Some(cmd) = issue::npm_command(program, args)?
+        {
+            return Ok(cmd);
+        }
         let (program, args, tail) =
             crate::acp_process::windows_program_args(program, args.to_vec())?;
         let mut cmd = Command::new(program);
@@ -253,23 +263,24 @@ fn program_command(program: &str, args: &[String]) -> Result<Command, String> {
 fn command(mock: bool, cache: Option<&Path>, args: &[String]) -> Result<Command, String> {
     if mock {
         #[cfg(windows)]
-        return program_command(
-            concat!(
-                env!("CARGO_MANIFEST_DIR"),
-                r"\..\scripts\codehub-mock\codehub-cli.cmd"
-            ),
-            args,
-        );
-        #[cfg(not(windows))]
-        {
-            let mut cmd = Command::new("node");
-            cmd.arg(concat!(
-                env!("CARGO_MANIFEST_DIR"),
-                "/../scripts/codehub-mock/cli.mjs"
-            ))
-            .args(args);
-            return Ok(cmd);
+        if !issue::is_create(args) {
+            return program_command(
+                concat!(
+                    env!("CARGO_MANIFEST_DIR"),
+                    r"\..\scripts\codehub-mock\codehub-cli.cmd"
+                ),
+                args,
+            );
         }
+        let mut cmd = Command::new("node");
+        #[cfg(windows)]
+        cmd.creation_flags(0x08000000);
+        cmd.arg(concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/../scripts/codehub-mock/cli.mjs"
+        ))
+        .args(args);
+        return Ok(cmd);
     }
     install::query(cache, args)
 }
@@ -376,11 +387,15 @@ async fn execute(
 #[tauri::command]
 pub async fn codehub_run(
     app: tauri::AppHandle,
+    webview: tauri::Webview,
     args: Vec<String>,
     cwd: Option<String>,
     timeout_ms: Option<u64>,
 ) -> Result<CodehubRunResult, String> {
     let args = prepare(args)?;
+    if issue::is_create(&args) && (webview.label() != "main" || cwd.is_some()) {
+        return Err("只能从主工作台提交 Issue，且不能指定工作目录。".into());
+    }
     let cmd = command(is_mock(), cli_cache(&app).as_deref(), &args)?;
     Ok(execute(
         cmd,
@@ -490,7 +505,7 @@ mod tests {
     }
 
     #[test]
-    fn codehub_rejects_review_writes_before_spawn() {
+    fn codehub_rejects_incomplete_or_unsupported_review_writes_before_spawn() {
         for action in ["create", "reply", "resolve", "unresolve"] {
             let write = args(&["-H", "open", "review", action, "1832", "-p", "cloud/sdk"]);
             assert!(prepare(write).is_err(), "意外放行了 {action}");
@@ -561,6 +576,41 @@ mod tests {
         let result = execute(cmd, None, Some(dir), 10000).await;
         assert!(result.ok, "{}", result.stderr);
         serde_json::from_str(&result.stdout).unwrap()
+    }
+
+    #[tokio::test]
+    async fn codehub_mock_preserves_issue_body_and_old_position() {
+        let temp = tempfile::tempdir().unwrap();
+        let body = "- 检查 \"超时\"\r\n- 95% ! & | < > ^\n第二行";
+        let target = ["1832", "-p", "cloud/sdk"];
+        let write = [
+            &["-H", "open", "review", "create"][..],
+            &target,
+            &[
+                "--body",
+                body,
+                "--path",
+                "docs/guide.md",
+                "--line",
+                "1",
+                "--side",
+                "old",
+            ],
+        ]
+        .concat();
+        mock(temp.path(), &write).await;
+        let read = [
+            &["-H", "open", "review", "list"][..],
+            &target,
+            &["--source", "all", "--limit", "100"],
+        ]
+        .concat();
+        let result = mock(temp.path(), &read).await;
+        let thread = &result["discussions"][1];
+        assert_eq!(thread["path"], "docs/guide.md");
+        assert_eq!(thread["side"], "old");
+        assert_eq!(thread["line"], 1);
+        assert_eq!(thread["notes"][0]["body"], body);
     }
 
     #[tokio::test]

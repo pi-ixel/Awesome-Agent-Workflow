@@ -120,6 +120,7 @@ it("专用渲染库和 Canvas 由已接入公共外观设置的实现持有", ()
     "plugins/documents/ui/WindowPreview.tsx",
     "plugins/documents/ui/assistancePopups.ts",
     "plugins/documents/ui/editorAssistance.ts",
+    "plugins/documents/ui/editorLocation.ts",
     "plugins/documents/ui/file-tree/FileTreeRow.tsx",
     "plugins/documents/ui/javaDefinition.ts",
     "plugins/documents/ui/javaDocs.ts",

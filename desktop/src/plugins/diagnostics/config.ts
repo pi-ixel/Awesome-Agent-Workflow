@@ -2,7 +2,7 @@ import { LogSink } from "./capture/logSink.ts";
 
 /** Create before installing Host so early IPC records are available to capture. */
 export function createDiagnosticsLogSink() {
-  return new LogSink(undefined, "debug");
+  return new LogSink(undefined, "info");
 }
 
 export interface DiagnosticsCapture {

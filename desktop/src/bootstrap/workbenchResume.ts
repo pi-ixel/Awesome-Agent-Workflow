@@ -259,6 +259,10 @@ export function bindWorkbenchResume(
     restoring = isCurrent;
     if (matchingSession && agents.selectedId !== matchingSession.agentId)
       applyNavigation(() => agents.select(matchingSession.agentId));
+    workbench.panels.getState().selectScope(path, {
+      agent: matchingSession?.agentId ?? agents.selectedId,
+      session: matchingSession?.sessionId ?? null,
+    });
     void project.sessions
       .openSession(
         path,

@@ -225,6 +225,19 @@ describe("自动归档候选判定（selectAutoArchiveCandidates）", () => {
     };
   }
 
+  it("自动归档跳过仍有未保存内容的会话，不影响其他项目", () => {
+    expect(
+      selectAutoArchiveCandidates({
+        sessionsByPath: sessionsByPath(),
+        archivedKeys: new Set(),
+        pinnedKeys: [],
+        busySessionIds: new Set(),
+        cutoff,
+        hasUnsaved: (path, id) => path === PATH_A && id === "stale",
+      }),
+    ).toEqual([{ workspacePath: PATH_B, sessionId: "old-b" }]);
+  });
+
   it("超过阈值的闲置会话成为候选；新会话与未过期的跳过", () => {
     const candidates = selectAutoArchiveCandidates({
       sessionsByPath: sessionsByPath(),

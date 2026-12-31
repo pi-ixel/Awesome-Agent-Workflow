@@ -162,6 +162,7 @@ export interface ProjectSessionDependencies {
   >;
   readonly loggerFactory?: LoggerFactory;
   readonly navigation: {
+    promoteDraft?(path: string, agent: string, session: string): void;
     getState(): Pick<WorkbenchUiState, "viewId" | "contextPath" | "openView">;
   };
 }
@@ -2120,14 +2121,20 @@ export function createSessionCoordinator({
             candidate.agentKey === selectedAgentKey() &&
             !closing &&
             !switchingAgent,
-          (sessionId) =>
+          (sessionId) => {
+            navigation.promoteDraft?.(
+              workspacePath,
+              candidate.adapter.id,
+              sessionId,
+            );
             backfillSessionList(
               viewStore,
               listed,
               sessionId,
               candidate,
               (r) => r === candidate,
-            ),
+            );
+          },
         );
         if (createFromDraft) {
           if (!mayFocus()) {
@@ -2161,6 +2168,12 @@ export function createSessionCoordinator({
           ),
       });
       if (binding) await binding;
+      if (createFromDraft && !restoredHistoric)
+        navigation.promoteDraft?.(
+          workspacePath,
+          candidate.adapter.id,
+          restoredId,
+        );
       if (restoredHistoric && indexes.forks.parent({ workspacePath, agentKey, sessionId: restoredId })) {
         await indexes.forks.opened({ workspacePath, agentKey, sessionId: restoredId });
         directory.refreshVisibility();

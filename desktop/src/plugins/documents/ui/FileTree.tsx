@@ -11,6 +11,10 @@ import { webviewStorage } from "../../host/service.ts";
 import type { ProjectWorkspace } from "../../project/service.ts";
 import { ColumnResizer } from "../../../shared/ui/controls/ColumnResizer.tsx";
 import { useStore } from "zustand";
+import {
+  usePanelLocation,
+  usePanelScroll,
+} from "../../../shared/ui/panelLocation.ts";
 import type { DocumentsService } from "../service.ts";
 /**
  * 右栏「文件」分段主树（ZCode WorkspaceFileTree + FileManagerPane 的 desktop 移植）：
@@ -32,6 +36,7 @@ import type { DocumentsService } from "../service.ts";
 import {
   useCallback,
   useEffect,
+  useEffectEvent,
   useLayoutEffect,
   useMemo,
   useRef,
@@ -176,7 +181,7 @@ export function FileTree({
   navigate?: (
     path: string,
     line: number | undefined,
-    preview: ((path: string, line?: number) => void) | undefined,
+    preview: (path: string, line?: number) => void,
     anchor?: HTMLElement,
   ) => Promise<boolean>;
   revealDirectory?: { readonly data?: Readonly<Record<string, unknown>> };
@@ -195,7 +200,6 @@ export function FileTree({
   const listRef = useRef<HTMLDivElement | null>(null);
   const pendingRevealKeyRef = useRef<string | null>(null);
   const pendingStickyFocus = useRef<string | null>(null);
-  const [selectedKey, setSelectedKey] = useState<string | null>(null);
   const [preview, setPreview] = useState<{
     path: string;
     line?: number;
@@ -213,11 +217,6 @@ export function FileTree({
   const splitRowRef = useRef<HTMLDivElement | null>(null);
   const treeColRef = useRef<HTMLDivElement | null>(null);
   const previewColRef = useRef<HTMLDivElement | null>(null);
-  // 紧凑布局收起空预览列。只在导航时读一次，拖动分栏不触发 React 更新。
-  const hasPreviewColumn = useCallback(() => {
-    const column = previewColRef.current;
-    return !column || getComputedStyle(column).display !== "none";
-  }, []);
   const particleCanvasRef = useRef<HTMLCanvasElement | null>(null);
   const treeVisible = split.visible;
   useSearchSurface(documents, ownerProject, treeVisible || preview ? contextTab : undefined);
@@ -254,13 +253,72 @@ export function FileTree({
   }, [external, root, watchActivity]);
 
   const rootKey = tree.rootKey;
+  const location = usePanelLocation();
+  const [selectedKey, setSelectedKey] = useState<string | null>(
+    () => location?.read("selected/" + rootKey) ?? null,
+  );
+  useEffect(() => {
+    if (selectedKey) location?.save("selected/" + rootKey, selectedKey);
+  }, [selectedKey, location, rootKey]);
+  usePanelScroll(scrollRef, "scroll/" + rootKey, tree.rootLoaded);
+  const lastPreview = useMemo(
+    () => location?.read("preview/" + rootKey),
+    [location, rootKey],
+  );
+  const savedTree = useMemo(() => {
+    try {
+      const value: unknown = JSON.parse(
+        location?.read("expanded/" + rootKey) ?? "null",
+      );
+      if (Array.isArray(value))
+        return new Set(
+          value.filter((key): key is string => typeof key === "string"),
+        );
+    } catch {
+      /* 仅忽略损坏的目录状态。 */
+    }
+    return undefined;
+  }, [location, rootKey]);
+  const pendingDirectories = useRef(new Set<string>());
+  useEffect(() => {
+    pendingDirectories.current = new Set(savedTree);
+    if (savedTree) setExpandedKeys(() => savedTree);
+  }, [savedTree, setExpandedKeys]);
+  useEffect(() => {
+    if (!location || !tree.rootLoaded) return;
+    if (pendingDirectories.current.size) {
+      for (const row of tree.rows) {
+        if (
+          row.type === "directory" &&
+          row.expanded &&
+          pendingDirectories.current.delete(row.key)
+        )
+          void loadDirectory(row.path, getChildDepth(rootKey, row.key));
+      }
+    }
+    location.save(
+      "expanded/" + rootKey,
+      JSON.stringify([...tree.expandedKeys]),
+    );
+  }, [
+    location,
+    tree.rootLoaded,
+    tree.rows,
+    tree.expandedKeys,
+    rootKey,
+    loadDirectory,
+  ]);
+  useEffect(() => {
+    if (preview && insidePath(root, preview.path))
+      location?.save("preview/" + rootKey, preview.path);
+  }, [location, preview, root, rootKey]);
   // 换根时在渲染期直接调整本地状态（React 官方推荐的 prop 变化复位模式）：
   // 组件常被外部 key 重挂，这里兜底 prop 换根。
   const [lastRootKey, setLastRootKey] = useState(rootKey);
   const annotationRequest = useStore(documents.annotationNavigation);
   if (lastRootKey !== rootKey) {
     setLastRootKey(rootKey);
-    setSelectedKey(null);
+    setSelectedKey(location?.read("selected/" + rootKey) ?? null);
     setPreview(null);
     setFileSearchQuery("");
     setChangedOnly(false);
@@ -313,23 +371,27 @@ export function FileTree({
 
   const navigation =
     annotationRequest &&
-    pathKey(annotationRequest.annotation.project) === rootKey
+    pathKey(annotationRequest.annotation.project) === pathKey(ownerProject) &&
+    insidePath(root, annotationRequest.annotation.path)
       ? annotationRequest
       : null;
-  const activePreviewPath = navigation?.annotation.path ?? latestFileTabPath ?? null;
+  const activePreviewPath =
+    navigation?.annotation.path ?? lastPreview ?? latestFileTabPath ?? null;
   const navigationLine = navigation?.annotation.source
     ? navigation.annotation.startLine
     : undefined;
   const navigationNonce = navigation?.nonce;
+  const hasPreview = useEffectEvent(() => preview !== null);
   useEffect(() => {
+    // 旧记录只用于首次恢复，批注高亮结束后不能把已打开的文件换回去。
+    if (navigationNonce === undefined && hasPreview()) return;
     if (!activePreviewPath || !insidePath(root, activePreviewPath)) return;
+    setPreview({ path: activePreviewPath, line: navigationLine });
+    if (lastPreview && !navigationNonce && savedTree) return;
     let disposed = false;
     const ancestorDirectories = getAncestorDirectories(root, activePreviewPath);
     pendingRevealKeyRef.current = pathKey(activePreviewPath);
     setSelectedKey(pathKey(activePreviewPath));
-    // store 里最近的文件页签同时恢复并列预览内容（分栏切换回来不丢预览）。
-    if (navigationNonce !== undefined || hasPreviewColumn())
-      setPreview({ path: activePreviewPath, line: navigationLine });
     setExpandedKeys((current) => {
       const next = new Set(current);
       for (const directory of ancestorDirectories) next.add(directory.key);
@@ -346,7 +408,8 @@ export function FileTree({
     };
   }, [
     activePreviewPath,
-    hasPreviewColumn,
+    lastPreview,
+    savedTree,
     navigationLine,
     navigationNonce,
     loadDirectory,
@@ -581,9 +644,9 @@ export function FileTree({
 
   const navigateFile = useCallback((path: string, line?: number, anchor?: HTMLElement) => {
     if (!navigate) return openPreviewPath(path, line);
-    void navigate(path, line, hasPreviewColumn() ? openPreviewPath : undefined, anchor).catch((cause: unknown) =>
+    void navigate(path, line, openPreviewPath, anchor).catch((cause: unknown) =>
       notify?.({ message: describeUnknownError(cause), variant: "danger" }));
-  }, [hasPreviewColumn, navigate, notify, openPreviewPath]);
+  }, [navigate, notify, openPreviewPath]);
 
   const openPrimary = useCallback((row: FileTreeRow, anchor: HTMLElement) => {
     if (row.type === "directory") directoryAction(row);
@@ -798,10 +861,7 @@ export function FileTree({
   );
 
   return (
-    <section
-      className="file-manager flex h-full min-h-0 flex-col text-ink"
-      data-tree-only={(treeVisible && !preview && !!navigate) || undefined}
-    >
+    <section className="file-manager flex h-full min-h-0 flex-col text-ink">
       {/* 文件标题通过 portal 复用这一行，目录显隐按钮靠目录一侧。 */}
       <div className="file-manager-tools flex h-10 shrink-0 items-center border-b border-line bg-surface/30">
         {!treeOnRight && treeToggle}
@@ -836,7 +896,7 @@ export function FileTree({
       ) : null}
       <div
         ref={splitRowRef}
-        className={`file-manager-split @container relative isolate flex min-h-0 flex-1 ${treeOnRight ? "flex-row-reverse" : "flex-row"}`}
+        className={`@container relative isolate flex min-h-0 flex-1 ${treeOnRight ? "flex-row-reverse" : "flex-row"}`}
       >
         <>
           <CollapsibleTreePane

@@ -11,6 +11,7 @@
 import { RunManager } from "./RunManager.tsx";
 import { describeError, serviceExitText, type ErrorText } from "../status/errorText.ts";
 import { useEffect, useRef, useState } from "react";
+import { usePanelLocation } from "../../../shared/ui/panelLocation.ts";
 import type { RunManagerFilters, RunSummary, WorkflowPanelRequest, WorkflowService } from "../types.ts";
 import { RunView } from "./RunView.tsx";
 import "./workflowPanel.css";
@@ -28,11 +29,19 @@ function routeOfPanelRequest(request: WorkflowPanelRequest): { route: Route; fil
   return { route: { kind: "run", runId: request.runId }, filters: request.returnFilters };
 }
 
-function initialRoute(service: WorkflowService, project?: string): { route: Route; filters?: RunManagerFilters } {
+function initialRoute(
+  service: WorkflowService,
+  project?: string,
+  previous?: string,
+): { route: Route; filters?: RunManagerFilters } {
   const focused = service.takeFocusRun();
   if (focused !== "") return { route: { kind: "run", runId: focused } };
   const request = service.takePanelRequest(project);
   if (request) return routeOfPanelRequest(request);
+  if (previous !== undefined)
+    return {
+      route: previous ? { kind: "run", runId: previous } : { kind: "runs" },
+    };
   return { route: landingRoute(service.runs()) };
 }
 
@@ -57,9 +66,17 @@ export function WorkflowPanel({ service, project, onOpenSession, onOpenProjectRu
   /** 再次运行：新开一个会话，输入框里放好这个起点和上次的需求（ADR 039）。 */
   onRunAgain?: (runId: string) => void;
 }) {
-  const [initial] = useState(() => initialRoute(service, project));
+  const location = usePanelLocation();
+  const [previous] = useState(() => location?.read("run"));
+  const [initial] = useState(() => initialRoute(service, project, previous));
   // touched：用户自己点过导航后，刷新回来的列表不再改去处。
-  const [{ route }, setNav] = useState<{ route: Route; touched: boolean }>({ route: initial.route, touched: false });
+  const [{ route }, setNav] = useState<{ route: Route; touched: boolean }>({
+    route: initial.route,
+    touched: previous !== undefined,
+  });
+  useEffect(() => {
+    location?.save("run", route.kind === "run" ? route.runId : "");
+  }, [location, route]);
   const setRoute = (next: Route) => setNav((current) => ({ ...current, route: next }));
   const [runFilters, setRunFilters] = useState(initial.filters ?? DEFAULT_RUN_FILTERS);
   const [error, setError] = useState<ErrorText | null>(null);

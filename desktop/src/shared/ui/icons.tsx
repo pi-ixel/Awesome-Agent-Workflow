@@ -853,6 +853,17 @@ export function CircleHelpIcon(props: IconProps) {
   );
 }
 
+/** 准星标出文件树中的当前文件。 */
+export function LocateIcon(props: IconProps) {
+  return (
+    <Svg {...props}>
+      <circle cx="12" cy="12" r="7.5" />
+      <path d="M12 2v4M12 18v4M2 12h4M18 12h4" />
+      <circle cx="12" cy="12" r="2" fill="currentColor" stroke="none" />
+    </Svg>
+  );
+}
+
 /** 项目文件树：目录分支连接文件节点。 */
 export function FileTreeIcon(props: IconProps) {
   return (

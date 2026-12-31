@@ -108,6 +108,11 @@
     "专用渲染依赖 · @codemirror/state",
     "专用渲染依赖 · @codemirror/view"
   ],
+  "plugins/documents/ui/editorLocation.ts": [
+    "专用渲染依赖 · @codemirror/language",
+    "专用渲染依赖 · @codemirror/state",
+    "专用渲染依赖 · @codemirror/view"
+  ],
   "plugins/documents/ui/file-tree/FileTreeRow.tsx": [
     "FileTreeRow · <canvas>"
   ],
@@ -151,6 +156,9 @@
   ],
   "plugins/git/ui/GitWorkspace.tsx": [
     "CommitForm · <textarea>"
+  ],
+  "plugins/git/ui/GithubPullNotes.tsx": [
+    "GithubPullNotes · <textarea>"
   ],
   "plugins/git/ui/MergeEditor.tsx": [
     "MergeEditor/pane · <textarea>",
@@ -600,6 +608,9 @@
     "WrappedModal/stageVars/\"--wr-chrome\" · #111318",
     "WrappedModal/stageVars/\"--wr-chrome\" · #F5F6F8",
     "WrappedModal/stageVars/\"--wr-chrome\" · 主题分支 look.dark"
+  ],
+  "shared/styles/glass.css": [
+    "主题分支 · html.theme-warm.theme-glass"
   ],
   "shared/styles/index.css": [
     ".annotation-rainbow-border::before mask · #fff",

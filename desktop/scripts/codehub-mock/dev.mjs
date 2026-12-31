@@ -1,5 +1,7 @@
 import { spawn } from "node:child_process";
-import { readFileSync } from "node:fs";
+import { mkdtempSync, readFileSync, realpathSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { dirname, join } from "node:path";
 
 const args = process.argv.slice(2);
 if (args.includes("--release"))
@@ -28,6 +30,13 @@ if (args[0] === "--review-only") {
   };
   options.push("--config", JSON.stringify(config));
 }
+// 同一开发进程内的模拟 CLI 共享数据，退出后清理本次创建的目录。
+const temp = realpathSync(tmpdir());
+const dir = mkdtempSync(join(temp, "aaw-codehub-"));
+process.once("exit", () => {
+  if (dirname(dir) === temp && realpathSync(dir) === dir)
+    rmSync(dir, { recursive: true, force: true, maxRetries: 3 });
+});
 const child = spawn(
   process.execPath,
   ["node_modules/@tauri-apps/cli/tauri.js", "dev", ...options, ...args],
@@ -36,7 +45,9 @@ const child = spawn(
     env: {
       CARGO_PROFILE_DEV_DEBUG: "0",
       ...process.env,
-      AAW_CODEHUB_MOCK_DIR: "readonly",
+      // 原生模拟入口由 debug_assertions 控制，禁止本机配置让模拟提交误走真实 CLI。
+      CARGO_PROFILE_DEV_DEBUG_ASSERTIONS: "true",
+      AAW_CODEHUB_MOCK_DIR: dir,
     },
   },
 );

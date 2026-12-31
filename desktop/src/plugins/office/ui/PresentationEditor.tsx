@@ -6,6 +6,8 @@ import {
   useState,
 } from "react";
 import { pathName } from "../../../shared/panelPaths.ts";
+import { usePanelLocation } from "../../../shared/ui/panelLocation.ts";
+import { ActionButton } from "../../../shared/ui/controls.tsx";
 import { watchHostAppearance } from "../../../shared/styles/watchHostAppearance.ts";
 import { PresentationOverlays } from "./PresentationOverlays.tsx";
 import type {
@@ -39,6 +41,7 @@ const editorControlTokens = {
 
 export function PresentationEditor({
   host,
+  tabId,
   path,
   createDraft,
   isActive,
@@ -46,6 +49,7 @@ export function PresentationEditor({
   onDirty,
 }: {
   readonly host: PresentationHost;
+  readonly tabId?: string;
   readonly path: string;
   readonly createDraft?: boolean;
   readonly isActive: boolean;
@@ -53,10 +57,13 @@ export function PresentationEditor({
   readonly onDirty?: (path: string, source: symbol, dirty: boolean) => void;
 }) {
   const iframe = useRef<HTMLIFrameElement>(null);
+  const location = usePanelLocation();
+  const [initialPage] = useState(() => location?.read("slide", tabId));
   const dirtySource = useRef(Symbol());
   const [hasOpened, setOpened] = useState(isActive);
   const [handle, setHandle] = useState<PresentationHandle>();
   const [error, setError] = useState<string>();
+  const [attempt, retry] = useState(0);
   const syncPaneResize = useCallback(() => {
     const element = iframe.current;
     if (!handle || !element?.contentWindow) return;
@@ -112,7 +119,7 @@ export function PresentationEditor({
       disposed = true;
       void launch.then((opened) => host.release(opened.lease)).catch(() => {});
     };
-  }, [createDraft, hasOpened, host, path]);
+  }, [createDraft, hasOpened, host, path, attempt]);
 
   useLayoutEffect(() => {
     if (handle) return watchHostAppearance(syncAppearance);
@@ -138,7 +145,7 @@ export function PresentationEditor({
   }, [onDirty, path]);
 
   useLayoutEffect(() => {
-    if (!handle || handle.readOnly) return;
+    if (!handle) return;
     const origin = new URL(handle.url).origin;
     const receive = (event: MessageEvent<unknown>) => {
       const frame = iframe.current?.contentWindow;
@@ -152,6 +159,17 @@ export function PresentationEditor({
         !("kind" in data)
       )
         return;
+      if (
+        data.kind === "aaw:presentation:page" &&
+        "page" in data &&
+        typeof data.page === "number" &&
+        Number.isSafeInteger(data.page) &&
+        data.page >= 0
+      ) {
+        location?.save("slide", String(data.page), tabId);
+        return;
+      }
+      if (handle.readOnly) return;
       if (
         data.kind === "aaw:presentation:dirty" &&
         "dirty" in data &&
@@ -221,12 +239,22 @@ export function PresentationEditor({
     };
     window.addEventListener("message", receive);
     return () => window.removeEventListener("message", receive);
-  }, [append, handle, host, isActive, onDirty, path]);
+  }, [append, handle, host, isActive, onDirty, path, location, tabId]);
 
   if (error)
     return (
       <p role="alert" className="p-3 text-danger-ink">
         {error}
+        <ActionButton
+          tone="secondary"
+          size="compact"
+          onClick={() => {
+            setError(undefined);
+            retry((n) => n + 1);
+          }}
+        >
+          重试
+        </ActionButton>
       </p>
     );
   if (!handle)
@@ -236,6 +264,8 @@ export function PresentationEditor({
       </p>
     ) : null;
   const editorUrl = new URL(handle.url);
+  if (initialPage && /^\d+$/.test(initialPage))
+    editorUrl.searchParams.set("slide", initialPage);
   if (!handle.readOnly) editorUrl.searchParams.set("editor", handle.lease);
   return (
     <div className="relative size-full overflow-clip">

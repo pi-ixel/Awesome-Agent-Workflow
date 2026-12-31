@@ -134,3 +134,15 @@ it("不支持标签承载的平台可以用同一接口打开独立窗口", asyn
   );
   expect(view.panels.snapshot.getState().projects).toEqual({});
 });
+
+it("不同项目的右栏各自保留同一工具的入口", async () => {
+  const view = setup();
+  await view.service.openTool({ toolId, target: "tab", project });
+  await view.service.openTool({
+    toolId,
+    target: "tab",
+    project: "e:/aaw/other",
+  });
+  expect(view.panels.snapshot.getState().projects[project]?.active).toBe(tabId);
+  expect(view.openTool).not.toHaveBeenCalled();
+});

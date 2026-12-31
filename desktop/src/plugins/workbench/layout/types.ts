@@ -64,7 +64,39 @@ export interface ProjectPanel {
   readonly fullView?: PanelFullView;
 }
 
+export interface PanelScope {
+  readonly agent: string;
+  readonly session: string | null;
+}
+
+export type ClosingTab = PanelTab & {
+  locations?: Readonly<Record<string, string>>;
+};
+export interface PanelClosing {
+  project: string;
+  tabs: readonly ClosingTab[];
+  remaining: readonly ClosingTab[];
+}
+
 export interface RightPanelState {
+  readonly scopes: Readonly<
+    Record<
+      string,
+      (PanelScope & { key: string; archived: boolean; visit: number }) | undefined
+    >
+  >;
+  readonly selectScope: (project: string, scope?: PanelScope) => void;
+  readonly promoteDraft: (
+    project: string,
+    agent: string,
+    session: string,
+  ) => void;
+  readonly setArchived: (
+    project: string,
+    scope: PanelScope,
+    archived: boolean,
+  ) => void;
+  readonly closingSession: (project: string, scope: PanelScope) => PanelClosing;
   readonly projects: Readonly<Record<string, ProjectPanel>>;
   readonly tool: (project: string, id: string) => void;
   /** 仅重开右栏（ContextBar 分栏开关），active/tabs 原样保留。 */
@@ -84,5 +116,10 @@ export interface RightPanelState {
   readonly fullViewOpen: (project: string, surface: PanelFullView["surface"]) => void;
   readonly fullViewPatch: (project: string, partial: Partial<PanelFullView>) => void;
   readonly fullViewExit: (project: string) => void;
-  readonly setToolView: (project: string, id: string, view: string) => void;
+  readonly setToolView: (
+    project: string,
+    id: string,
+    view: string,
+    owner?: { scope: string; tab: string; visit?: number },
+  ) => void;
 }

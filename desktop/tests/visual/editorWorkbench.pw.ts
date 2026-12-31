@@ -326,6 +326,8 @@ test("停靠右栏与左栏共用磨砂材质，浏览器空白页从窗控到�
     );
     await expect(panel).toHaveCSS("background-attachment", /fixed/);
     expect(await material('[data-edge-drawer="right"]')).toEqual(await material(".workspace-sidebar"));
+    const browser = panel.getByRole("region", { name: "内嵌浏览器" });
+    expect((await browser.boundingBox())!.width).toBe((await panel.locator(".workspace-tabs").boundingBox())!.width);
     for (const layer of [".workspace-tabs", '[data-pane-kind="browser"]', ".browser-toolbar", "[data-browser-empty]"]) {
       expect(await material(layer)).toEqual(["none", "rgba(0, 0, 0, 0)", "none", "none"]);
     }
@@ -334,7 +336,7 @@ test("停靠右栏与左栏共用磨砂材质，浏览器空白页从窗控到�
   }
 });
 
-test("玻璃双主题下右栏与标题栏衔接，紧凑文件树打开独立标签并保留草稿", async ({ page, baseURL }) => {
+test("玻璃双主题下右栏与标题栏衔接，窄栏保留分隔条、就地预览和草稿", async ({ page, baseURL }) => {
   await openWorkspace(page, baseURL);
   const button = (name: string) => page.getByRole("button", { name, exact: true });
   const toggle = page.getByTestId("side-pane-toggle");
@@ -356,9 +358,12 @@ test("玻璃双主题下右栏与标题栏衔接，紧凑文件树打开独立�
     await button("关闭设置").click();
     await expect(panel).not.toHaveCSS("border-radius", "0px");
     await expect.poll(async () => (await panel.boundingBox())!.y).toBe((await sidebar.boundingBox())!.y);
-    await expect(button("关闭右栏")).not.toBeVisible();
-    await expect(page.getByLabel("预览区")).not.toBeVisible();
-    await toggle.click();
+    await expect(button("关闭右栏")).toBeVisible();
+    await expect(button("关闭 文件")).toHaveCSS("opacity", "1");
+    await expect(button("关闭 文件")).toHaveCSS("pointer-events", "auto");
+    await expect(panel.getByRole("separator", { name: "调整目录列宽度" })).toBeVisible();
+    await expect(panel.getByLabel("预览区")).toHaveText("从目录中选择一个文件");
+    await button("关闭右栏").click();
     await expect(panel).not.toBeVisible();
     expect(await toggle.boundingBox()).toEqual(start);
     await toggle.click();
@@ -380,8 +385,9 @@ test("玻璃双主题下右栏与标题栏衔接，紧凑文件树打开独立�
   await page.setViewportSize({ width: 1320, height: 850 });
   await toggle.click();
   await page.getByRole("treeitem", { name: "SysUserMapper.java" }).click();
-  await expect(panel.getByRole("tab", { name: /SysUserMapper/ })).toBeVisible();
-  const line = page.locator(".cm-content:visible .cm-line").nth(11);
+  const line = panel.getByLabel("预览区").locator(".cm-line").nth(11);
+  await expect(line).toContainText("find9()");
+  await expect(panel.getByRole("tab", { name: /SysUserMapper/ })).toHaveCount(0);
   await line.click({ position: { x: 50, y: 8 } });
   await page.keyboard.type("Z");
   await expect(line).toContainText("Z");
@@ -411,6 +417,56 @@ test("玻璃双主题下右栏与标题栏衔接，紧凑文件树打开独立�
   await expect(panel).toHaveCSS("backdrop-filter", "none");
   await expect(button("关闭右栏")).toBeVisible();
   await expect(line).toContainText("Z");
+});
+
+test("右栏拖过窄栏临界点时，切换材质不改变目录、预览和标签的宽度", async ({ page, baseURL }) => {
+  await openWorkspace(page, baseURL);
+  await page.setViewportSize({ width: 1800, height: 900 });
+  const button = (name: string) => page.getByRole("button", { name, exact: true });
+  await button("P0-workspace").first().hover();
+  await button("浏览项目文件").first().click();
+  const panel = page.getByRole("complementary", { name: "项目右侧工具栏" });
+  const outer = panel.getByRole("separator", { name: "调整右栏宽度" });
+  const inner = panel.getByRole("separator", { name: "调整目录列宽度" });
+  const preview = panel.getByLabel("预览区");
+  const tab = panel.getByRole("tab", { selected: true });
+  await expect(outer).toBeVisible();
+  // 自定义目录比例，避免切换材质时重置为默认比例也能通过。
+  const before = await inner.getAttribute("aria-valuenow");
+  await inner.press("ArrowRight");
+  await expect(inner).not.toHaveAttribute("aria-valuenow", before!);
+  const drag = async () => {
+    const { x, y, width, height } = (await outer.boundingBox())!;
+    const start = x + width / 2;
+    const initial = (await panel.boundingBox())!.width;
+    await page.mouse.move(start, y + height / 2);
+    await page.mouse.down();
+    const sizes = [];
+    for (const target of [720, 640, 480]) {
+      await page.mouse.move(start + initial - target, y + height / 2, { steps: 4 });
+      await expect(panel).toHaveCSS("width", target + "px");
+      await expect(inner).toBeVisible();
+      await expect(preview).toBeVisible();
+      sizes.push({
+        tree: Number(await inner.getAttribute("aria-valuenow")),
+        preview: (await preview.boundingBox())!.width,
+        tab: (await tab.boundingBox())!.width,
+      });
+    }
+    await page.mouse.up();
+    await expect(panel).toHaveCSS("width", "480px");
+    return sizes;
+  };
+  const plain = await drag();
+  for (const enabled of [true, false]) {
+    await button("设置").click();
+    const glass = page.getByRole("switch", { name: "玻璃效果" });
+    await glass.press("Space");
+    await expect(glass).toBeChecked({ checked: enabled });
+    await button("关闭设置").click();
+    await expect(page.locator("html")).not.toHaveAttribute("data-glass-moving", "");
+    expect(await drag()).toEqual(plain);
+  }
 });
 
 test("宽玻璃栏并排预览，收窄和降低透明度仍保留编辑内容", async ({ page, baseURL }) => {
@@ -527,4 +583,31 @@ test("工作台保留未保存的代码并允许打开设置和切换文件", as
   await page.setViewportSize({ width: 1600, height: 900 });
   await text("SysUserMapper.java").first().click();
   await expect(target).toContainText("Z");
+});
+
+test("会话右栏恢复文件树预览的光标与阅读位置", async ({ page, baseURL }) => {
+  await openWorkspace(page, baseURL);
+  const button = (name: string) =>
+    page.getByRole("button", { name, exact: true });
+  const files = async () => {
+    await button("P0-workspace").first().hover();
+    await button("浏览项目文件").first().click();
+  };
+  await files();
+  await page.getByRole("treeitem", { name: "SysUserMapper.java" }).click();
+  const editor = page.getByLabel("预览区").locator(".cm-editor").first();
+  await editor.locator(".cm-line").nth(5).click();
+  await page.keyboard.press("Control+End");
+  await page.keyboard.press("ArrowUp");
+  await page.keyboard.press("Shift+End");
+  const scroll = () =>
+    editor.locator(".cm-scroller").evaluate((el) => el.scrollTop);
+  await expect.poll(scroll).toBeGreaterThan(200);
+  const last = await scroll();
+  await button("关闭右栏").click();
+  await expect(editor).toHaveCount(0);
+  await files();
+  await expect(editor).toBeVisible();
+  await expect.poll(scroll).toBeGreaterThan(last - 30);
+  await expect(editor.locator(".cm-activeLine")).toContainText("find119");
 });

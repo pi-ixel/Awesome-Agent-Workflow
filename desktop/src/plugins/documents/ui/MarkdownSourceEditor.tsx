@@ -1,4 +1,6 @@
 import { useEffect, useLayoutEffect, useMemo, useRef } from "react";
+import { usePanelLocation } from "../../../shared/ui/panelLocation.ts";
+import { bindEditorLocation } from "./editorLocation.ts";
 import { useDocumentControls } from "../editor/workbenchBindings.ts";
 import { historyField, redoDepth, undoDepth } from "@codemirror/commands";
 import { openHistory } from "../editor/history.ts";
@@ -286,6 +288,7 @@ export function MarkdownSourceEditor({
   const seed = useRef(navigationSeed);
   const barrier = useMemo(() => new Compartment(), []);
   const historyOwner = useRef<ReturnType<typeof openHistory>>(undefined);
+  const location = usePanelLocation();
   useLayoutEffect(() => {
     const initial = editor.snapshot(path);
     const owner = initial && !readOnly && ownerProject
@@ -385,6 +388,7 @@ export function MarkdownSourceEditor({
       }),
     });
     viewRef.current = view;
+    const savePosition = bindEditorLocation(view, path, location);
     if (isSource) view.scrollDOM.dataset.codeScroll = "";
     const unbind = editor.bindTransactions(path, (changes, origin) => {
       if (
@@ -460,6 +464,7 @@ export function MarkdownSourceEditor({
       },
     });
     return () => {
+      savePosition?.();
       const doc = editor.snapshot(path);
       const activeOwner = historyOwner.current;
       if (
@@ -484,6 +489,7 @@ export function MarkdownSourceEditor({
     path,
     onReady,
     barrier,
+    location,
     wrapping,
     isSource,
     readOnly,

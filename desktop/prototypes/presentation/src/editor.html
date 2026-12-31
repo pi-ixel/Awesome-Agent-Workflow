@@ -5207,7 +5207,7 @@
     const desktopOrigin = /* AAW_DESKTOP_ORIGIN */ null;
     const readOnly = /* AAW_READ_ONLY */ false;
     const desktopEditing = desktopOrigin !== null && !readOnly;
-    let reportedDirty;
+    let reportedDirty, reportedPage;
     const $ = (id) => document.getElementById(id);
     const editorRoot = document.querySelector("main");
     if (desktopOrigin !== null) {
@@ -33918,6 +33918,10 @@
 
     function render() {
       const d = state.deck;
+      if (desktopOrigin !== null && reportedPage !== page) {
+        reportedPage = page;
+        parent.postMessage({ kind: "aaw:presentation:page", page }, desktopOrigin);
+      }
       $("referenceTitle").textContent =
         (state.referenceName || "独立渲染") + " · 参考图";
       $("file").textContent = state.file;
@@ -34145,6 +34149,11 @@
         $("draftConflictBanner").hidden = !draftConflicts.length;
       }
       const id = state?.deck.slides[page].id;
+      if (!state && desktopOrigin !== null) {
+        const saved = Number(new URLSearchParams(location.search).get("slide"));
+        if (Number.isSafeInteger(saved) && saved >= 0 && saved < next.deck.slides.length)
+          page = saved;
+      }
       const retarget = retainTableDrafts(next, formattedTableId);
       state = next;
       if (id) {

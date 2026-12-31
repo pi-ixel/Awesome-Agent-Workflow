@@ -1,5 +1,9 @@
 import { useSyncExternalStore } from "react";
 import { navigationPreference } from "../../../shared/navigationPreference.ts";
+import {
+  usePanelLocation,
+  usePanelScroll,
+} from "../../../shared/ui/panelLocation.ts";
 import type { GitChange, GitDiff } from "../../host/types.ts";
 import { describeUnknownError } from "../../../shared/errors.ts";
 import type { GitService } from "../service.ts";
@@ -39,8 +43,20 @@ export function GitDiffView({
     ) === "on";
   const [result, setResult] = useState<{ data?: GitDiff; error?: string }>({});
   const manualRead = useRef<() => Promise<void>>(() => Promise.resolve());
-  const [visible, setVisible] = useState(1000);
-  const [hasWrap, setWrap] = useState(true);
+  const location = usePanelLocation();
+  const viewport = useRef<HTMLDivElement>(null);
+  const [visible, setVisible] = useState(() => {
+    const count = Number(location?.read("diff/visible"));
+    return Number.isSafeInteger(count) && count >= 1000 ? count : 1000;
+  });
+  const [hasWrap, setWrap] = useState(
+    () => location?.read("diff/wrap") !== "false",
+  );
+  usePanelScroll(viewport, "diff/scroll", !!result.data);
+  useEffect(() => {
+    location?.save("diff/wrap", String(hasWrap));
+    location?.save("diff/visible", String(visible));
+  }, [location, hasWrap, visible]);
   const git = useProjectGit(project, gitService.query, watchActivity);
   const key = JSON.stringify(change);
   const readDiff = useMemo(
@@ -115,6 +131,7 @@ export function GitDiffView({
       {/* bg-base：同 GitReviewDiff——ZCode lightweight-diff-preview 根容器
           bg-background，行底 14% mix 合成在内容底而非右栏 surface 上 */}
       <div
+        ref={viewport}
         className="min-h-0 flex-1 overflow-auto bg-base"
         aria-label="Git 统一差异"
       >

@@ -401,3 +401,22 @@ it("shows expired ACP originals as an error instead of displaying empty success"
   expect(await screen.findByText(/原文已清理/)).toBeVisible();
   expect(screen.getByRole("button", { name: "复制原文" })).toBeDisabled();
 });
+
+it("默认隐藏 ACP 原文，勾选「显示 ACP 原文」后恢复查询", async () => {
+  render(<DiagnosticsWindow reader={reader} />);
+  await screen.findByText("连接超时 · 90ms");
+  expect(invoke).toHaveBeenCalledWith("diagnostics_query", {
+    query: expect.objectContaining({
+      excludeChannels: ["acp-raw"],
+    }) as unknown,
+  });
+  vi.mocked(invoke).mockClear();
+  fireEvent.click(screen.getByRole("checkbox", { name: "显示 ACP 原文" }));
+  await waitFor(() =>
+    expect(invoke).toHaveBeenCalledWith("diagnostics_query", {
+      query: expect.not.objectContaining({
+        excludeChannels: expect.anything() as unknown,
+      }) as unknown,
+    }),
+  );
+});

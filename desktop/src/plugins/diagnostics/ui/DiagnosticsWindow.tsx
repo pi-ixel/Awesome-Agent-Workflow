@@ -2,8 +2,7 @@ import { sessionCatalog } from "./sessionPresentation.ts";
 import { TextLink } from "../../../shared/ui/TextLink.tsx";
 import { PageHeader } from "../../../shared/ui/PageHeader.tsx";
 import { fieldSurfaceClass } from "../../../shared/ui/SettingsPageParts.tsx";
-import { ActionButton } from "../../../shared/ui/controls.tsx";
-import { Listbox } from "../../../shared/ui/controls.tsx";
+import { ActionButton, Checkbox, Listbox } from "../../../shared/ui/controls.tsx";
 import { SegmentedControl } from "../../../shared/ui/controls/SegmentedControl.tsx";
 import { StorageView } from "./StorageView.tsx";
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
@@ -54,6 +53,7 @@ export function DiagnosticsWindow({
   const [tab, setTab] = useState("logs");
   const [level, setLevel] = useState("");
   const [channel, setChannel] = useState("");
+  const [showAcpRaw, setShowAcpRaw] = useState(false);
   const [text, setText] = useState("");
   const [since, setSince] = useState("");
   const [status, setStatus] = useState<DiagnosticsStatus | null>(null);
@@ -190,6 +190,8 @@ export function DiagnosticsWindow({
     if (id === undefined) setCatalogRecords([]);
     setSelected(id);
   }
+  const includeAcpRaw =
+    showAcpRaw || channel.toLowerCase().includes("acp-raw");
   const query = {
     ...(selected === null
       ? { publicOnly: true }
@@ -203,6 +205,7 @@ export function DiagnosticsWindow({
         : {}),
     level,
     channel,
+    ...(includeAcpRaw ? {} : { excludeChannels: ["acp-raw"] }),
     text,
     since: since ? new Date(since).getTime() : undefined,
   };
@@ -537,12 +540,24 @@ export function DiagnosticsWindow({
                 followTail.current = true;
               }}
             />
+            <Checkbox
+              label="显示 ACP 原文"
+              checked={includeAcpRaw}
+              onChange={(next) => {
+                setShowAcpRaw(next);
+                if (!next && channel.toLowerCase().includes("acp-raw")) {
+                  setChannel("");
+                }
+                followTail.current = true;
+              }}
+            />
             <ActionButton
               tone="secondary"
               className="px-3 py-1.5 text-ui-sm"
               onClick={() => {
                 setLevel("");
                 setChannel("");
+                setShowAcpRaw(false);
                 setText("");
                 setSince("");
                 selectSession(undefined);

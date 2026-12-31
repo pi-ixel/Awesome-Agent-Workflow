@@ -415,6 +415,7 @@ export interface HostNotifications {
 }
 
 export interface HostStorage {
+  configurationKeys?(): readonly string[];
   readonly managed?: HostManagedStorage;
   getItem(key: string): string | null;
   setItem(key: string, value: string): void;
@@ -502,6 +503,7 @@ export type DiagnosticsCommand =
   | "diagnostics_kill_descendant"
   | "diagnostics_append"
   | "diagnostics_acp_append"
+  | "diagnostics_acp_append_batch"
   | "diagnostics_flush"
   | "diagnostics_query"
   | "diagnostics_raw"

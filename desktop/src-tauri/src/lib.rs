@@ -1,5 +1,7 @@
 // Learn more about Tauri commands at https://tauri.app/develop/calling-rust/
 mod caller_window;
+#[cfg(all(test, windows))]
+mod window_drag_tests;
 mod voice_input;
 
 static PRODUCT_VERSION: std::sync::OnceLock<String> = std::sync::OnceLock::new();
@@ -445,6 +447,7 @@ pub fn run_with_context(context: tauri::Context<tauri::Wry>) {
             diagnostics::diagnostics_open,
             diagnostics::diagnostics_append,
             diagnostics::diagnostics_acp_append,
+            diagnostics::diagnostics_acp_append_batch,
             diagnostics::diagnostics_raw,
             diagnostics::diagnostics_flush,
             diagnostics::diagnostics_query,

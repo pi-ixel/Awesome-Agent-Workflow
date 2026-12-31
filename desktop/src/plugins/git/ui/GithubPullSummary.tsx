@@ -35,7 +35,7 @@ export function GithubPullSummary({
           )}
         </section>
         <section className="space-y-3 pt-4">
-          <PageHeader title="讨论" size="section" />
+          <PageHeader title="Issue" size="section" />
           <ol className="space-y-2">
             {comments.map((comment) => (
               <li

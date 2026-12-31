@@ -13,7 +13,10 @@ import {useNavigationOnce} from "../../../shared/state/navigationOnce.ts";
 import type { Context } from "cordis";
 import { useCallback, useEffect, useSyncExternalStore, type ComponentProps } from "react";
 import { createStore, useStore } from "zustand";
-import type { WorkbenchContributions } from "../../workbench/types.ts";
+import type {
+  WorkbenchContributions,
+  PanelClosing,
+} from "../../workbench/types.ts";
 import type { WorkbenchService } from "../../workbench/service.ts";
 import type { GitService } from "../../git/service.ts";
 import type { ProjectAnnotationEditor, ProjectWorkspace } from "../../project/service.ts";
@@ -41,6 +44,12 @@ type DocumentProjectView = {
 const noSubscription = () => () => {};
 const noView = () => undefined;
 const fileTreeId = "files";
+
+function containingRoot(roots: readonly string[], path: string) {
+  return roots
+    .filter((candidate) => insidePath(candidate, path))
+    .sort((a, b) => b.length - a.length)[0];
+}
 
 export function registerDocumentPaths(workbench: WorkbenchService, documents: Pick<DocumentsService, "stat" | "openInFileManager">,
   projectRoots?: (project: string) => readonly string[] | undefined) {
@@ -78,9 +87,10 @@ export function registerDocumentPaths(workbench: WorkbenchService, documents: Pi
       !/\.(?:html|pdf|docx?|xlsx?|xlsm|pptx?|mp4|mp3|wav|zip|exe)$/i.test(target.path)),
     resolve(target, project, line) {
       if (target.kind === "directory") {
-        const root = [projectFolderPath(project), ...(projectRoots?.(project) ?? [])]
-          .filter((candidate) => insidePath(candidate, target.path))
-          .sort((a, b) => b.length - a.length)[0];
+        const root = containingRoot(
+          [projectFolderPath(project), ...(projectRoots?.(project) ?? [])],
+          target.path,
+        );
         if (root) return { id: fileTreeId, kind: fileTreeId, data: { root, directory: target.path } };
       }
       return documentTab(target.path, target.kind === "directory", line);
@@ -128,6 +138,14 @@ export function documentPanels(
       const root = props.revealDirectory?.data?.root;
       if (typeof root === "string") select(root);
     }, [props.revealDirectory, select]);
+    const request = useStore(documents.annotationNavigation);
+    const annotationRoot =
+      request && pathKey(request.annotation.project) === pathKey(owner)
+        ? containingRoot(selection.projects, request.annotation.path)
+        : undefined;
+    useEffect(() => {
+      if (annotationRoot) select(annotationRoot);
+    }, [annotationRoot, request, select]);
     const root = selection.project ?? props.root;
     const watchActivity = view?.watchActivity;
     const latestFileTabPath = useStore(panels, (state) => {
@@ -147,6 +165,7 @@ export function documentPanels(
     return (
       <DocumentAnnotationContext.Provider value={view?.annotations}>
         <FileTree
+          key={pathKey(root)}
           {...props}
           root={root}
           ownerProject={props.ownerProject ?? props.root}
@@ -162,7 +181,7 @@ export function documentPanels(
             anchor,
             present(tab) {
               const file = readDocumentTab(tab, "file");
-              if (!preview || !file || !insidePath(root, file.path)) return false;
+              if (!file || !insidePath(root, file.path)) return false;
               preview(file.path, file.line);
               return true;
             },
@@ -481,11 +500,36 @@ export function apply(ctx: Context): void {
     return () =>
       window.removeEventListener("beforeunload", confirmBeforeUnload);
   }, "documents:beforeunload");
+  const closingPaths = (closing: PanelClosing) => {
+    if (!documents.editor.unsaved().length) return [];
+    const viewed = (tab: PanelClosing["tabs"][number]) => {
+      const file = readDocumentTab(tab, "file");
+      if (file) return [file.path];
+      if (tab.kind !== fileTreeId && tab.kind !== "directory") return [];
+      return Object.entries(tab.locations ?? {})
+        .filter(([name]) => name.startsWith("preview/"))
+        .map(([, file]) => file);
+    };
+    const paths = closing.tabs.flatMap(viewed);
+    if (!paths.length) return [];
+    const kept = new Set(closing.remaining.flatMap(viewed).map(pathKey));
+    return paths.filter((file) => !kept.has(pathKey(file)));
+  };
   ctx.effect(
     () =>
       workbench.navigationGuard.register({
+        hasUnsaved(read) {
+          const dirty = documents.editor.unsaved();
+          if (!dirty.length) return false;
+          const { project, tabs } = read();
+          const paths = new Set(
+            closingPaths({ project, tabs, remaining: [] }).map(pathKey),
+          );
+          return dirty.some((doc) => paths.has(pathKey(doc.path)));
+        },
         pending: () => documents.editor.state.getState().confirmation,
-        confirm: () => documents.editor.confirm(),
+        confirm: (closing) =>
+          documents.editor.confirm(undefined, closing && closingPaths(closing)),
         guard: (action, path, closing) => {
           const { editor } = documents;
           if (path !== undefined) return editor.guard(action, path);
@@ -493,16 +537,7 @@ export function apply(ctx: Context): void {
           // Navigation unmounts views but retains dirty buffers. Only a removed tab
           // transfers responsibility for its unsaved contents to the close dialog.
           if (!closing) return true;
-          const paths = closing.tabs.flatMap((tab) => {
-            const file = readDocumentTab(tab, "file");
-            return file ? [file.path] : [];
-          });
-          if (closing.tabs.some((tab) => tab.kind === fileTreeId || tab.kind === "directory")) {
-            const kept = new Set(closing.remaining.map((tab) => tab.id));
-            for (const doc of editor.unsaved(closing.project)) {
-              if (!kept.has(documentTab(doc.path, false).id)) paths.push(doc.path);
-            }
-          }
+          const paths = closingPaths(closing);
           return !paths.length || editor.guard(action, undefined, paths);
         },
       }),

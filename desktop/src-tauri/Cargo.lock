@@ -847,7 +847,7 @@ dependencies = [
 
 [[package]]
 name = "desktop"
-version = "0.1.138"
+version = "0.1.141"
 dependencies = [
  "base64 0.22.1",
  "chrono",
@@ -886,6 +886,8 @@ dependencies = [
  "tauri-plugin-global-shortcut",
  "tauri-plugin-notification",
  "tauri-plugin-opener",
+ "tauri-runtime",
+ "tauri-runtime-wry",
  "tempfile",
  "tokio",
  "tokio-util",

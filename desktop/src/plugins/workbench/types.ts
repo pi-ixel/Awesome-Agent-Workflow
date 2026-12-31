@@ -1,6 +1,12 @@
 import type { FeedbackMessage } from "../../shared/ui/feedback.ts";
 import type { WorkbenchService } from "./service.ts";
-import type { PanelTab, RightPanelState, WorkbenchUiState } from "./layout/types.ts";
+import type {
+  PanelClosing,
+  PanelTab,
+  RightPanelState,
+  WorkbenchUiState,
+} from "./layout/types.ts";
+export type { PanelClosing } from "./layout/types.ts";
 import type { ComponentType, ReactNode } from "react";
 import type { ContextMenuEntry } from "../../shared/ui/ContextMenu.tsx";
 import type { Language } from "../../shared/i18n.ts";
@@ -83,13 +89,10 @@ export interface WorkbenchWindowChrome extends ReadonlySnapshot<boolean> {
 }
 
 export interface NavigationCheck {
+  hasUnsaved?(read: () => PanelClosing): boolean;
   pending(): boolean;
-  confirm(): Promise<boolean>;
-  guard(
-    action: () => void,
-    project?: string,
-    closing?: { project: string; tabs: readonly PanelTab[]; remaining: readonly PanelTab[] },
-  ): boolean;
+  confirm(closing?: PanelClosing): Promise<boolean>;
+  guard(action: () => void, project?: string, closing?: PanelClosing): boolean;
 }
 
 export interface WorkbenchNavigationGuard extends NavigationCheck {
