@@ -2,13 +2,14 @@
 import { pathKey } from "../../../shared/panelPaths.ts";
 import type { TaskRun } from "../../scheduledTasks/service.ts";
 import type { WorkSession } from "../matters/model.ts";
-import type { Threads } from "../threads/threads.ts";
+import type { Threads, TurnLimit } from "../threads/threads.ts";
 import type { RunConversation } from "./executor.ts";
 
-const timeoutMs = 30 * 60_000;
+const limit: TurnLimit = { quietMs: 10 * 60_000, totalMs: 60 * 60_000 };
 
 export const runThread = (runId: string) =>
-  `run-${runId.replace(/[^A-Za-z0-9_-]/g, "-")}`.slice(0, 80);
+  // 目录名最长 80，留几位给换过目录后的序号。
+  `run-${runId.replace(/[^A-Za-z0-9_-]/g, "-")}`.slice(0, 76);
 export const isRunThread = (threadId: string) => threadId.startsWith("run-");
 
 export function createRunConversations(deps: {
@@ -16,7 +17,7 @@ export function createRunConversations(deps: {
   /** 事项、对话和工作目录都准备好了；插件停用时抛出。 */
   readonly ready: () => Promise<void>;
   readonly home: () => string | null;
-  readonly agentId: () => string;
+  readonly agentId: (threadId: string) => string;
   readonly agentIdOf: (agentKey: string) => string | undefined;
   readonly taskName: (taskId: string) => string | undefined;
   readonly openThread: (threadId: string) => void;
@@ -30,7 +31,7 @@ export function createRunConversations(deps: {
     // 应用一打开就会补跑错过的，这时工作目录和对话可能还没准备好。
     await deps.ready();
     const threadId = runThread(request.runId);
-    await threads.ensure(threadId, request.title);
+    await threads.ensure(threadId, request.title, undefined, request.botId);
     const turn = await threads.ask(
       threadId,
       {
@@ -38,8 +39,9 @@ export function createRunConversations(deps: {
         folded: request.note,
         trigger: { kind: "schedule", text: request.title, id: request.runId },
       },
-      timeoutMs,
-      (target) => request.onOpened({ ...target, agentId: deps.agentId() }),
+      limit,
+      (target) =>
+        request.onOpened({ ...target, agentId: deps.agentId(threadId) }),
     );
     if (turn.outcome !== "completed")
       throw new Error(
@@ -56,7 +58,7 @@ export function createRunConversations(deps: {
       if (!home || pathKey(session.workspacePath) !== pathKey(home))
         return deps.openSession(session);
       await threads.adopt(threadId, deps.taskName(taskId) ?? "定时任务", {
-        agentId: deps.agentIdOf(session.agentKey) ?? deps.agentId(),
+        agentId: deps.agentIdOf(session.agentKey) ?? deps.agentId(threadId),
         agentKey: session.agentKey,
         sessionId: session.sessionId,
         at,

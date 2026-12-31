@@ -45,12 +45,19 @@ export function apply(ctx: Context): void {
     if (scope.archived) return "archived:" + scope.key;
     return scope.session ?? draftBrowserSession(project, scope.agent);
   }
+  /** 浏览器跟着会话：会话不在这个项目里时，用会话自己的工作区。 */
+  const browserWorkspace = (project: string) =>
+    ctx.workbench.panels.getState().scopes[pathKey(project)]?.workspace ??
+    project;
   function useSettingsScope() {
-    const workspaceId =
+    const project =
       useStore(ctx.workbench.navigation, (state) => state.contextPath) ??
       undefined;
+    const workspaceId = useStore(ctx.workbench.panels, () =>
+      project ? browserWorkspace(project) : undefined,
+    );
     const sessionId = useStore(ctx.workbench.panels, () =>
-      workspaceId ? browserSession(workspaceId) : undefined,
+      project ? browserSession(project) : undefined,
     );
     const key = scopeKey(workspaceId, sessionId);
     const browser = useStore(sessions, (state) => state.get(key));
@@ -195,6 +202,9 @@ export function apply(ctx: Context): void {
           const sessionId = useStore(ctx.workbench.panels, () =>
             browserSession(project),
           );
+          const workspaceId = useStore(ctx.workbench.panels, () =>
+            browserWorkspace(project),
+          );
           const temporary = useStore(
             ctx.workbench.panels,
             (state) => state.scopes[pathKey(project)]?.archived,
@@ -204,14 +214,14 @@ export function apply(ctx: Context): void {
             return () => {
               void ctx.host.browser.closeSession(sessionId).catch(() => {});
               void ctx.host.browser
-                .forgetRestore({ workspaceId: project, sessionId })
+                .forgetRestore({ workspaceId, sessionId })
                 .catch(() => {});
             };
-          }, [temporary, project, sessionId]);
+          }, [temporary, workspaceId, sessionId]);
           const publishSettingsSession = useCallback(
             (state: BrowserSettingsSession | null) => {
               sessions.setState((current) => {
-                const key = scopeKey(project, sessionId);
+                const key = scopeKey(workspaceId, sessionId);
                 if (!state && !current.has(key)) return current;
                 const next = new Map(current);
                 if (state) next.set(key, state);
@@ -219,7 +229,7 @@ export function apply(ctx: Context): void {
                 return next;
               }, true);
             },
-            [project, sessionId],
+            [workspaceId, sessionId],
           );
           return (
             <div className="flex h-full min-h-0 flex-col">
@@ -227,7 +237,7 @@ export function apply(ctx: Context): void {
                 <BrowserToolRecovery
                   host={ctx.host.browser}
                   project={ctx.project}
-                  workspacePath={project}
+                  workspacePath={workspaceId}
                   agentKey={agentKey}
                   sessionId={activeSessionId}
                   browserError={browserError}
@@ -243,7 +253,7 @@ export function apply(ctx: Context): void {
                 <BrowserPanel
                   host={ctx.host.browser}
                   sessionId={sessionId}
-                  workspaceId={project}
+                  workspaceId={workspaceId}
                   agentKey={agentKey ?? undefined}
                   visible={visible}
                   requestId={tab?.data?.requestId}
@@ -300,7 +310,7 @@ export function apply(ctx: Context): void {
         )
           return;
         ctx.project.conversation.cancel({
-          workspacePath: project,
+          workspacePath: browserWorkspace(project),
           agentKey: session.agentKey,
           sessionId,
         });

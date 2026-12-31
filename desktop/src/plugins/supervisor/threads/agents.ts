@@ -36,13 +36,11 @@ export function knownAgents(agents: Agents): readonly KnownAgent[] {
   ];
 }
 
-/** Supervisor 用哪个 Agent，以及别处存的 Agent 标识怎么对上。 */
+/** Supervisor 和各个 Bot 用哪个 Agent，以及别处存的 Agent 标识怎么对上。 */
 export function createAgentPicker(deps: {
   readonly agents: Agents &
     Pick<AgentsService, "resolve" | "selectedId" | "selectionKey">;
   readonly toolPaths: () => Parameters<AgentsService["selectionKey"]>[0];
-  /** 设置里定的；没定过时为空。 */
-  readonly chosen: () => string;
 }) {
   const { agents } = deps;
   /** 应用当前选中的，执行会话用它。 */
@@ -52,11 +50,9 @@ export function createAgentPicker(deps: {
     agents.selectionKey(deps.toolPaths(), agentId);
   return {
     selected,
-    /** 它自己用的：设置里定的，没定过或已经卸载时跟着选中的。 */
-    own: () => {
-      const agentId = deps.chosen();
-      return agentId && agents.resolve(agentId) ? agentId : selected();
-    },
+    /** 它自己用的：设置里定的 chosen，没定过或已经卸载时跟着选中的。 */
+    own: (chosen: string) =>
+      chosen && agents.resolve(chosen) ? chosen : selected(),
     keyOf,
     idOf: (agentKey: unknown) =>
       knownAgents(agents).find(({ id }) => keyOf(id) === agentKey)?.id,

@@ -232,6 +232,9 @@
   "plugins/project/conversation/ui/InputStatusBar.tsx": [
     "ContextRing · 内嵌图形"
   ],
+  "plugins/project/conversation/ui/PendingConversation.tsx": [
+    "PendingConversation · <textarea>"
+  ],
   "plugins/project/conversation/ui/SessionPerformanceBadge.tsx": [
     "SessionPerformanceBadge · 内嵌图形"
   ],
@@ -314,16 +317,36 @@
   "plugins/supervisor/ui/ThreadView.tsx": [
     "TitleInput · <input>"
   ],
+  "plugins/supervisor/ui/create/TimerDialog.tsx": [
+    "TimerDialog · <input>",
+    "TimerDialog · <input>",
+    "TimerDialog · <textarea>"
+  ],
+  "plugins/supervisor/ui/create/steps.tsx": [
+    "Describe · <input>"
+  ],
+  "plugins/supervisor/ui/inbox/cards.tsx": [
+    "ReplyLine · <input>"
+  ],
   "plugins/supervisor/ui/parts.tsx": [
     "ProgressRing · 内嵌图形"
   ],
-  "plugins/supervisor/ui/settings/AskSettings.tsx": [
-    "AddTag · <input>",
-    "AddTag · role=combobox",
+  "plugins/supervisor/ui/settings/FacePicker.tsx": [
+    "FacePicker · <input>",
+    "shrink/canvas · createElement(canvas)"
+  ],
+  "plugins/supervisor/ui/settings/SkillDialog.tsx": [
+    "SkillDialog · <input>",
+    "SkillDialog · <input>",
+    "SkillDialog · <textarea>"
+  ],
+  "plugins/supervisor/ui/settings/Tags.tsx": [
     "Tag · <input>"
   ],
   "plugins/supervisor/ui/settings/blocks.tsx": [
-    "AddLine · <input>"
+    "PresetInput · <input>",
+    "PresetInput · role=combobox",
+    "TextLine · <textarea>"
   ],
   "plugins/taskBoard/ui/TaskDetail.tsx": [
     "TaskDetail · <input>",

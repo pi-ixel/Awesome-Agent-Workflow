@@ -2040,11 +2040,15 @@
         "apply/renderAddProjectForm",
         "apply/renderEditProjectForm",
         "apply/ConversationPage",
-        "apply/ConversationView"
+        "apply/ConversationView",
+        "apply/PendingPage",
+        "apply/PendingView"
       ]
     },
     "targets": [
       "apply/ConversationView → plugins/project/ui/workbench.ts#apply/ConversationView",
+      "apply/PendingConversation → plugins/project/ui/workbench.ts#apply/PendingView",
+      "apply/Reconnect → withProjectView(SessionReconnect, projectView)",
       "apply/collapsedHeaderActions/\"new-session\"/View → withProjectView(NewSessionHeaderAction, projectView)",
       "apply/exitDetails/\"project-approvals\"/View → (inline)",
       "apply/headers/header.id/Banner → header.Banner && withProjectView(header.Banner, projectView)",
@@ -2367,9 +2371,13 @@
     "definitions": {},
     "targets": [
       "apply/\"supervisor\"/Icon → shared/ui/icons.tsx#BotIcon",
-      "apply/View → plugins/project/service.ts#ConversationView",
+      "apply/View → plugins/supervisor/index.ts#apply/ConversationView",
       "apply/View → undefined",
+      "apply/panels/progressPanel/Icon → shared/ui/icons.tsx#FlagIcon",
+      "apply/panels/progressPanel/View → wrap(ProgressTab)",
+      "apply/panels/runPanel/View → wrapPanel(RunTab)",
       "apply/sidebar/section/Icon → shared/ui/icons.tsx#BotIcon",
+      "apply/sidebar/section/PanelLead → wrap(ProjectLead)",
       "apply/sidebar/section/View → wrap(SupervisorSidebar)",
       "apply/sidebar/section/WorkArea → wrap(SupervisorWorkspace)"
     ]
@@ -2387,25 +2395,6 @@
       ],
       "命令按钮": [
         "SessionAction"
-      ]
-    },
-    "targets": []
-  },
-  "plugins/supervisor/ui/HomeTail.tsx": {
-    "definitions": {
-      "布局与操纵": [
-        "HomeTail",
-        "Say"
-      ],
-      "内容与专用绘制": [
-        "Ask"
-      ],
-      "命令按钮": [
-        "Starters",
-        "Upward"
-      ],
-      "导航与列表": [
-        "Results"
       ]
     },
     "targets": []
@@ -2442,10 +2431,12 @@
         "Section"
       ],
       "命令按钮": [
-        "EditButton"
+        "EditButton",
+        "StopWork"
       ],
       "状态与统计": [
-        "Mark"
+        "Mark",
+        "ChildStatus"
       ],
       "内容与专用绘制": [
         "Goal",
@@ -2456,7 +2447,8 @@
         "LeftRow",
         "DoneRow",
         "Works",
-        "WorkRow"
+        "WorkRow",
+        "BotWorkRow"
       ]
     },
     "targets": []
@@ -2493,19 +2485,20 @@
   "plugins/supervisor/ui/SettingsView.tsx": {
     "definitions": {
       "布局与操纵": [
-        "SettingsView",
-        "Who"
+        "SettingsView"
+      ],
+      "导航与列表": [
+        "Pages"
       ]
     },
     "targets": [
-      "\"asks\"/Icon → shared/ui/icons.tsx#ShieldCheckIcon",
-      "\"asks\"/View → plugins/supervisor/ui/settings/AskSettings.tsx#AskSettings",
-      "\"general\"/Icon → shared/ui/icons.tsx#SlidersHorizontalIcon",
-      "\"general\"/View → plugins/supervisor/ui/settings/GeneralSettings.tsx#GeneralSettings",
-      "\"rules\"/Icon → shared/ui/icons.tsx#TaskListIcon",
-      "\"rules\"/View → plugins/supervisor/ui/settings/RuleSettings.tsx#RuleSettings",
-      "\"schedules\"/Icon → shared/ui/icons.tsx#ClockIcon",
-      "\"schedules\"/View → plugins/supervisor/ui/settings/ScheduleSettings.tsx#ScheduleSettings"
+      "View → plugins/supervisor/ui/settings/AbilitySettings.tsx#AbilitySettings",
+      "View → plugins/supervisor/ui/settings/AskSettings.tsx#AskSettings",
+      "View → plugins/supervisor/ui/settings/AutoSettings.tsx#AutoSettings",
+      "View → plugins/supervisor/ui/settings/GeneralSettings.tsx#GeneralSettings",
+      "View → plugins/supervisor/ui/settings/PositionSettings.tsx#PositionSettings",
+      "View → plugins/supervisor/ui/settings/RuleSettings.tsx#RuleSettings",
+      "View → plugins/supervisor/ui/settings/TeamSettings.tsx#TeamSettings"
     ]
   },
   "plugins/supervisor/ui/SupervisorSidebar.tsx": {
@@ -2513,11 +2506,14 @@
       "导航与列表": [
         "SupervisorSidebar",
         "Self",
+        "InboxEntry",
         "Matters",
         "Group",
         "Rows",
         "MoreRow",
-        "MatterRow"
+        "MatterRow",
+        "Team",
+        "TeamRow"
       ],
       "提示与确认": [
         "MatterCard"
@@ -2529,7 +2525,7 @@
     "definitions": {
       "布局与操纵": [
         "SupervisorWorkspace",
-        "SidePanel"
+        "Page"
       ]
     },
     "targets": []
@@ -2538,9 +2534,10 @@
     "definitions": {
       "布局与操纵": [
         "ThreadView",
-        "Header",
+        "Spacer",
         "MatterHeader",
-        "MatterTail"
+        "MatterTail",
+        "MainEmpty"
       ],
       "内容与专用绘制": [
         "MatterComposerFox",
@@ -2548,7 +2545,11 @@
       ],
       "命令按钮": [
         "Menu",
-        "ProgressChip"
+        "ProgressChip",
+        "InboxJump"
+      ],
+      "状态与统计": [
+        "Connecting"
       ],
       "编辑输入": [
         "TitleInput"
@@ -2577,14 +2578,6 @@
     },
     "targets": []
   },
-  "plugins/supervisor/ui/fox/SupervisorPortrait.tsx": {
-    "definitions": {
-      "图标与内容标识": [
-        "SupervisorPortrait"
-      ]
-    },
-    "targets": []
-  },
   "plugins/supervisor/ui/parts.tsx": {
     "definitions": {
       "状态与统计": [
@@ -2592,7 +2585,8 @@
         "ProjectTag"
       ],
       "内容与专用绘制": [
-        "MatterReferences"
+        "MatterReferences",
+        "FileReference"
       ]
     },
     "targets": []
@@ -2602,9 +2596,8 @@
       "布局与操纵": [
         "AskSettings"
       ],
-      "编辑输入": [
-        "Tag",
-        "AddTag"
+      "选择控件": [
+        "PushProjects"
       ]
     },
     "targets": [
@@ -2623,11 +2616,7 @@
     "definitions": {
       "布局与操纵": [
         "GeneralSettings",
-        "Fold",
         "Excluded"
-      ],
-      "导航与列表": [
-        "FoldRow"
       ]
     },
     "targets": []
@@ -2635,18 +2624,11 @@
   "plugins/supervisor/ui/settings/RuleSettings.tsx": {
     "definitions": {
       "布局与操纵": [
-        "RuleSettings"
-      ]
-    },
-    "targets": []
-  },
-  "plugins/supervisor/ui/settings/ScheduleSettings.tsx": {
-    "definitions": {
-      "布局与操纵": [
-        "ScheduleSettings"
+        "RuleSettings",
+        "RuleSettings/row"
       ],
       "导航与列表": [
-        "TaskRow"
+        "RuleRow"
       ]
     },
     "targets": []
@@ -2655,13 +2637,27 @@
     "definitions": {
       "布局与操纵": [
         "Block",
-        "Row"
+        "Row",
+        "Line",
+        "OpenRow",
+        "Fold"
+      ],
+      "命令按钮": [
+        "AddButton"
       ],
       "提示与确认": [
         "RemoveAction"
       ],
       "编辑输入": [
-        "AddLine"
+        "AddLine",
+        "PresetInput",
+        "TextLine"
+      ],
+      "选择控件": [
+        "Choice"
+      ],
+      "导航与列表": [
+        "FoldRow"
       ]
     },
     "targets": []
@@ -4396,7 +4392,10 @@
         "WorkflowIcon",
         "WrapTextIcon",
         "WrenchIcon",
-        "XIcon"
+        "XIcon",
+        "InboxIcon",
+        "TargetIcon",
+        "UndoIcon"
       ]
     },
     "targets": []
@@ -4476,7 +4475,8 @@
   "shared/ui/markdown/systemBrowser.ts": {
     "definitions": {
       "布局与操纵": [
-        "MarkdownSystemBrowser"
+        "MarkdownSystemBrowser",
+        "MarkdownPageFiles"
       ]
     },
     "targets": []
@@ -4493,6 +4493,425 @@
     "definitions": {
       "布局与操纵": [
         "PanelLocationContext"
+      ]
+    },
+    "targets": []
+  },
+  "plugins/project/conversation/ui/PendingConversation.tsx": {
+    "definitions": {
+      "布局与操纵": [
+        "PendingConversation"
+      ]
+    },
+    "targets": []
+  },
+  "plugins/supervisor/ui/DocPanel.tsx": {
+    "definitions": {
+      "布局与操纵": [
+        "DocPanel"
+      ]
+    },
+    "targets": []
+  },
+  "plugins/supervisor/ui/Popover.tsx": {
+    "definitions": {
+      "提示与确认": [
+        "Popover"
+      ]
+    },
+    "targets": []
+  },
+  "plugins/supervisor/ui/SidePanel.tsx": {
+    "definitions": {
+      "布局与操纵": [
+        "SidePanel"
+      ]
+    },
+    "targets": []
+  },
+  "plugins/supervisor/ui/bots/BotHeader.tsx": {
+    "definitions": {
+      "布局与操纵": [
+        "BotHeader"
+      ]
+    },
+    "targets": []
+  },
+  "plugins/supervisor/ui/bots/BotIntro.tsx": {
+    "definitions": {
+      "内容与专用绘制": [
+        "BotIntro"
+      ]
+    },
+    "targets": []
+  },
+  "plugins/supervisor/ui/bots/BotMenu.tsx": {
+    "definitions": {
+      "布局与操纵": [
+        "BotMenu"
+      ],
+      "提示与确认": [
+        "RemoveDialog"
+      ]
+    },
+    "targets": []
+  },
+  "plugins/supervisor/ui/bots/BotStanding.tsx": {
+    "definitions": {
+      "状态与统计": [
+        "BotBadge"
+      ],
+      "内容与专用绘制": [
+        "BotGaps",
+        "BotRecord"
+      ]
+    },
+    "targets": []
+  },
+  "plugins/supervisor/ui/bots/BotWorks.tsx": {
+    "definitions": {
+      "布局与操纵": [
+        "BotWorks",
+        "Group"
+      ],
+      "导航与列表": [
+        "ItemRow",
+        "MatterItem",
+        "RunItem"
+      ],
+      "内容与专用绘制": [
+        "MatterFrom"
+      ]
+    },
+    "targets": []
+  },
+  "plugins/supervisor/ui/bots/ConfigNotes.tsx": {
+    "definitions": {
+      "布局与操纵": [
+        "ConfigNotes"
+      ],
+      "内容与专用绘制": [
+        "Note"
+      ]
+    },
+    "targets": [
+      "ability → shared/ui/icons.tsx#SkillIcon",
+      "asks → shared/ui/icons.tsx#ShieldCheckIcon",
+      "auto → shared/ui/icons.tsx#ClockIcon",
+      "position → shared/ui/icons.tsx#TargetIcon",
+      "rules → shared/ui/icons.tsx#TaskListIcon"
+    ]
+  },
+  "plugins/supervisor/ui/create/CreateView.tsx": {
+    "definitions": {
+      "布局与操纵": [
+        "CreateView"
+      ],
+      "内容与专用绘制": [
+        "Preview"
+      ],
+      "导航与列表": [
+        "Steps"
+      ],
+      "提示与确认": [
+        "SkippedDialog"
+      ]
+    },
+    "targets": []
+  },
+  "plugins/supervisor/ui/create/Drafting.tsx": {
+    "definitions": {
+      "状态与统计": [
+        "Drafting"
+      ]
+    },
+    "targets": []
+  },
+  "plugins/supervisor/ui/create/TimerDialog.tsx": {
+    "definitions": {
+      "提示与确认": [
+        "TimerDialog"
+      ]
+    },
+    "targets": []
+  },
+  "plugins/supervisor/ui/create/steps.tsx": {
+    "definitions": {
+      "布局与操纵": [
+        "AbilityStep",
+        "AskStep",
+        "AutoStep",
+        "PositionDetail",
+        "PositionStep",
+        "RuleStep"
+      ],
+      "编辑输入": [
+        "Describe"
+      ],
+      "导航与列表": [
+        "Recent"
+      ],
+      "内容与专用绘制": [
+        "Scope"
+      ]
+    },
+    "targets": []
+  },
+  "plugins/supervisor/ui/fox/BotFace.tsx": {
+    "definitions": {
+      "图标与内容标识": [
+        "BotFace"
+      ]
+    },
+    "targets": []
+  },
+  "plugins/supervisor/ui/inbox/InboxView.tsx": {
+    "definitions": {
+      "内容与专用绘制": [
+        "Empty"
+      ],
+      "选择控件": [
+        "Filters"
+      ],
+      "布局与操纵": [
+        "InboxView",
+        "Item"
+      ]
+    },
+    "targets": []
+  },
+  "plugins/supervisor/ui/inbox/briefs.tsx": {
+    "definitions": {
+      "内容与专用绘制": [
+        "AttentionBlock",
+        "CheckedBlock",
+        "CriteriaChecksBlock",
+        "DeliverablesBlock",
+        "StartPlanBlock"
+      ]
+    },
+    "targets": []
+  },
+  "plugins/supervisor/ui/inbox/cards.tsx": {
+    "definitions": {
+      "内容与专用绘制": [
+        "Brief",
+        "Brief/written",
+        "Options"
+      ],
+      "导航与列表": [
+        "DoneRow"
+      ],
+      "布局与操纵": [
+        "InboxCard",
+        "MatterAskCard",
+        "PermissionCard",
+        "ReportCard",
+        "Actions"
+      ],
+      "命令按钮": [
+        "MatterAskCard/replyButton",
+        "OpenMatter"
+      ],
+      "编辑输入": [
+        "ReplyLine"
+      ],
+      "图标与内容标识": [
+        "Who"
+      ]
+    },
+    "targets": []
+  },
+  "plugins/supervisor/ui/settings/AbilitySettings.tsx": {
+    "definitions": {
+      "布局与操纵": [
+        "AbilitySettings",
+        "Sources"
+      ],
+      "选择控件": [
+        "ToolChoices"
+      ],
+      "命令按钮": [
+        "SkillAdder",
+        "SkillAdder/plugins/supervisor/ui/Popover.tsx#Popover@trigger"
+      ],
+      "编辑输入": [
+        "OutputFolder"
+      ]
+    },
+    "targets": [
+      "SkillAdder/plugins/supervisor/ui/Popover.tsx#Popover@trigger → (inline)"
+    ]
+  },
+  "plugins/supervisor/ui/settings/AutoSettings.tsx": {
+    "definitions": {
+      "命令按钮": [
+        "AddTimer"
+      ],
+      "布局与操纵": [
+        "AutoSettings",
+        "Timers"
+      ],
+      "导航与列表": [
+        "TaskRow"
+      ],
+      "状态与统计": [
+        "TimerClock"
+      ]
+    },
+    "targets": []
+  },
+  "plugins/supervisor/ui/settings/FacePicker.tsx": {
+    "definitions": {
+      "选择控件": [
+        "FacePicker"
+      ],
+      "命令按钮": [
+        "FacePicker/plugins/supervisor/ui/Popover.tsx#Popover@trigger"
+      ]
+    },
+    "targets": [
+      "FacePicker/plugins/supervisor/ui/Popover.tsx#Popover@trigger → (inline)"
+    ]
+  },
+  "plugins/supervisor/ui/settings/PositionSettings.tsx": {
+    "definitions": {
+      "编辑输入": [
+        "PositionFields"
+      ],
+      "布局与操纵": [
+        "PositionSettings",
+        "Dispatch"
+      ],
+      "提示与确认": [
+        "Removal"
+      ]
+    },
+    "targets": []
+  },
+  "plugins/supervisor/ui/settings/SkillDialog.tsx": {
+    "definitions": {
+      "编辑输入": [
+        "Field"
+      ],
+      "提示与确认": [
+        "SkillDialog"
+      ]
+    },
+    "targets": []
+  },
+  "plugins/supervisor/ui/settings/Tags.tsx": {
+    "definitions": {
+      "编辑输入": [
+        "Tag",
+        "Tags"
+      ]
+    },
+    "targets": []
+  },
+  "plugins/supervisor/ui/settings/TeamSettings.tsx": {
+    "definitions": {
+      "导航与列表": [
+        "BotRow"
+      ],
+      "布局与操纵": [
+        "TeamSettings"
+      ]
+    },
+    "targets": []
+  },
+  "plugins/supervisor/ui/WorkDoing.tsx": {
+    "definitions": {
+      "导航与列表": [
+        "DoingRow",
+        "WorkDoing"
+      ]
+    },
+    "targets": []
+  },
+  "plugins/supervisor/ui/settings/AbilityScope.tsx": {
+    "definitions": {
+      "选择控件": [
+        "AbilityScope"
+      ]
+    },
+    "targets": []
+  },
+  "plugins/supervisor/ui/bots/BreachNotes.tsx": {
+    "definitions": {
+      "提示与确认": [
+        "BreachNotes"
+      ]
+    },
+    "targets": []
+  },
+  "plugins/project/conversation/ui/ChatWidthToggle.tsx": {
+    "definitions": {
+      "命令按钮": [
+        "ChatWidthToggle"
+      ]
+    },
+    "targets": []
+  },
+  "plugins/supervisor/ui/Reconnect.tsx": {
+    "definitions": {
+      "命令按钮": [
+        "Reconnect"
+      ]
+    },
+    "targets": []
+  },
+  "plugins/supervisor/ui/panels.tsx": {
+    "definitions": {
+      "布局与操纵": [
+        "ProgressTab",
+        "RunTab"
+      ],
+      "选择控件": [
+        "ProjectLead"
+      ],
+      "状态与统计": [
+        "Empty"
+      ]
+    },
+    "targets": []
+  },
+  "shared/ui/TitleBar.tsx": {
+    "definitions": {
+      "布局与操纵": [
+        "TitleBar",
+        "TitleBarSlot"
+      ]
+    },
+    "targets": []
+  },
+  "plugins/supervisor/ui/settings/AgentChoice.tsx": {
+    "definitions": {
+      "选择控件": [
+        "AgentChoice"
+      ]
+    },
+    "targets": []
+  },
+  "plugins/supervisor/ui/settings/LeadSteps.tsx": {
+    "definitions": {
+      "导航与列表": [
+        "LeadSteps"
+      ],
+      "选择控件": [
+        "StepChoice",
+        "Acceptance"
+      ]
+    },
+    "targets": []
+  },
+  "plugins/supervisor/ui/settings/SwitchRow.tsx": {
+    "definitions": {
+      "导航与列表": [
+        "SwitchRow"
+      ],
+      "内容与专用绘制": [
+        "NameAndAbout"
       ]
     },
     "targets": []

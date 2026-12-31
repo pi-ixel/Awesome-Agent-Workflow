@@ -464,3 +464,63 @@ test("停下由工作流做的那一项，运行也停", async () => {
   expect(sv.workflow.stopped).toEqual(["run-1"]);
   expect(sv.matter().works[0]!.status).toBe("stopped");
 });
+
+test("别的事项正占着同一个项目时，给闲着的老会话发话也先排队，等那边停下再发", async () => {
+  const sv = await setup();
+  const first = await sv.begin({
+    title: "贺卡留言",
+    works: [{ title: "改订单页", task: "改", project: "web" }],
+  });
+  sv.reply("s-1", "先改好了");
+  await settle();
+  const second = await sv.begin({
+    title: "收货时间段",
+    works: [{ title: "加时间段", task: "加", project: "web" }],
+  });
+  expect(sv.matter(second.id).works[0]!.status).toBe("running");
+
+  expect(
+    await sv.tool("work_say", { matterId: first.id, text: "改成 50 个字" }),
+  ).toContain("等它停下");
+  expect(sv.sent.filter(({ sessionId }) => sessionId === "s-1")).toHaveLength(
+    1,
+  );
+  expect(sv.matter(first.id).works[0]!.outbox).toMatchObject({
+    reason: "busy",
+    text: "改成 50 个字",
+  });
+
+  sv.reply("s-2", "时间段改好了");
+  await settle();
+  expect(sv.sent.filter(({ sessionId }) => sessionId === "s-1")).toHaveLength(
+    2,
+  );
+  expect(sv.sent.at(-1)!.display?.visible).toBe("改成 50 个字");
+  expect(sv.matter(first.id).works[0]!.outbox).toBeUndefined();
+});
+
+test("停下一个正在改项目的会话时，等它真正退出来才启动同一个项目里排队的会话", async () => {
+  const sv = await setup();
+  const first = await sv.begin({
+    title: "收货时间段",
+    works: [{ title: "改接口", task: "改", project: "api" }],
+  });
+  const second = await sv.begin({
+    title: "贺卡留言",
+    works: [{ title: "加留言", task: "加", project: "api" }],
+  });
+  expect(sv.matter(second.id).works[0]!.status).toBe("queued");
+
+  // 模拟真实 Agent：cancel 发出后会话还要一小会儿才停稳。
+  sv.fake.service.conversation.cancel = () => {
+    sv.cancelled.push("s-1");
+  };
+  await sv.runner.stop(first.id, first.works[0]!.id, "user", "不做了");
+  await settle();
+  expect(sv.cancelled).toEqual(["s-1"]);
+  expect(sv.matter(second.id).works[0]!.status).toBe("queued");
+
+  sv.emit("s-1", ended("cancelled"));
+  await settle();
+  expect(sv.matter(second.id).works[0]!.status).toBe("running");
+});

@@ -1,5 +1,5 @@
 /**
- * 一件事的进展，在对话右边，要看时才展开：做成什么样、还差什么、做到的凭什么、
+ * 一件事的进展，右侧边栏里的一个标签，要看时才展开：做成什么样、还差什么、做到的凭什么、
  * 它自己定了什么、哪些会话在做。来龙去脉是给它自己看的，不摆在这里。
  */
 import { useState, type ReactNode } from "react";
@@ -31,10 +31,14 @@ import {
   type Matter,
   type Work,
 } from "../matters/model.ts";
+import { mainBot } from "../bots/model.ts";
+import { MatterFrom } from "./bots/BotWorks.tsx";
+import { BotFace } from "./fox/BotFace.tsx";
 import { InlineEdit } from "./InlineEdit.tsx";
-import { iconClass, MarkdownLine } from "./parts.tsx";
+import { iconClass, MarkdownLine, useMatterStatus } from "./parts.tsx";
 import {
   timeText,
+  useBot,
   useDoing,
   useProjects,
   useRun,
@@ -68,7 +72,6 @@ function useChangeTerms(matter: Matter) {
 }
 
 export function ProgressPanel({ matter }: { readonly matter: Matter }) {
-  const { view } = useSupervisor();
   // 请他验收时也摆出来：问的那句只说大概，细看在这里。
   const result = matter.outcome ? matter.result : matter.waiting?.result;
   return (
@@ -76,23 +79,23 @@ export function ProgressPanel({ matter }: { readonly matter: Matter }) {
       aria-label="进展"
       className="flex h-full min-h-0 min-w-0 flex-1 flex-col"
     >
-      <header className="flex min-h-11 shrink-0 items-center border-b border-line pr-2 pl-4">
-        <h2 className="mr-auto text-ui-base font-semibold text-ink">进展</h2>
-        <IconButton
-          iconSize="compact"
-          aria-label="关闭"
-          data-hint="关闭"
-          className={iconClass}
-          onClick={() => view.setState({ isPanelOpen: false })}
-        >
-          <XIcon className="ui-icon-14" />
-        </IconButton>
-      </header>
       <div className="flex min-h-0 flex-1 flex-col gap-6 overflow-y-auto px-4 pt-4 pb-7">
-        <Goal key={matter.id} matter={matter} />
+        <div className="flex flex-col gap-1.5">
+          <Goal key={matter.id} matter={matter} />
+          {(matter.parent || matter.follows) && (
+            <span className="flex text-ui-sm text-ink-mute">
+              <MatterFrom matter={matter} />
+            </span>
+          )}
+        </div>
         {result && (
           <Section label={matter.outcome === "dropped" ? "取消原因" : "结果"}>
             <MarkdownView text={result} size="compact" />
+          </Section>
+        )}
+        {matter.waiting?.checked && (
+          <Section label="检查情况">
+            <MarkdownView text={matter.waiting.checked} size="compact" />
           </Section>
         )}
         <Criteria matter={matter} />
@@ -378,13 +381,111 @@ function Works({ matter }: { readonly matter: Matter }) {
   );
   if (!works.length) return null;
   return (
-    <Section label="执行会话">
+    <Section
+      label={works.some(({ how }) => how === "bot") ? "执行" : "执行会话"}
+    >
       <ul className="-mx-2">
-        {works.map((work) => (
-          <WorkRow key={work.id} matter={matter} work={work} />
-        ))}
+        {works.map((work) =>
+          work.how === "bot" ? (
+            <BotWorkRow key={work.id} matter={matter} work={work} />
+          ) : (
+            <WorkRow key={work.id} matter={matter} work={work} />
+          ),
+        )}
       </ul>
     </Section>
+  );
+}
+
+/** 交给 Bot 的一份：点开看它那边怎么做的；在做时把它开的会话列在下面。 */
+function BotWorkRow({
+  matter,
+  work,
+}: {
+  readonly matter: Matter;
+  readonly work: Work;
+}) {
+  const { matters, openMatter } = useSupervisor();
+  const child = useStore(matters.store, ({ items }) =>
+    items.find(({ id }) => id === work.matterId),
+  );
+  const bot = useBot(work.bot?.id);
+  const { label, icon } = workMarks[work.status];
+  const sessions =
+    child && isOpen(child)
+      ? child.works.filter(({ session, isReplaced }) => session && !isReplaced)
+      : [];
+  return (
+    <li className="flex flex-col">
+      <div className="group flex min-h-11 items-center gap-1 rounded-control pr-2 hover:bg-surface-hover">
+        <NavigationRow
+          layout="compound"
+          disabled={!child}
+          data-hint={child ? "看它那边怎么做的" : "还没有开始"}
+          className="min-h-11 items-center gap-2 pl-2 text-ui-caption text-ink disabled:cursor-default! disabled:opacity-100!"
+          onClick={() => child && openMatter(child.id)}
+        >
+          <Mark label={label}>{icon}</Mark>
+          <span className="flex min-w-0 flex-1 flex-col">
+            <span className="truncate">{work.title}</span>
+            <span className="truncate text-ui-sm text-ink-mute">
+              {/* 做完的写做成了什么，前面的勾已经说明做完了。 */}
+              {work.status === "closed" && work.note ? (
+                work.note
+              ) : child ? (
+                <ChildStatus matter={child} />
+              ) : (
+                label
+              )}
+            </span>
+          </span>
+          <span className="flex max-w-2/5 min-w-0 shrink-0 items-center gap-1.5 text-ui-sm">
+            {bot.id !== mainBot && <BotFace look={bot.look} size="tiny" />}
+            <span className="min-w-0 truncate">{work.bot?.name}</span>
+          </span>
+        </NavigationRow>
+        <StopWork matter={matter} work={work} />
+      </div>
+      {child && sessions.length > 0 && (
+        <ul className="mb-1 ml-4 border-l border-line pl-1">
+          {sessions.map((session) => (
+            <WorkRow key={session.id} matter={child} work={session} />
+          ))}
+        </ul>
+      )}
+    </li>
+  );
+}
+function ChildStatus({ matter }: { readonly matter: Matter }) {
+  const { text, isLit } = useMatterStatus(matter);
+  return <span className={isLit ? "text-warn-ink" : ""}>{text}</span>;
+}
+
+/** 正在做的才能停；停下之后由用户说接着做才继续。 */
+function StopWork({
+  matter,
+  work,
+}: {
+  readonly matter: Matter;
+  readonly work: Work;
+}) {
+  const { runner, matters } = useSupervisor();
+  const run = useRun();
+  const [isStopping, setStopping] = useState(false);
+  if (work.status !== "running" && work.status !== "waiting") return null;
+  return (
+    <ConfirmIconAction
+      label="停下"
+      icon={<SquareIcon className="ui-icon-14" />}
+      confirming={isStopping}
+      setConfirming={setStopping}
+      revealClassName="hidden group-focus-within:flex group-hover:flex [@media(hover:none)]:flex"
+      onConfirm={() =>
+        void run(
+          runner.stop(matter.id, work.id, "user").then(() => matters.settled()),
+        )
+      }
+    />
   );
 }
 
@@ -433,12 +534,10 @@ function WorkRow({
   readonly matter: Matter;
   readonly work: Work;
 }) {
-  const { runner, matters, openSession } = useSupervisor();
+  const { runner, openSession } = useSupervisor();
   const run = useRun();
   const projects = useProjects();
-  const [isStopping, setStopping] = useState(false);
   const { session, outbox, status } = work;
-  const isActive = status === "running" || status === "waiting";
   const doing = useDoing(status === "running" ? session : undefined);
   const { label, icon } = workMarks[status];
   // 会接着用他自己的会话，开始之前就写出来。
@@ -465,22 +564,7 @@ function WorkRow({
             {beside}
           </span>
         </NavigationRow>
-        {isActive && (
-          <ConfirmIconAction
-            label="停下"
-            icon={<SquareIcon className="ui-icon-14" />}
-            confirming={isStopping}
-            setConfirming={setStopping}
-            revealClassName="hidden group-focus-within:flex group-hover:flex [@media(hover:none)]:flex"
-            onConfirm={() =>
-              void run(
-                runner
-                  .stop(matter.id, work.id, "user")
-                  .then(() => matters.settled()),
-              )
-            }
-          />
-        )}
+        <StopWork matter={matter} work={work} />
       </div>
       {outbox && (
         <div className="mr-1 mb-1 ml-8 flex flex-col gap-1 text-ui-sm text-ink-mute">

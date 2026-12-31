@@ -49,8 +49,15 @@ describe("会话通知边沿", () => {
     } satisfies DesktopWindowHost;
     const activity = createSessionActivityStore(new AbortController().signal);
     const openSessionFromEntry = vi.fn(() => Promise.resolve());
-    const stop = attachSessionNotifications({ activity, openSessionFromEntry }, { notifications, window });
+    const stop = attachSessionNotifications(
+      { activity, openSessionFromEntry },
+      { notifications, window },
+      undefined,
+      (path) => path === "D:/private",
+    );
     try {
+      // 私有目录的由登记它的插件自己提醒。
+      activity.getState().update({ ...base, project: "D:/private", status: "waiting", pending: 1 });
       activity.getState().update({ ...base, agentKey: "current-agent", status: "completed" });
       expect(notifications.send).not.toHaveBeenCalled();
       finishListen();

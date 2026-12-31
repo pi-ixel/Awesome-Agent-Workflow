@@ -1,8 +1,13 @@
 import { pathKey } from "../../../shared/panelPaths.ts";
-import type { ProjectAnnotationEditor, ProjectService } from "../service.ts";
+import { createStore } from "zustand/vanilla";
+import type {
+  ForegroundPlace,
+  ProjectAnnotationEditor,
+  ProjectService,
+} from "../service.ts";
 import type { AnnotationDraftTarget } from "../types.ts";
 import { emptyAnnotationDraft, type AnnotationDraftService } from "./annotationTypes.ts";
-import { draftScopeKey } from "./scope.ts";
+import { composerScopeKey, draftScopeKey } from "./scope.ts";
 
 export function createAnnotationEditing(
   drafts: AnnotationDraftService,
@@ -11,6 +16,10 @@ export function createAnnotationEditing(
   navigation: Pick<ProjectService["sessions"], "showConversation" | "startNewSession">,
 ) {
   let active = true;
+  /** 当前会话显示在插件页面上时，右侧边栏看的项目和会话不在一个目录。 */
+  const place = createStore<{ readonly at: ForegroundPlace | null }>(() => ({
+    at: null,
+  }));
   const targets = new Map<string, AnnotationDraftTarget>();
   const scopes = new WeakMap<AnnotationDraftTarget, string>();
 
@@ -23,7 +32,17 @@ export function createAnnotationEditing(
     return target;
   }
 
+  function placedScope(project: string): string | undefined {
+    const { at } = place.getState();
+    const { activePath } = workspace.getState();
+    if (!at || !activePath || pathKey(at.project) !== pathKey(project)) return undefined;
+    return composerScopeKey(activePath, null, undefined, at.draftOwner);
+  }
+
   function contextFor(project: string) {
+    const placed = placedScope(project);
+    if (placed)
+      return { target: targetFor(placed), showExisting: false, startNew: false };
     const { activePath } = workspace.getState();
     const { openingSessionId, activeSessionId, agentKey, isBound } = session.getState();
     const sameProject = activePath !== null && pathKey(activePath) === pathKey(project);
@@ -41,6 +60,8 @@ export function createAnnotationEditing(
   const noSubscription = () => {};
   const editor: ProjectAnnotationEditor = {
     activeScope(project) {
+      const placed = active ? placedScope(project) : undefined;
+      if (placed) return placed;
       const { activePath } = workspace.getState();
       const { openingSessionId } = session.getState();
       if (!active || !activePath || openingSessionId || pathKey(activePath) !== pathKey(project)) return;
@@ -60,7 +81,11 @@ export function createAnnotationEditing(
               (previous.openingSessionId ?? previous.activeSessionId))
         ) listener();
       });
+      const unlistenPlace = place.subscribe(() => {
+        if (active) listener();
+      });
       return () => {
+        unlistenPlace();
         unlistenWorkspace();
         unlistenSession();
       };
@@ -113,6 +138,9 @@ export function createAnnotationEditing(
   };
   return {
     editor,
+    place: (at: ForegroundPlace | null) => {
+      if (active) place.setState({ at });
+    },
     dispose() {
       active = false;
       targets.clear();

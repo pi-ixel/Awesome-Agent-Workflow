@@ -12,3 +12,7 @@ export function chatWidthClassOf(width: ChatWidth): string {
   if (width === "full") return "max-w-none";
   return "max-w-4xl";
 }
+
+/** 提问导航在左边时，内容列让出的位置。 */
+export const queryRailInsetClass =
+  "pl-[clamp(0px,calc(100cqw_-_816px),max(28px,calc(var(--ui-icon-unit)*36_-_8px)))]";

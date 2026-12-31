@@ -28,6 +28,7 @@ import {
   openPluginSessionRuntime,
   forkPluginSession,
   askSessionCopy,
+  setSessionReadOnly,
 } from "../helpers/projectCoordinatorFixture.ts";
 import { SessionFactory } from "../../src/plugins/project/conversation/SessionFactory.ts";
 import type { AgentsService } from "../../src/plugins/agents/service.ts";
@@ -126,6 +127,60 @@ describe("main runtime with the ACP pool", () => {
     expect(protocolResources.selection).toBe(selection);
     expect(agentService.selectedId).toBe("chrys");
     expect([...projectFactory.sessions()]).toEqual([foreground]);
+  });
+
+  it.each([
+    { name: "用最低的一档", efforts: ["high", "low"], fails: false, sent: ["low"] },
+    { name: "没有低的就照旧", efforts: ["high", "max"], fails: false, sent: [] },
+    { name: "没调成也照样问", efforts: ["high", "low"], fails: true, sent: ["low"] },
+  ])("有人在等的后台提问少想一点：$name", async ({ efforts, fails, sent }) => {
+    await openRealWorkspace("/foreground", { forceNew: true });
+    const configOptions = [
+      {
+        id: "effort",
+        name: "思考强度",
+        category: "thought_level",
+        type: "select",
+        currentValue: "high",
+        options: efforts.map((value) => ({ value, name: value })),
+      },
+    ];
+    const count = peers.length;
+    vi.mocked(createAgentTransport).mockImplementation(() => {
+      const peer = standardAcpPeer();
+      peer.handlers.set("session/new", () => ({
+        sessionId: `new-${++sequence}`,
+        configOptions,
+      }));
+      peer.handlers.set("session/set_config_option", () => {
+        if (fails) throw new Error("不支持");
+        return { configOptions };
+      });
+      peers.push(peer);
+      return Promise.resolve(peer.client);
+    });
+    useWorkspaceStore.setState({
+      recentWorkspaces: [{ path: "/quick", lastOpenedAt: "2026-12-29" }],
+    });
+    await runBackgroundPrompt(
+      {
+        workspacePath: "/quick",
+        agentId: "codeagent",
+        title: "起草",
+        text: "写一份",
+        isQuick: true,
+      },
+      () => Promise.resolve(),
+    );
+    const received = peers.slice(count).flatMap((peer) => peer.received);
+    expect(
+      received
+        .filter(({ method }) => method === "session/set_config_option")
+        .map(({ params }) => params?.value),
+    ).toEqual(sent);
+    expect(
+      received.filter(({ method }) => method === "session/prompt"),
+    ).toHaveLength(1);
   });
 
   it("后台任务超时中止时停下 Agent 并归还连接", async () => {
@@ -1240,6 +1295,42 @@ async function openNodeSession(cwd = "/project"): Promise<string> {
   const target = await openPluginSessionRuntime({ workspacePath: "/project", cwd });
   return target.sessionId!;
 }
+
+it("插件让会话只能看：开上 Agent 自己的只读模式，之后换回原来的；没有这种模式时如实说", async () => {
+  await openRealWorkspace("/project", { forceNew: true });
+  const create = vi.mocked(createAgentTransport).getMockImplementation()!;
+  const agent: { modes?: object } = {};
+  const prepare = (peer: (typeof peers)[number]) => {
+    peer.handlers.set("session/new", () => ({ sessionId: `m-${++sequence}`, ...agent }));
+    peer.handlers.set("session/set_mode", () => ({}));
+  };
+  vi.mocked(createAgentTransport).mockImplementation(async (...args) => {
+    const client = await create(...args);
+    prepare(peers.find((item) => item.client === client)!);
+    return client;
+  });
+  peers.forEach(prepare);
+  const plain = await openPluginSessionRuntime({ workspacePath: "/project" });
+  expect(await setSessionReadOnly(plain, true)).toBe(false);
+
+  agent.modes = {
+    currentModeId: "build",
+    availableModes: ["ask", "build", "plan"].map((id) => ({ id, name: id })),
+  };
+  const target = await openPluginSessionRuntime({ workspacePath: "/project" });
+  expect(await setSessionReadOnly(target, true)).toBe(true);
+  expect(await setSessionReadOnly(target, true)).toBe(true);
+  expect(await setSessionReadOnly(target, false)).toBe(true);
+  expect(
+    peers
+      .flatMap((peer) => peer.received)
+      .filter(({ method }) => method === "session/set_mode")
+      .map(({ params }) => params),
+  ).toMatchObject([
+    { sessionId: target.sessionId, modeId: "plan" },
+    { sessionId: target.sessionId, modeId: "build" },
+  ]);
+});
 
 it("插件打开的几个会话落在同一条连接上时同时跑，不会一个等一个", async () => {
   await openRealWorkspace("/project", { forceNew: true });

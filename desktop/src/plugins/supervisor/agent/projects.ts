@@ -1,5 +1,5 @@
 /** 已知的项目：给 Agent 用名称或路径指明。 */
-import { pathKey } from "../../../shared/panelPaths.ts";
+import { insidePath, pathKey } from "../../../shared/panelPaths.ts";
 import { basenameOf } from "../../../shared/workspaceText.ts";
 import type { ProjectWorkspace } from "../../project/service.ts";
 
@@ -44,13 +44,24 @@ export function createProjectList(deps: {
     const excluded = new Set(deps.excluded().map(pathKey));
     return all().filter(({ path }) => !excluded.has(pathKey(path)));
   };
+  /** 这个位置在他让看的项目里；里外套着他不让看的项目时不算。 */
+  const canLook = (path: string) =>
+    readable().some((item) => insidePath(item.path, path)) &&
+    !deps
+      .excluded()
+      .some((item) => insidePath(item, path) || insidePath(path, item));
   return {
     readable,
+    canLook,
     nameOf: (path: string) =>
       all().find((item) => pathKey(item.path) === pathKey(path))?.name,
     find: (input: string) => resolveProject(input, readable()),
   };
 }
+
+export const projectsText = (known: readonly KnownProject[]): string =>
+  known.map(({ name, path }) => `- ${name}：${path}`).join("\n") ||
+  "应用里还没有项目。";
 
 /** 认不出时报错并列出有哪些；明确写 none 或留空时为空。 */
 export function resolveProject(

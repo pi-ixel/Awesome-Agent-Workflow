@@ -1,19 +1,20 @@
 /**
- * 账本：Supervisor 做过的事和人允许过的事。
+ * 账本：Supervisor 和各个 Bot 做过的事，和人允许过的事。
  *
  * - 记录只追加，一行一条；同一件事先记开始、后记结果，读取时按 ID 合并；
  * - 许可是人的决定，只能由人在界面上给出和撤回，每次变化也记一条；
  * - 许可管两类：允许它亲自动手做的事，和要先问人的几类事（标签）；没列的由它自己定；
+ * - 许可给谁就只有谁能用；先问人的几类也各写各的，收不回来的那几类对谁都一样；
  * - 会改动东西的操作先记再做，记不进去就不做。
  */
 import { createStore } from "zustand/vanilla";
 
-/** 程序执行工具时记的、程序从会话里看到的、Supervisor 自己登记的、许可的变化。 */
-export type LedgerSource = "tool" | "seen" | "self" | "permission";
+/** 程序执行工具时记的、程序从会话里看到的、Supervisor 自己登记的、许可的变化、人改的设置。 */
+export type LedgerSource = "tool" | "seen" | "self" | "permission" | "setting";
 
 export interface LedgerChange {
   /** followUp 是以前的跟进项，编号沿用到事项。 */
-  readonly kind: "task" | "matter" | "followUp" | "schedule";
+  readonly kind: "task" | "matter" | "followUp" | "schedule" | "bot";
   readonly id: string;
   readonly title: string;
   readonly isNew?: true;
@@ -42,6 +43,8 @@ export interface LedgerRecord {
   readonly id: string;
   readonly at: number;
   readonly by: "supervisor" | "user";
+  /** 哪个 Bot 做的；没写是 Supervisor。名字留着，它被删掉后还看得懂。 */
+  readonly bot?: { readonly id: string; readonly name: string };
   readonly source: LedgerSource;
   readonly title: string;
   readonly status: "started" | "done" | "failed";
@@ -130,8 +133,77 @@ export const isOwnChoice = (record: LedgerRecord) =>
   record.status === "done" &&
   Boolean(record.category);
 
-/** 收不回来的，始终先问人，去不掉。 */
+/** 收不回来的，始终先问人，去不掉；推送可以按项目放开，见 pushAction。 */
 export const fixedAsks = ["删除", "推送", "对外发送", "花钱"] as const;
+/** 按项目放开的推送：只限功能分支，存成一条长期许可。 */
+export const pushAction = "推送功能分支";
+const pushes = /推送|推到|推上|push/i;
+/** 推送里仍要每次先问的：主分支、强制推送、合入和发布。 */
+export const isGuardedPush = (action: string) =>
+  /main|master|主分支|主干|release|发布|发版|合并|合入|merge|强制|force|--?f\b/i.test(
+    action,
+  );
+const cannotRepeat =
+  /删除|删掉|清空|清理|丢弃|覆盖|\brm\b|delete|drop|发送|发给|发到|发邮件|群发|对外|通知客户|花钱|付款|支付|购买|充值|下单|扣款/i;
+/** 这条申请能不能一直允许：收不回来的只能一次一次给，推送只能放开到功能分支。 */
+export const lastingOf = ({
+  action,
+  project,
+}: Pick<Permission, "action" | "project">): "any" | "push" | "none" =>
+  cannotRepeat.test(action)
+    ? "none"
+    : pushes.test(action)
+      ? project !== null && !isGuardedPush(action)
+        ? "push"
+        : "none"
+      : isGuardedPush(action) && /发布|发版|合并|合入|merge/i.test(action)
+        ? "none"
+        : "any";
+/** 申请能怎么批：收不回来的没有长期允许，推送写明只放开功能分支。 */
+export const choicesOf = (
+  permission: Pick<Permission, "action" | "project">,
+): readonly {
+  readonly choice: "once" | "always" | "deny";
+  readonly label: string;
+}[] => {
+  const lasting = lastingOf(permission);
+  return [
+    { choice: "once", label: "允许一次" },
+    ...(lasting === "none"
+      ? []
+      : [
+          {
+            choice: "always" as const,
+            label: lasting === "push" ? "该项目功能分支一直允许" : "一直允许",
+          },
+        ]),
+    { choice: "deny", label: "拒绝" },
+  ];
+};
+/** 哪些项目可以直接推送功能分支。 */
+export const pushProjects = (
+  permissions: readonly Permission[],
+  botId?: string,
+): readonly (Permission & { readonly project: string })[] =>
+  permissions.flatMap((item) =>
+    item.action === pushAction &&
+    item.project !== null &&
+    !item.isAsk &&
+    isUsable(item) &&
+    isFor(item, botId)
+      ? [{ ...item, project: item.project }]
+      : [],
+  );
+/** 写给它看的一句；没有放开的为空。 */
+export const pushText = (
+  permissions: readonly Permission[],
+  botId?: string,
+): string => {
+  const names = pushProjects(permissions, botId).map(({ project }) => project);
+  return names.length
+    ? `推送功能分支已经允许的项目：${names.join("、")}。只限功能分支，用 ledger_list 里的那条许可登记后直接推；推主分支、强制推送、合入和发布仍须先征得同意。`
+    : "";
+};
 /** 做完要由人看过才算。程序按它决定能不能自己结束，不靠模型记得。 */
 export const acceptanceAsk = "结果验收";
 /** 添加时列出来选的常见几类。 */
@@ -140,6 +212,15 @@ export const commonAsks: readonly string[] = [
   acceptanceAsk,
   "代码写法",
   "命名",
+  "修改接口",
+  "修改表结构",
+  "安装依赖",
+  "修改配置",
+  "升级版本",
+];
+/** 只在改代码时才碰得到的几类。 */
+export const codeAsks: readonly string[] = [
+  "代码写法",
   "修改接口",
   "修改表结构",
   "安装依赖",
@@ -161,6 +242,8 @@ export interface Permission {
   readonly action: string;
   /** 这类事要先问人，不由它定。 */
   readonly isAsk?: true;
+  /** 给哪个 Bot 的；没写是 Supervisor。 */
+  readonly bot?: string;
   readonly project: string | null;
   readonly reason: string;
   readonly status: "pending" | "allowed" | "denied" | "revoked";
@@ -194,12 +277,19 @@ export function isPendingPermissionForThread(
 export const permissionText = ({ isAsk, action }: Permission) =>
   isAsk ? `先问我：${action}` : action;
 
-/** 要先问人的几类事，先加的在前。 */
+/** 是不是给它的；botId 为空是 Supervisor。 */
+export const isFor = ({ bot }: Pick<Permission, "bot">, botId?: string) =>
+  bot === botId;
+
+/** 它要先问人的几类事，先加的在前。 */
 export const asksOf = (
   permissions: readonly Permission[],
+  botId?: string,
 ): readonly Permission[] =>
   permissions
-    .filter(({ isAsk, status }) => isAsk && status === "allowed")
+    .filter(
+      (item) => item.isAsk && item.status === "allowed" && isFor(item, botId),
+    )
     .reverse();
 
 /** 说法不同也算同一类：「命名」和「变量命名」。 */
@@ -207,15 +297,37 @@ export const isSameAsk = (a: string, b: string) =>
   a === b || a.includes(b) || b.includes(a);
 
 /** 做完要不要由人通过。 */
-export const needsAcceptance = (permissions: readonly Permission[]) =>
-  asksOf(permissions).some(({ action }) => action.includes("验收"));
+export const needsAcceptance = (
+  permissions: readonly Permission[],
+  botId?: string,
+) => asksOf(permissions, botId).some(({ action }) => action.includes("验收"));
 
-/** 什么时候问人，写给它看的。 */
-export const askRules = (permissions: readonly Permission[]): string =>
+/** 这类事要不要先问人：收不回来的，和设了要先问的。 */
+export const isAskFirst = (
+  permissions: readonly Permission[],
+  category: string,
+  botId?: string,
+) =>
+  category !== "" &&
   [
-    `先问用户的事：${[...fixedAsks, ...asksOf(permissions).map(({ action }) => action)].join("、")}。`,
+    ...fixedAsks,
+    ...asksOf(permissions, botId).map(({ action }) => action),
+  ].some((action) => isSameAsk(action, category));
+
+/** 什么时候问人，写给它看的。Bot 拿不准的先到 Supervisor 那里，不直接占用人的注意力。 */
+export const askRules = (
+  permissions: readonly Permission[],
+  botId?: string,
+): string =>
+  [
+    `先问用户的事：${[...fixedAsks, ...asksOf(permissions, botId).map(({ action }) => action)].join("、")}。`,
     "- 要拿的主意属于其中一类，就问用户，等他答了再做。",
-    "- 不属于的，你自己定，不去问他；只有超出了这件事的目标、你又拿不准时才问。",
+    botId
+      ? "- 不属于的：怎么做、怎么写你自己定；会影响结果、交代里又没写明的，用 matter_ask 问，会送到 Supervisor 那里。"
+      : "- 不属于的，你自己定，不去问他；只有超出了这件事的目标、你又拿不准时才问。",
+    ...[pushText(permissions, botId)]
+      .filter(Boolean)
+      .map((line) => `- ${line}`),
   ].join("\n");
 
 export interface LedgerState {
@@ -548,7 +660,7 @@ export function createLedger(deps: LedgerDeps) {
   };
 
   type Entry = Pick<Permission, "action" | "project"> &
-    Partial<Pick<Permission, "isAsk">>;
+    Partial<Pick<Permission, "isAsk" | "bot">>;
 
   return {
     store,
@@ -597,8 +709,15 @@ export function createLedger(deps: LedgerDeps) {
       return changePermission(label[choice], "user", () => {
         const found = permission(id);
         if (found.status !== "pending") throw new Error("这条申请已经处理过");
+        const lasting = lastingOf(found);
+        if (choice === "always" && lasting === "none")
+          throw new Error("这类操作难以挽回，只能允许一次");
         return {
           ...found,
+          // 放开的是这个项目的功能分支，不是申请里写的那一次。
+          ...(choice === "always" && lasting === "push"
+            ? { action: pushAction }
+            : {}),
           status: choice === "deny" ? "denied" : "allowed",
           decidedAt: now(),
           ...(choice === "once" ? { isOnce: true as const } : {}),

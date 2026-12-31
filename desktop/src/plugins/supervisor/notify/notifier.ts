@@ -1,15 +1,16 @@
 /** 系统通知：窗口在前台时不打扰，点开直达说的那件事。 */
 import type { HostService } from "../../host/service.ts";
 
-/** 点开去哪：事项、申请许可的对话，或定时任务的一次运行。 */
+/** 点开去哪：事项、主对话、申请许可的对话，或定时任务的一次运行。 */
 export type NoticeTarget = {
-  readonly kind: "matter" | "permission" | "run";
+  readonly kind: "matter" | "thread" | "permission" | "run";
   readonly id: string;
 };
 
 /** 写在通知里的键；通知中心里可能还有以前发的，不能改名。 */
 const keys: Readonly<Record<NoticeTarget["kind"], string>> = {
   matter: "supervisorMatter",
+  thread: "supervisorThread",
   permission: "supervisorPermission",
   run: "supervisorRun",
 };

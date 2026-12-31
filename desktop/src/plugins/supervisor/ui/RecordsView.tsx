@@ -6,7 +6,7 @@ import { Disclosure } from "../../../shared/ui/Disclosure.tsx";
 import { EmptyState } from "../../../shared/ui/EmptyState.tsx";
 import { MarkdownView } from "../../../shared/ui/MarkdownView.tsx";
 import { ModalShell } from "../../../shared/ui/ModalShell.tsx";
-import { PageHeader } from "../../../shared/ui/PageHeader.tsx";
+import { TitleBar } from "../../../shared/ui/TitleBar.tsx";
 import { SegmentedControl } from "../../../shared/ui/controls/SegmentedControl.tsx";
 import {
   ActionButton,
@@ -51,39 +51,36 @@ export function RecordsView() {
       aria-label="运行记录"
       className="flex h-full min-h-0 min-w-0 flex-1 flex-col"
     >
-      <PageHeader
-        className="shrink-0 px-6 pt-5 pb-4"
-        title="运行记录"
-        leading={
-          <IconButton
-            iconSize="compact"
-            aria-label="返回设置"
-            data-hint="返回设置"
-            className={iconClass}
-            onClick={() =>
-              view.setState({
-                page: "settings",
-                settingsTab: "general",
-                recordsOf: null,
-              })
-            }
-          >
-            <ArrowLeftIcon className="ui-icon-16" />
-          </IconButton>
-        }
-        actions={
-          <SegmentedControl
-            tabs
-            groupLabel="看哪种记录"
-            value={tab}
-            onChange={setTab}
-            options={[
-              { value: "runs", label: "每次运行" },
-              { value: "ledger", label: "账本" },
-            ]}
-          />
-        }
-      />
+      <TitleBar>
+        <IconButton
+          iconSize="compact"
+          aria-label="返回设置"
+          data-hint="返回设置"
+          className={iconClass}
+          onClick={() =>
+            view.setState({
+              page: "settings",
+              settingsTab: "general",
+              recordsOf: null,
+            })
+          }
+        >
+          <ArrowLeftIcon className="ui-icon-16" />
+        </IconButton>
+        <h2 className="min-w-0 flex-1 truncate text-ui-base font-semibold text-ink">
+          运行记录
+        </h2>
+        <SegmentedControl
+          tabs
+          groupLabel="看哪种记录"
+          value={tab}
+          onChange={setTab}
+          options={[
+            { value: "runs", label: "每次运行" },
+            { value: "ledger", label: "账本" },
+          ]}
+        />
+      </TitleBar>
       {error && (
         <Callout
           tone="danger"
@@ -92,7 +89,7 @@ export function RecordsView() {
           onDismiss={() => view.setState({ error: "" })}
         />
       )}
-      <div className="min-h-0 flex-1 overflow-y-auto px-6 pb-6">
+      <div className="min-h-0 flex-1 overflow-y-auto px-6 pt-4 pb-6">
         {tab === "runs" ? <RunList /> : <LedgerHistory />}
       </div>
     </section>
@@ -100,10 +97,11 @@ export function RecordsView() {
 }
 
 function RunList() {
-  const { runs, runsVersion, matters, view } = useSupervisor();
+  const { runs, runsVersion, matters, bots, view } = useSupervisor();
   const run = useRun();
   const version = useStore(runsVersion);
   const items = useStore(matters.store, (state) => state.items);
+  const all = useStore(bots.store, (state) => state.bots);
   const threadId = useStore(view, (state) => state.recordsOf) ?? "";
   const [span, setSpan] = useState<Span>("7");
   const [limit, setLimit] = useState(pageSize);
@@ -142,6 +140,9 @@ function RunList() {
           options={[
             { value: "", label: "全部对话" },
             { value: mainThread, label: "主对话" },
+            ...all
+              .filter(({ id }) => id !== mainThread)
+              .map(({ id, name }) => ({ value: id, label: `${name}（Bot）` })),
             ...items.map(({ id, title }) => ({ value: id, label: title })),
           ]}
         />
@@ -236,6 +237,11 @@ function RunCard({ record }: { readonly record: RunRecord }) {
                 {record.outcome === "failed" ? "没做完" : "被停下"}
               </Badge>
             )}
+            {record.bot && (
+              <span className="shrink-0 text-ui-sm text-ink-soft">
+                {record.bot.name}
+              </span>
+            )}
             {record.matterTitle && (
               <span className="max-w-48 shrink-0 truncate text-ui-sm text-ink-mute">
                 {record.matterTitle}
@@ -309,14 +315,16 @@ function ExportDialog({
   readonly span: Span;
   readonly onClose: () => void;
 }) {
-  const { runs, matters, saveFile } = useSupervisor();
+  const { runs, matters, bots, saveFile } = useSupervisor();
   const run = useRun();
   const [hasSessionText, setSessionText] = useState(false);
   const [isSaving, setSaving] = useState(false);
   const scope =
     threadId === mainThread
       ? "主对话"
-      : (matters.get(threadId)?.title ?? "全部对话");
+      : (matters.get(threadId)?.title ??
+        bots.get(threadId)?.name ??
+        "全部对话");
   const when = spans.find(({ value }) => value === span)!.label;
   const save = () => {
     setSaving(true);

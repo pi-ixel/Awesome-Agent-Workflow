@@ -1,13 +1,18 @@
 import type { Context } from "cordis";
 import { useMemo, useSyncExternalStore } from "react";
 import { ActivityIcon } from "../../../shared/ui/icons.tsx";
+import { pathKey } from "../../../shared/panelPaths.ts";
 import { TracePanel } from "./TracePanel.tsx";
 export const name = "trace-workbench";
 export const inject = ["trace", "project", "workbench"];
 export function apply(ctx: Context) {
   const session = ctx.project.conversation.foreground.session;
   const resolve = (project: string) => {
-    const target = ctx.project.sessions.foregroundSessionSource?.(project);
+    // 会话不在这个项目里时（如 Supervisor 的对话），看它自己的工作区。
+    const { scopes } = ctx.workbench.panels.getState();
+    const target = ctx.project.sessions.foregroundSessionSource?.(
+      scopes[pathKey(project)]?.workspace ?? project,
+    );
     return target &&
       ["codeagent", "chrys"].includes(target.agentId) &&
       target.sessionId &&

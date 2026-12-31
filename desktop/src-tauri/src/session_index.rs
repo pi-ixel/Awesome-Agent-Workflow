@@ -10,7 +10,7 @@ use rusqlite::{Connection, OptionalExtension, params};
 use serde::{Serialize, de::DeserializeOwned};
 
 /// 提取的内容或格式变了就加一，旧的自动作废。
-const VERSION: i64 = 1;
+const VERSION: i64 = 2;
 
 pub(crate) struct SessionIndex(Option<Mutex<Connection>>);
 

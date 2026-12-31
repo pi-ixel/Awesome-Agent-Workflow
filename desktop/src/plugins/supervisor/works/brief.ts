@@ -9,16 +9,27 @@ import {
   type Reference,
   type Work,
 } from "../matters/model.ts";
+import { critiqueGuide, tryRules } from "./critique.ts";
 
-/** 应用替 Supervisor 发的话都用这个来源，不算用户说的。 */
+/** 应用替 Supervisor 和 Bot 发的话都用这个来源，不算用户说的。 */
 export const supervisorSource = "supervisor";
+
+/** 是谁在对会话说话，和用户对它提的、会话也要守的规则。 */
+export interface Voice {
+  readonly speaker: string;
+  readonly rules: readonly string[];
+}
+const ruleText = ({ rules }: Voice) =>
+  rules.length
+    ? `用户一贯的要求，这件事里用得上的照做：\n${rules.map((rule) => `- ${rule}`).join("\n")}`
+    : "";
 
 export interface Outgoing {
   readonly text: string;
   readonly display: MessageDisplay;
 }
 
-/** 用户看到「Supervisor 说」，Agent 看到完整内容。 */
+/** 用户看到「Supervisor 说」或「开发 说」，Agent 看到完整内容。 */
 const message = (visible: string, folded: string, foldLabel: string) =>
   pluginMessage({ source: supervisorSource, visible, folded, foldLabel });
 
@@ -57,10 +68,10 @@ const othersText = (matter: Matter, work: Work) => {
   );
   return others.length
     ? [
-        "同一件事里别的会话负责的部分，不用你做：",
+        "同一件事里别人负责的部分，不用你做：",
         ...others.map(
           (other) =>
-            `- ${other.title}（${other.project}）${other.status === "closed" && other.note ? `：已做完，${other.note}` : ""}`,
+            `- ${other.title}${other.bot ? `（交给「${other.bot.name}」）` : `（${other.project}）`}${other.status === "closed" && other.note ? `：已做完，${other.note}` : ""}`,
         ),
       ].join("\n")
     : "";
@@ -88,6 +99,7 @@ function criteriaText(matter: Matter, work: Work): string {
 export function briefMessage(
   matter: Matter,
   work: Work,
+  voice: Voice,
   changes = "",
 ): Outgoing {
   const criteria = criteriaText(matter, work);
@@ -103,30 +115,67 @@ export function briefMessage(
       othersText(matter, work),
       changes && `你上次停下之后，项目里有这些变化：\n${changes}`,
       referencesText(work.references),
+      ruleText(voice),
       work.isReadOnly
         ? "这一项只查看和分析，不要修改任何文件，也不要运行会改变东西的命令。"
         : "",
+      tryRules(matter.risk),
       reportGuide,
     ]
       .filter(Boolean)
       .join("\n\n"),
-    "Supervisor 交办，附目标和标准",
+    `${voice.speaker} 交办，附目标和标准`,
   );
 }
 
+/** 找来挑错的：不附标准和怎么配合，免得照着清单看。 */
+export const critiqueMessage = (work: Work, { speaker }: Voice): Outgoing =>
+  message(
+    "事情做好了，准备交付。先想清楚哪里会出事、该怎么查，写成一份审视设计，先不动手查。",
+    work.task,
+    `${speaker} 请你挑错，附背景`,
+  );
+
+/** 之后对它说的：也不附标准，附上这一步怎么做。 */
+export const critiqueSay = (
+  work: Work,
+  text: string,
+  { speaker }: Voice,
+): Outgoing =>
+  message(
+    text,
+    `这条是 ${speaker} 说的，不是用户本人。\n\n${critiqueGuide(work.critiqueStep ?? "look")}`,
+    `${speaker} 说，附这一步怎么做`,
+  );
+
 /** 工作流收到的内容没有收起的部分，写成一整段。 */
-export const workflowBrief = (matter: Matter, work: Work) =>
-  briefMessage(matter, work).text;
+export const workflowBrief = (matter: Matter, work: Work, voice: Voice) =>
+  briefMessage(matter, work, voice).text;
+
+/** 交给 Bot 时说的：要做什么、整件事是什么、别的几份归谁。标准和决定在它那边的记录里。 */
+export const assignText = (matter: Matter, work: Work): string =>
+  [
+    `「${work.title}」\n${work.task}`,
+    `整件事：${matter.title}\n目标：${matter.goal}`,
+    othersText(matter, work),
+    referencesText(work.references),
+  ]
+    .filter(Boolean)
+    .join("\n\n");
 
 /** 中途补充、回答提问或让它接着做。 */
-export function sayMessage(matter: Matter, text: string): Outgoing {
+export function sayMessage(
+  matter: Matter,
+  text: string,
+  { speaker }: Voice,
+): Outgoing {
   return message(
     text,
     [
-      "这条是 Supervisor 说的，不是用户本人。",
+      `这条是 ${speaker} 说的，不是用户本人。`,
       `整件事现在的完成标准：\n${matter.criteria.map((item) => `- ${item.text}`).join("\n")}`,
       "做完后对照标准说明结果和验证用的命令、关键输出；没验证的明说没验证。",
     ].join("\n\n"),
-    "Supervisor 说，附完成标准",
+    `${speaker} 说，附完成标准`,
   );
 }

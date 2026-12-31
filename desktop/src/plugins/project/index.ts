@@ -20,6 +20,7 @@ import { createProjectForeground } from "./conversation/foreground.ts";
 import { createAnnotationDraftStore } from "./composer/annotationDraftStore.ts";
 import { createMessageImageHistory } from "./conversation/messageImageHistory.ts";
 import { createProjectComposer } from "./composer/service.ts";
+import { isPrivateWorkspace } from "./workspace/knownPaths.ts";
 import { createWorkspaceStore } from "./workspace/workspaceStore.ts";
 import { createInlineInspection } from "./workspace/inlineEligibility.ts";
 import {
@@ -220,7 +221,9 @@ export async function apply(
     });
     let previousPath: string | null = null;
     const sync = () => {
-      const { contextPath: path, viewId } = layout.navigation.getState();
+      const { contextPath: path, viewId, borrowed } = layout.navigation.getState();
+      // 插件页面借用着共用面板，用哪份布局由它定。
+      if (borrowed) return;
       if (previousPath && previousPath !== path)
         layout.panels.getState().selectScope(previousPath);
       previousPath = path;
@@ -384,6 +387,11 @@ export async function apply(
           project.service.sessions,
           ctx.host,
           loggerFactory("app"),
+          (path) =>
+            isPrivateWorkspace(
+              project.service.projects.workspace.getState(),
+              path,
+            ),
         ),
       "project:notifications",
     );

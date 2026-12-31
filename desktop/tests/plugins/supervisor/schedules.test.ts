@@ -94,8 +94,7 @@ it("在对话里建、改、停用、去掉定时任务，和界面上是同一�
     run: () => Promise.resolve(),
     notify: () => {},
   });
-  const run = createScheduleTools({
-    executor: "supervisor",
+  const tool = createScheduleTools({
     scheduledTasks: {
       ...scheduler,
       scheduleText,
@@ -104,6 +103,13 @@ it("在对话里建、改、停用、去掉定时任务，和界面上是同一�
         null,
     },
   });
+  const run = (name: string, args: Readonly<Record<string, unknown>>) =>
+    tool(name, args, {
+      threadId: "main",
+      target: { workspacePath: "", agentKey: "", sessionId: "s-main" },
+      matterId: null,
+      isUnattended: false,
+    });
   expect(
     await run("schedule_save", {
       name: "写日报",

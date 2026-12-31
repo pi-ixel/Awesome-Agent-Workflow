@@ -60,14 +60,9 @@ export function bindWorkbenchResume(
   let writing = Promise.resolve();
 
   function capture() {
-    const {
-      viewId,
-      contextPath,
-      sidebarId,
-      openDock,
-      overlay,
-      settingsInitialTab,
-    } = workbench.navigation.getState();
+    const page = workbench.navigation.getState();
+    const { sidebarId, openDock, overlay, settingsInitialTab } = page;
+    const { viewId, contextPath } = page.borrowed ?? page;
     const source =
       viewId === projectConversationPageId && contextPath
         ? project.sessions.foregroundSessionSource?.(contextPath)

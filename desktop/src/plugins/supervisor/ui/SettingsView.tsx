@@ -1,148 +1,125 @@
-/** Supervisor 的设置：上面是它用哪个 Agent，下面四块，一次只看一块，每一条都能加、能改、能去掉。 */
-import { useEffect, type ComponentType } from "react";
+/** 设置：五页各答一个问题——负责什么、凭什么做、守什么、哪些由用户定、什么时候做；Supervisor 多两页，管手下的 Bot 和全局的几项。 */
+import { useMemo, type ComponentType } from "react";
 import { useStore } from "zustand";
-import { useRegisteredSnapshot } from "../../../shared/state/useRegisteredSnapshot.ts";
-import { BrandIcon } from "../../../shared/ui/BrandIcon.tsx";
 import { Callout } from "../../../shared/ui/Callout.tsx";
-import { NavigationRow } from "../../../shared/ui/NavigationRow.tsx";
-import type { IconProps } from "../../../shared/ui/UiIcon.tsx";
-import { Listbox } from "../../../shared/ui/controls.tsx";
-import {
-  ClockIcon,
-  ShieldCheckIcon,
-  SlidersHorizontalIcon,
-  TaskListIcon,
-  TerminalIcon,
-} from "../../../shared/ui/icons.tsx";
-import { detectAgents, knownAgents } from "../threads/agents.ts";
-import { SupervisorPortrait } from "./fox/SupervisorPortrait.tsx";
+import { SegmentedControl } from "../../../shared/ui/controls/SegmentedControl.tsx";
+import { TextLink } from "../../../shared/ui/TextLink.tsx";
+import { TitleBar } from "../../../shared/ui/TitleBar.tsx";
+import { inSettings } from "../bots/config.ts";
+import { mainBot, type Bot } from "../bots/model.ts";
+import { BotHeader } from "./bots/BotHeader.tsx";
+import { AbilitySettings } from "./settings/AbilitySettings.tsx";
 import { AskSettings } from "./settings/AskSettings.tsx";
+import { AutoSettings } from "./settings/AutoSettings.tsx";
+import type { SectionProps } from "./settings/blocks.tsx";
 import { GeneralSettings } from "./settings/GeneralSettings.tsx";
+import { PositionSettings } from "./settings/PositionSettings.tsx";
 import { RuleSettings } from "./settings/RuleSettings.tsx";
-import { ScheduleSettings } from "./settings/ScheduleSettings.tsx";
-import { useRun, useSupervisor } from "./supervisorHooks.ts";
+import { TeamSettings } from "./settings/TeamSettings.tsx";
+import { useBot, useRun, useSupervisor } from "./supervisorHooks.ts";
 import type { SettingsTab } from "./view.ts";
 
-const tabs: readonly {
-  readonly id: SettingsTab;
+interface Tab {
+  readonly value: SettingsTab;
   readonly label: string;
-  readonly Icon: ComponentType<IconProps>;
-  readonly View: ComponentType;
-}[] = [
-  { id: "asks", label: "权限", Icon: ShieldCheckIcon, View: AskSettings },
-  { id: "rules", label: "规则", Icon: TaskListIcon, View: RuleSettings },
-  {
-    id: "schedules",
-    label: "定时任务",
-    Icon: ClockIcon,
-    View: ScheduleSettings,
-  },
-  {
-    id: "general",
-    label: "通用",
-    Icon: SlidersHorizontalIcon,
-    View: GeneralSettings,
-  },
+  readonly View: ComponentType<SectionProps>;
+}
+const ownTabs: readonly Tab[] = [
+  { value: "position", label: "定位", View: PositionSettings },
+  { value: "ability", label: "能力", View: AbilitySettings },
+  { value: "rules", label: "规则", View: RuleSettings },
+  { value: "asks", label: "权限", View: AskSettings },
+  { value: "auto", label: "自动化", View: AutoSettings },
+];
+const mainTabs: readonly Tab[] = [
+  ...ownTabs,
+  { value: "team", label: "Bot", View: TeamSettings },
+  { value: "general", label: "通用", View: GeneralSettings },
 ];
 
 export function SettingsView() {
-  const { view } = useSupervisor();
-  const error = useStore(view, (state) => state.error);
-  const settingsTab = useStore(view, (state) => state.settingsTab);
-  const current = tabs.find(({ id }) => id === settingsTab) ?? tabs[0]!;
+  const { view, openThread } = useSupervisor();
+  const botId = useStore(view, (state) => state.botId);
+  const bot = useBot(botId);
+  const isMain = bot.id === mainBot;
   return (
     <section
-      aria-label="Supervisor 设置"
+      aria-label={`${bot.name} 设置`}
       className="flex h-full min-h-0 min-w-0 flex-1 flex-col bg-base"
     >
-      <header className="flex min-h-11 shrink-0 items-center border-b border-line px-5">
-        <h2 className="text-ui-base font-semibold text-ink">设置</h2>
-      </header>
-      {error && (
-        <Callout
-          tone="danger"
-          title={error}
-          className="mx-6 mt-3"
-          onDismiss={() => view.setState({ error: "" })}
-        />
-      )}
-      <div className="min-h-0 flex-1 overflow-y-auto px-6 pt-8 pb-12">
-        <div className="mx-auto flex max-w-2xl flex-col">
-          <Who />
-          <nav
-            aria-label="设置分类"
-            className="mt-7 mb-6 grid grid-cols-4 gap-2.5"
+      {isMain ? (
+        <TitleBar>
+          <TextLink
+            className="text-ui-base text-ink-mute hover:text-ink"
+            onClick={() => openThread(mainBot)}
           >
-            {tabs.map(({ id, label, Icon }) => {
-              const isCurrent = id === current.id;
-              return (
-                <NavigationRow
-                  key={id}
-                  layout="compound"
-                  aria-current={isCurrent ? "true" : undefined}
-                  className={`flex-col items-center gap-2 rounded-popover! border px-2 pt-4 pb-3 text-ui-base ${isCurrent ? "border-line-strong bg-surface text-ink" : "border-line text-ink-mute hover:border-line-strong hover:text-ink"}`}
-                  onClick={() => view.setState({ settingsTab: id, error: "" })}
-                >
-                  <span
-                    className={`grid size-9 place-items-center rounded-control transition-colors ${isCurrent ? "bg-skill-reference-lilac/15 text-skill-reference-lilac" : "bg-raised"}`}
-                  >
-                    <Icon className="ui-icon-18" />
-                  </span>
-                  <span className="max-w-full truncate">{label}</span>
-                </NavigationRow>
-              );
-            })}
-          </nav>
-          <current.View />
-        </div>
-      </div>
+            {bot.name}
+          </TextLink>
+          <span className="text-ink-ghost">/</span>
+          <h2 className="text-ui-base font-semibold text-ink">设置</h2>
+        </TitleBar>
+      ) : (
+        <BotHeader bot={bot} tab="settings" />
+      )}
+      <Pages bot={bot} tabs={isMain ? mainTabs : ownTabs} />
     </section>
   );
 }
 
-/** 它是谁：用哪个 Agent。换了之后对话接着聊，前面的还能看。模型在对话的输入框里选。 */
-function Who() {
-  const { agents, settings } = useSupervisor();
+function Pages({
+  bot,
+  tabs,
+}: {
+  readonly bot: Bot;
+  readonly tabs: readonly Tab[];
+}) {
+  const { view, config } = useSupervisor();
   const run = useRun();
-  const state = useStore(settings.store);
-  const configuration = useRegisteredSnapshot(
-    agents.configuration,
-    (current) => current,
+  const error = useStore(view, (state) => state.error);
+  const tab = useStore(view, (state) => state.settingsTab);
+  const current = tabs.find(({ value }) => value === tab) ?? tabs[0]!;
+  const options = useMemo(
+    () => tabs.map(({ value, label }) => ({ value, label })),
+    [tabs],
   );
-  const active = configuration?.activeAgentId || agents.selectedId;
-  const agentId = state.agentId || active;
-  useEffect(() => detectAgents(agents), [agents]);
-  const options = knownAgents(agents)
-    .filter(
-      ({ id, isInstalled }) => isInstalled || id === agentId || id === active,
-    )
-    .map(({ id, name }) => ({ value: id, label: name }));
-  const current = agents.resolve(agentId);
-  const all =
-    options.some(({ value }) => value === agentId) || !current
-      ? options
-      : [...options, { value: agentId, label: current.displayName }];
-  const name = all.find(({ value }) => value === agentId)?.label ?? agentId;
   return (
-    <div className="flex flex-col items-center gap-3">
-      <SupervisorPortrait pose="ready" size="settings" />
-      <Listbox
-        label="Agent"
-        value={agentId}
-        triggerLabel={
-          <span className="flex min-w-0 items-center gap-2">
-            {current?.icon ? (
-              <BrandIcon {...current.icon} />
-            ) : (
-              <TerminalIcon className="ui-icon-16 shrink-0 text-ink-mute" />
-            )}
-            <span className="truncate">{name}</span>
-          </span>
-        }
-        className="min-h-8 py-1 text-ui-base"
-        onChange={(next) => void run(settings.change({ agentId: next }))}
-        options={all}
-      />
-    </div>
+    <>
+      <div className="shrink-0 overflow-x-auto border-b border-line px-6">
+        <div className="mx-auto max-w-2xl">
+          <SegmentedControl
+            tabs
+            groupLabel="设置分类"
+            appearance="sliding-underline"
+            value={current.value}
+            onChange={(settingsTab) =>
+              view.setState({ settingsTab, error: "" })
+            }
+            options={options}
+          />
+        </div>
+      </div>
+      {error && (
+        <Callout
+          tone="danger"
+          title={error}
+          className="mx-6 mt-3 shrink-0"
+          onDismiss={() => view.setState({ error: "" })}
+        />
+      )}
+      <div
+        // 换一页从头看起。
+        key={`${bot.id} ${current.value}`}
+        className="min-h-0 flex-1 overflow-y-auto px-6 pt-5 pb-12"
+      >
+        <div className="mx-auto max-w-2xl">
+          <current.View
+            bot={bot}
+            onEdit={(edit) =>
+              run(config.edit(bot.id, edit, { basis: inSettings }))
+            }
+          />
+        </div>
+      </div>
+    </>
   );
 }

@@ -1261,4 +1261,41 @@ export function StethoscopeIcon(props: IconProps) {
     </Svg>
   );
 }
-export function MicIcon(props:IconProps){return <Svg {...props}><rect x="7" y="2" width="10" height="12.5" rx="5"/><path d="M4 14a9 9 0 0 0 16 0M12 19v3"/></Svg>}
+export function MicIcon(props: IconProps) {
+  return (
+    <Svg {...props}>
+      <rect x="7" y="2" width="10" height="12.5" rx="5" />
+      <path d="M4 14a9 9 0 0 0 16 0M12 19v3" />
+    </Svg>
+  );
+}
+
+/** 收件箱（Lucide inbox）：Supervisor 独立汇报箱入口。 */
+export function InboxIcon(props: IconProps) {
+  return (
+    <Svg {...props}>
+      <polyline points="22 12 16 12 14 15 10 15 8 12 2 12" />
+      <path d="M5.45 5.11 2 12v6a2 2 0 0 0 2 2h16a2 2 0 0 0 2-2v-6l-3.45-6.89A2 2 0 0 0 16.76 4H7.24a2 2 0 0 0-1.79 1.11z" />
+    </Svg>
+  );
+}
+
+/** 撤回一次改动。 */
+export function UndoIcon(props: IconProps) {
+  return (
+    <Svg {...props}>
+      <path d="M9 14 4 9l5-5" />
+      <path d="M4 9h10.5a5.5 5.5 0 0 1 0 11H11" />
+    </Svg>
+  );
+}
+/** 定位：负责什么。 */
+export function TargetIcon(props: IconProps) {
+  return (
+    <Svg {...props}>
+      <circle cx="12" cy="12" r="9" />
+      <circle cx="12" cy="12" r="5" />
+      <circle cx="12" cy="12" r="1" />
+    </Svg>
+  );
+}

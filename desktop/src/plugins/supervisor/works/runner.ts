@@ -20,6 +20,7 @@ import {
   holdsWorkspace,
   isOpen,
   isReady,
+  isUpward,
   sameProject,
   sameSession,
   type Matter,
@@ -31,32 +32,64 @@ import {
 } from "../matters/model.ts";
 import { traced, withWork, type MatterStore } from "../matters/store.ts";
 import type { WorkflowSource } from "../workflows/source.ts";
+import { botStateOf, carriedUp, type Delegation } from "./delegation.ts";
 import {
   briefMessage,
+  critiqueMessage,
+  critiqueSay,
   sayMessage,
   supervisorSource,
   workflowBrief,
   type Outgoing,
+  type Voice,
 } from "./brief.ts";
+
+import { refusedText } from "./critique.ts";
+import { isActing, mustRefuse } from "./lookOnly.ts";
 
 type SessionItem = LiveSessionSnapshot["items"][number];
 
-/** 执行会话里发生的、要 Supervisor 看一眼的事。 */
+/** 要负责这件事的 Supervisor 或 Bot 来看一眼的事。 */
 export interface WorkEvent {
+  /** 哪一份；说给 Bot 整件事的为空。 */
   readonly workId: string;
-  readonly kind: "stopped" | "failed" | "interrupted";
-  /** 用户这期间在会话里说的话。 */
+  readonly kind:
+    /** 会话停下了、出错了、应用关过没做完。 */
+    | "stopped"
+    | "failed"
+    | "interrupted"
+    /** Bot 交回了、在问、用户在它那边说不做了。 */
+    | "handed"
+    | "asked"
+    | "dropped"
+    /** 用户在 Bot 那边改了要求，或定了一件事。 */
+    | "changed"
+    | "decided"
+    /** 说给 Bot 的：Supervisor 交来的、后来说的。 */
+    | "assigned"
+    | "told";
+  /** 用户这期间在会话里、在 Bot 那边说的话。 */
   readonly userSaid: readonly string[];
   /** 用户说了新的话，原来要说的没有发。 */
   readonly dropped?: string;
   /** 本来在等用户验收，他又在会话里说了话，验收先撤下了。 */
   readonly isReviewWithdrawn?: true;
+  /** 交来的、说的，或改了什么。 */
+  readonly text?: string;
 }
 
 export interface RunnerDeps {
   readonly matters: MatterStore;
   readonly project: Pick<ProjectService, "sessions" | "conversation">;
   readonly workflows?: Pick<WorkflowSource, "current" | "subscribe">;
+  /** 交给 Bot 的那一份怎么开始、说话、停下和收下。 */
+  readonly delegation?: Delegation;
+  /** 开会话的一方要它守的规则：用户对 Supervisor 或 Bot 提的要求，做事的会话也要守。 */
+  readonly rulesOf?: (matter: Matter) => readonly string[];
+  /** 用户在 Bot 那件事的对话里说过的话。 */
+  readonly saidIn?: (child: Matter) => readonly string[];
+  /** 派它的是谁，会话里写明是谁说的。 */
+  readonly speakerOf?: (matter: Matter) => string;
   /** 新会话用哪个 Agent。 */
   readonly agentId: () => string;
   /** 会话现在不能用的原因。 */
@@ -78,9 +111,12 @@ export interface RunnerDeps {
 }
 
 const replyLimit = 4000;
+/** 用户在 Bot 那边说过的，带上最近几句。 */
+const saidCount = 5;
+const saidLimit = 200;
 const idleTimeoutMs = 20 * 60_000;
-/** 连续推进几次没有新的标准做到，就停下找用户。 */
-export const maxPushes = 3;
+/** 只能看的时候动手，提醒几次还这样就算了。 */
+const maxRefusals = 2;
 
 const clip = (text: string, limit: number) => {
   const chars = [...text.trim()];
@@ -181,10 +217,58 @@ export function createWorkRunner(deps: RunnerDeps) {
     timer?: ReturnType<typeof setTimeout>;
     /** 是程序让它停的，不算用户停下。 */
     isStopping?: boolean;
+    /** 只能看的时候动了手，被停下；连着几次。 */
+    isRefused?: boolean;
+    refusals?: number;
     /** 收了工又被叫起来：原来在等的事。结果不是用户说了话，就当没发生过。 */
     reopened?: { readonly waiting: Waiting | undefined };
   }
   const watched = new Map<string, Watched>();
+
+  /** 这一步只能看：在想怎么挑错，或照设计看。用户自己在里面说话时听他的。 */
+  const isLookOnly = (work: Work | undefined, session: WorkSession) =>
+    work?.isCritique === true &&
+    work.critiqueStep !== "try" &&
+    !userMessagesOf(live(session)?.items ?? [], work.seenAt).length;
+
+  function refuses(
+    session: { readonly workspacePath: string; readonly sessionId: string },
+    calls: Parameters<typeof mustRefuse>[0],
+  ): boolean {
+    for (const matter of matters.store.getState().items.filter(isOpen))
+      for (const work of matter.works) {
+        if (
+          !work.isCritique ||
+          !work.session ||
+          !sameSession(work.session, { ...work.session, ...session })
+        )
+          continue;
+        if (!isLookOnly(work, work.session) || !mustRefuse(calls)) return false;
+        const entry = watched.get(keyOf(matter.id, work.id));
+        if (entry) entry.isRefused = true;
+        return true;
+      }
+    return false;
+  }
+
+  /** 有的 Agent 不请求批准就动手：看到了就停下它。 */
+  function watchActs(matterId: string, workId: string, entry: Watched) {
+    const kinds = new Map<string, unknown>();
+    return sessions.watchEvents(entry.session, (event) => {
+      if (event.type !== "tool_call" && event.type !== "tool_call_update")
+        return;
+      if (event.kind) kinds.set(event.toolCallId, event.kind);
+      if (
+        entry.isStopping ||
+        !isActing({ ...event, kind: kinds.get(event.toolCallId) }) ||
+        !isLookOnly(workOf(matterId, workId), entry.session)
+      )
+        return;
+      entry.isStopping = true;
+      entry.isRefused = true;
+      conversation.cancel(entry.session);
+    });
+  }
 
   function watch(matterId: string, workId: string, session: WorkSession) {
     const key = keyOf(matterId, workId);
@@ -196,9 +280,13 @@ export function createWorkRunner(deps: RunnerDeps) {
       stop: () => {
         clearTimeout(entry.timer);
         stopTurns();
+        stopActs();
         watched.delete(key);
       },
     };
+    const stopActs = workOf(matterId, workId)?.isCritique
+      ? watchActs(matterId, workId, entry)
+      : () => {};
     const stopTurns = sessions.watchTurns(session, (event) => {
       clearTimeout(entry.timer);
       if (event.type === "started") {
@@ -324,6 +412,14 @@ export function createWorkRunner(deps: RunnerDeps) {
       return;
     }
 
+    if (entry.isRefused) {
+      entry.isRefused = false;
+      // 有的 Agent 被拒绝之后会接着说完，那就不用提醒。
+      const isCutShort = isOwnStop || items.at(-1)?.kind !== "assistant";
+      if (isCutShort && !userSaid.length)
+        return void (await afterRefusal(matterId, work, entry));
+    }
+
     const isFailed = event.outcome === "failed";
     const outbox = work.outbox;
     const isDropped = outbox !== undefined && userSaid.length > 0;
@@ -340,12 +436,16 @@ export function createWorkRunner(deps: RunnerDeps) {
         })),
       ),
     );
-    // 停下时有话要说：直接接着说；用户正看着就等他离开。
+    // 停下时有话要说：直接接着说；用户正看着或项目被别的会话占着就等一下。
     if (outbox && !isDropped && !isFailed) {
       await flush(matterId, workId);
+      void pump();
       return;
     }
-    if (isOwnStop && !userSaid.length) return;
+    if (isOwnStop && !userSaid.length) {
+      void pump();
+      return;
+    }
     deps.onEvent(matterId, {
       workId,
       kind: isFailed ? "failed" : "stopped",
@@ -355,6 +455,21 @@ export function createWorkRunner(deps: RunnerDeps) {
         ? { isReviewWithdrawn: true as const }
         : {}),
     });
+    void pump();
+  }
+
+  /** 提醒它只能看，让它接着想；总要动手的，这一遍就不挑了，如实告诉用户。 */
+  async function afterRefusal(matterId: string, work: Work, entry: Watched) {
+    entry.refusals = (entry.refusals ?? 0) + 1;
+    const matter = matters.get(matterId);
+    if (matter && entry.refusals <= maxRefusals)
+      return deliver(matter, work, entry.session, refusedText);
+    await patch(matterId, work.id, {
+      status: "failed",
+      note: "这一步只能看，它总要动手，已经停下",
+      endedAt: matters.now(),
+    });
+    deps.onEvent(matterId, { workId: work.id, kind: "failed", userSaid: [] });
     void pump();
   }
 
@@ -371,9 +486,12 @@ export function createWorkRunner(deps: RunnerDeps) {
   function askNext() {
     for (const matter of matters.store.getState().items) {
       if (!isOpen(matter) || matter.waiting) continue;
-      if (matter.works.some(({ status }) => status === "waiting"))
+      // Bot 在等用户的，由它那件事自己请。
+      const isAsking = ({ status, how }: Work) =>
+        status === "waiting" && how !== "bot";
+      if (matter.works.some(isAsking))
         void matters.note(matter.id, (current) => {
-          const next = current.works.find(({ status }) => status === "waiting");
+          const next = current.works.find(isAsking);
           return !isOpen(current) || current.waiting || !next
             ? null
             : { ...current, waiting: askFor(next) };
@@ -498,6 +616,79 @@ export function createWorkRunner(deps: RunnerDeps) {
           if (work.run && work.status !== "closed") void syncRun(matter, work);
   }
 
+  // ---- 交给 Bot 的 ----
+
+  const syncingBots = new Set<string>();
+  /** 它那边有了变化，这一份跟着变；交回、在问的，叫 Supervisor 来看。 */
+  async function syncBot(matter: Matter, work: Work, child: Matter) {
+    const key = keyOf(matter.id, work.id);
+    if (syncingBots.has(key)) return;
+    const { status, note, reply, news } = botStateOf(child);
+    const isNews = news !== undefined && news.at !== work.endedAt;
+    const isHeld = matter.waiting?.workId === work.id;
+    if (
+      work.status === status &&
+      work.note === note &&
+      !isNews &&
+      !(isHeld && status === "running")
+    )
+      return;
+    syncingBots.add(key);
+    try {
+      await matters.note(matter.id, (current) => {
+        const next = withWork(current, work.id, {
+          status,
+          note,
+          ...(reply === undefined ? {} : { reply: clip(reply, replyLimit) }),
+          ...(news ? { endedAt: news.at } : {}),
+        });
+        const { waiting } = current;
+        return {
+          ...next,
+          waiting:
+            status === "stopped" && !news && !waiting
+              ? {
+                  kind: "stopped",
+                  text: `「${work.bot?.name ?? "Bot"}」那一份停下了。要接着做，在这里说一声，或直接跟它说。`,
+                  workId: work.id,
+                  at: matters.now(),
+                }
+              : status === "running" && waiting?.workId === work.id
+                ? undefined
+                : waiting,
+        };
+      });
+    } finally {
+      syncingBots.delete(key);
+    }
+    if (isNews)
+      deps.onEvent(matter.id, {
+        workId: work.id,
+        kind: news.kind,
+        userSaid: (deps.saidIn?.(child) ?? [])
+          .slice(-saidCount)
+          .map((said) => clip(said, saidLimit)),
+      });
+    if (isNews || status === "stopped") void pump();
+    // 记下的这一会儿，它那边可能又变了。
+    syncBots();
+  }
+  function syncBots() {
+    if (disposed || !isStarted) return;
+    for (const child of matters.store.getState().items) {
+      if (!child.parent) continue;
+      const matter = matters.get(child.parent.matterId);
+      const work = matter?.works.find(({ id }) => id === child.parent!.workId);
+      if (
+        matter &&
+        isOpen(matter) &&
+        work?.matterId === child.id &&
+        work.status !== "closed"
+      )
+        void syncBot(matter, work, child);
+    }
+  }
+
   // ---- 开始 ----
 
   /** 正在新开会话的项目：会话还没有编号时据此认出它。 */
@@ -534,6 +725,20 @@ export function createWorkRunner(deps: RunnerDeps) {
       });
     });
   }
+
+  /** 是谁在说话、要会话守哪些规则。 */
+  const voiceOf = (matter: Matter): Voice => ({
+    speaker: deps.speakerOf?.(matter) ?? "Supervisor",
+    rules: deps.rulesOf?.(matter) ?? [],
+  });
+
+  /** 挑错的会话发话之前，把 Agent 自己的只读模式开上或关掉；没有这种模式的靠上面两道。 */
+  const setLookOnly = (work: Work, session: WorkSession) =>
+    work.isCritique
+      ? (sessions
+          .setSessionReadOnly?.(session, work.critiqueStep !== "try")
+          .catch(() => false) ?? Promise.resolve(false))
+      : Promise.resolve(false);
 
   function send(session: WorkSession, message: Outgoing) {
     if (
@@ -634,6 +839,13 @@ export function createWorkRunner(deps: RunnerDeps) {
       });
       const work = matter?.works.find(({ id }) => id === workId);
       if (!matter || work?.status !== "running") return;
+      if (work.how === "bot") {
+        if (!deps.delegation) throw new Error("现在不能交给 Bot");
+        const childId = await deps.delegation.start(matter, work);
+        await patch(matterId, workId, { matterId: childId, isSent: true });
+        syncBots();
+        return;
+      }
       if (work.how === "workflow") {
         const flow = deps.workflows?.current();
         if (!flow || !work.workflow) throw new Error("工作流现在不能用");
@@ -642,7 +854,7 @@ export function createWorkRunner(deps: RunnerDeps) {
           workflowId: work.workflow.id,
           entry: work.workflow.entry,
           title: work.title,
-          text: workflowBrief(matter, work),
+          text: workflowBrief(matter, work, voiceOf(matter)),
         });
         await patch(matterId, workId, {
           run: { project: work.project, runId },
@@ -673,7 +885,13 @@ export function createWorkRunner(deps: RunnerDeps) {
       const latest = matters.get(matterId);
       const ready = workOf(matterId, workId);
       if (!latest || !isOpen(latest) || ready?.status !== "running") return;
-      send(session, briefMessage(latest, ready, changes));
+      await setLookOnly(ready, session);
+      send(
+        session,
+        ready.isCritique
+          ? critiqueMessage(ready, voiceOf(latest))
+          : briefMessage(latest, ready, voiceOf(latest), changes),
+      );
       await patch(matterId, workId, { isSent: true, seenAt: matters.now() });
     } catch (cause) {
       const reason = describeUnknownError(cause);
@@ -690,6 +908,27 @@ export function createWorkRunner(deps: RunnerDeps) {
     }
   }
 
+  const delivering = new Set<string>();
+  /** 占着项目的：还在做、正在发话，或刚停下还没完全退出的会话都不让别的会话同时改。 */
+  const isOccupying = (matter: Matter, work: Work) =>
+    !work.isReadOnly &&
+    work.how !== "bot" &&
+    ((isOpen(matter) &&
+      (holdsWorkspace(work) || delivering.has(keyOf(matter.id, work.id)))) ||
+      (work.session !== undefined && isRunning(work.session)));
+
+  const isProjectBusy = (project: string, except?: string) =>
+    matters.store
+      .getState()
+      .items.some((matter) =>
+        matter.works.some(
+          (work) =>
+            keyOf(matter.id, work.id) !== except &&
+            sameProject(work.project, project) &&
+            isOccupying(matter, work),
+        ),
+      );
+
   let pumping: Promise<void> = Promise.resolve();
   /** 开始能开始的：前面几项做完了，同一个项目里没有别的会话在改。 */
   const pump = (): Promise<void> => {
@@ -700,26 +939,42 @@ export function createWorkRunner(deps: RunnerDeps) {
     if (disposed || !isStarted || deps.isExiting?.()) return;
     await matters.settled();
     const items = matters.store.getState().items;
-    const busy = items
-      .filter(isOpen)
-      .flatMap(({ works }) => works)
-      .filter(holdsWorkspace)
-      .map(({ project: path }) => path);
-    // 先建的事项先开始。
+    const busy = items.flatMap((matter) =>
+      matter.works
+        .filter((work) => isOccupying(matter, work))
+        .map(({ project: path }) => path),
+    );
+    // 先建的事项先开始；等着项目空出来的放着的话也在这里发出。
     for (const matter of [...items].sort((a, b) => a.createdAt - b.createdAt)) {
       if (!isOpen(matter) || !matter.approved) continue;
       for (const work of matter.works) {
+        if (
+          work.outbox?.reason === "busy" &&
+          work.session &&
+          !isRunning(work.session) &&
+          !deps.isViewing(work.session) &&
+          !delivering.has(keyOf(matter.id, work.id))
+        ) {
+          const isHolding = !work.isReadOnly && work.how !== "bot";
+          if (
+            !isHolding ||
+            !busy.some((path) => sameProject(path, work.project))
+          ) {
+            if (isHolding) busy.push(work.project);
+            void flush(matter.id, work.id);
+          }
+          continue;
+        }
         if (work.status !== "planned" && work.status !== "queued") continue;
         if (!isReady(matter, work)) continue;
-        if (
-          !work.isReadOnly &&
-          busy.some((path) => sameProject(path, work.project))
-        ) {
+        // 只查看的、交给 Bot 的都不占项目：Bot 开的会话自己排队。
+        const isHolding = !work.isReadOnly && work.how !== "bot";
+        if (isHolding && busy.some((path) => sameProject(path, work.project))) {
           if (work.status !== "queued")
             await patch(matter.id, work.id, { status: "queued" });
           continue;
         }
-        if (!work.isReadOnly) busy.push(work.project);
+        if (isHolding) busy.push(work.project);
         void launch(matter.id, work.id);
       }
     }
@@ -727,7 +982,7 @@ export function createWorkRunner(deps: RunnerDeps) {
 
   // ---- 说话 ----
 
-  /** 发出放着的话。发不了（还在忙、用户又在看）时留着。 */
+  /** 发出放着的话。发不了（还在忙、项目被占着、用户又在看）时留着。 */
   async function flush(
     matterId: string,
     workId: string,
@@ -737,7 +992,8 @@ export function createWorkRunner(deps: RunnerDeps) {
     const work = workOf(matterId, workId);
     if (!matter || !work?.outbox || !work.session) return false;
     const { session, outbox } = work;
-    if (isRunning(session)) return false;
+    const key = keyOf(matterId, workId);
+    if (delivering.has(key) || isRunning(session)) return false;
     if (!isForced && deps.isViewing(session)) {
       if (outbox.reason !== "viewing")
         await patch(matterId, workId, {
@@ -745,8 +1001,16 @@ export function createWorkRunner(deps: RunnerDeps) {
         });
       return false;
     }
-    await patch(matterId, workId, { outbox: undefined });
+    if (!work.isReadOnly && isProjectBusy(work.project, key)) {
+      if (outbox.reason !== "busy")
+        await patch(matterId, workId, {
+          outbox: { ...outbox, reason: "busy" },
+        });
+      return false;
+    }
+    delivering.add(key);
     try {
+      await patch(matterId, workId, { outbox: undefined });
       await deliver(matter, work, session, outbox.text);
       return true;
     } catch (cause) {
@@ -756,6 +1020,8 @@ export function createWorkRunner(deps: RunnerDeps) {
       });
       deps.onEvent(matterId, { workId, kind: "failed", userSaid: [] });
       return false;
+    } finally {
+      delivering.delete(key);
     }
   }
 
@@ -765,42 +1031,63 @@ export function createWorkRunner(deps: RunnerDeps) {
     known: WorkSession,
     text: string,
   ) {
-    let session = known;
-    const state = live(session);
-    if (!state || state.connectionFailure || state.agentCrashed) {
-      session = await openSession(matter, work);
-      await link(matter.id, work.id, session);
+    const key = keyOf(matter.id, work.id);
+    const isOuter = !delivering.has(key);
+    if (isOuter) delivering.add(key);
+    try {
+      let session = known;
+      const state = live(session);
+      if (!state || state.connectionFailure || state.agentCrashed) {
+        session = await openSession(matter, work);
+        await link(matter.id, work.id, session);
+      }
+      await whenIdle(session);
+      await sessions.pluginSessionReady(session);
+      const latest = matters.get(matter.id) ?? matter;
+      // 刚审过设计的，步骤以现在的为准。
+      const current = workOf(matter.id, work.id) ?? work;
+      await setLookOnly(current, session);
+      // 上次没能把交代发出去的，这次一起发。
+      if (work.isSent)
+        send(
+          session,
+          current.isCritique
+            ? critiqueSay(current, text, voiceOf(latest))
+            : sayMessage(latest, text, voiceOf(latest)),
+        );
+      else {
+        const brief = current.isCritique
+          ? critiqueMessage(current, voiceOf(latest))
+          : briefMessage(latest, work, voiceOf(latest));
+        send(session, { ...brief, text: `${brief.text}\n\n补充：${text}` });
+      }
+      await matters.note(matter.id, (current) => ({
+        ...traced(
+          withWork(current, work.id, {
+            status: "running",
+            isSent: true,
+            note: "",
+            seenAt: matters.now(),
+            startedAt: matters.now(),
+          }),
+          {
+            at: matters.now(),
+            by: "supervisor",
+            workId: work.id,
+            text: `对会话说：${text}`,
+          },
+        ),
+        // 又接着做了：等他看的、已经交回的都不算了。
+        waiting:
+          current.waiting?.workId === work.id ||
+          current.waiting?.kind === "limit" ||
+          (current.waiting && isUpward(current.waiting.kind))
+            ? undefined
+            : current.waiting,
+      }));
+    } finally {
+      if (isOuter) delivering.delete(key);
     }
-    await whenIdle(session);
-    await sessions.pluginSessionReady(session);
-    const latest = matters.get(matter.id) ?? matter;
-    // 上次没能把交代发出去的，这次一起发。
-    if (work.isSent) send(session, sayMessage(latest, text));
-    else {
-      const brief = briefMessage(latest, work);
-      send(session, { ...brief, text: `${brief.text}\n\n补充：${text}` });
-    }
-    await matters.note(matter.id, (current) => ({
-      ...traced(
-        withWork(current, work.id, {
-          status: "running",
-          isSent: true,
-          note: "",
-          seenAt: matters.now(),
-          startedAt: matters.now(),
-        }),
-        {
-          at: matters.now(),
-          by: "supervisor",
-          workId: work.id,
-          text: `对会话说：${text}`,
-        },
-      ),
-      waiting:
-        current.waiting?.workId === work.id || current.waiting?.kind === "limit"
-          ? undefined
-          : current.waiting,
-    }));
   }
 
   /**
@@ -813,6 +1100,8 @@ export function createWorkRunner(deps: RunnerDeps) {
     workId: string,
     text: string,
     isUrgent = false,
+    /** 转达用户的回答；Bot 在等他答的那个问题就此有了答案。 */
+    isAnswer = false,
   ): Promise<Outbox["reason"] | "planned" | null> {
     const matter = matters.get(matterId);
     const work = workOf(matterId, workId);
@@ -822,6 +1111,33 @@ export function createWorkRunner(deps: RunnerDeps) {
       throw new Error(
         "这一项由工作流在做，不能直接说话。要改要求，请用户在运行里处理",
       );
+    if (work.matterId) {
+      if (!deps.delegation) throw new Error("现在不能和 Bot 说话");
+      // 回答它的提问不算推进，它问几次都能答。
+      const isReply = matters.get(work.matterId)?.waiting?.kind === "upward";
+      await deps.delegation.say(work, text, { isUrgent, isAnswer });
+      await matters.note(matterId, (current) => ({
+        ...traced(
+          withWork(current, workId, (item) => ({
+            status: "running",
+            note: "",
+            pushes: item.pushes + (isReply || isAnswer ? 0 : 1),
+          })),
+          {
+            at: matters.now(),
+            by: "supervisor",
+            workId,
+            text: `对「${work.bot?.name ?? "Bot"}」说：${text}`,
+          },
+        ),
+        waiting:
+          current.waiting?.workId === workId ||
+          current.waiting?.kind === "limit"
+            ? undefined
+            : current.waiting,
+      }));
+      return null;
+    }
     if (!session) {
       await matters.change(matterId, (current) =>
         withWork(current, workId, (item) => ({
@@ -861,6 +1177,11 @@ export function createWorkRunner(deps: RunnerDeps) {
       return "busy";
     }
     if (deps.isViewing(session)) return hold("viewing");
+    if (
+      !work.isReadOnly &&
+      isProjectBusy(work.project, keyOf(matterId, workId))
+    )
+      return hold("busy");
     // 停下和读到用户的话之间有一小会儿：用户刚说的话还没看过，先看再说。
     await patch(matterId, workId, ({ pushes }) => ({ pushes: pushes + 1 }));
     await deliver(matter, work, session, text);
@@ -909,12 +1230,41 @@ export function createWorkRunner(deps: RunnerDeps) {
       void pump();
       return;
     }
+    if (work.matterId && work.status !== "closed") {
+      const key = keyOf(matterId, workId);
+      // 是这边让它停的，不当成它有了新情况。
+      syncingBots.add(key);
+      try {
+        const at = await deps.delegation?.stop(work, by, reason);
+        await patch(
+          matterId,
+          workId,
+          {
+            status: by === "user" ? "stopped" : "idle",
+            endedAt: at,
+            note: reason,
+          },
+          {
+            by,
+            text: `停下「${work.title}」${reason ? `：${reason}` : ""}`,
+          },
+        );
+      } finally {
+        syncingBots.delete(key);
+      }
+      void pump();
+      return;
+    }
     if (isActive && work.run)
       await deps.workflows?.current()?.stop(work.run.runId);
     else if (isActive && work.session && isRunning(work.session)) {
+      const session = work.session;
       const entry = watched.get(keyOf(matterId, workId));
       if (entry) entry.isStopping = true;
-      conversation.cancel(work.session);
+      conversation.cancel(session);
+      void whenIdle(session)
+        .catch(() => undefined)
+        .finally(() => void pump());
     }
     await patch(
       matterId,
@@ -933,15 +1283,28 @@ export function createWorkRunner(deps: RunnerDeps) {
   async function close(matterId: string, workId: string, summary: string) {
     const work = workOf(matterId, workId);
     if (!work) throw new Error("没有这个执行会话");
+    const child = work.matterId ? matters.get(work.matterId) : undefined;
+    if (child && isOpen(child) && child.waiting?.kind !== "handed")
+      throw new Error(
+        child.waiting?.kind === "upward"
+          ? `「${work.bot?.name}」在问你，还没有交回：先用 work_say 回答它`
+          : `「${work.bot?.name}」还在做，交回之后再收下；不要它做了用 work_stop`,
+      );
     if (work.status === "running" || work.status === "waiting")
       throw new Error("会话还在做，停下后再说做完了");
     await matters.change(matterId, (matter) =>
       traced(
-        withWork(matter, workId, {
-          status: "closed",
-          note: summary,
-          outbox: undefined,
-        }),
+        {
+          ...withWork(matter, workId, {
+            status: "closed",
+            note: summary,
+            outbox: undefined,
+            ...(child ? { pushes: 0 } : {}),
+          }),
+          ...(child
+            ? { criteria: carriedUp(matter, work, child, matters.get) }
+            : {}),
+        },
         {
           at: matters.now(),
           by: "supervisor",
@@ -950,6 +1313,7 @@ export function createWorkRunner(deps: RunnerDeps) {
         },
       ),
     );
+    if (child && isOpen(child)) await deps.delegation?.accept(child);
     void pump();
   }
 
@@ -990,6 +1354,12 @@ export function createWorkRunner(deps: RunnerDeps) {
     for (const matter of matters.store.getState().items) {
       if (!isOpen(matter)) continue;
       for (const work of matter.works) {
+        // 交给 Bot 的看它那边的事；还没建好就关了应用的重新开始。
+        if (work.how === "bot") {
+          if (work.status === "running" && !work.matterId)
+            await patch(matter.id, work.id, { status: "planned" });
+          continue;
+        }
         if (
           work.run ||
           (work.status !== "running" && work.status !== "waiting")
@@ -1024,10 +1394,12 @@ export function createWorkRunner(deps: RunnerDeps) {
     }
     sync();
     syncRuns();
+    syncBots();
     stops.push(
       matters.store.subscribe((next, previous) => {
         if (next.items === previous.items) return;
         sync();
+        syncBots();
         askNext();
       }),
       sessions.activity.subscribe(syncWaiting),
@@ -1069,6 +1441,7 @@ export function createWorkRunner(deps: RunnerDeps) {
     stop,
     close,
     isDispatched,
+    refuses,
     dispose: () => {
       disposed = true;
       stops.forEach((stopOne) => stopOne());
