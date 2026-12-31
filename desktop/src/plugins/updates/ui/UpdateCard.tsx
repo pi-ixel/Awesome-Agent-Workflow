@@ -10,6 +10,7 @@ import {
 import type { UpdateManifest } from "../../host/types.ts";
 import type { UpdatesService } from "../service.ts";
 import { ReleaseNotes } from "./UpdateReleaseNotes.tsx";
+import { TextLink } from "../../../shared/ui/TextLink.tsx";
 import { ActionButton } from "../../../shared/ui/controls.tsx";
 import { ArrowDownToLineIcon } from "../../../shared/ui/icons.tsx";
 
@@ -183,14 +184,13 @@ export function UpdateCard({
       )}
       {feedback}
       <footer className="flex flex-wrap items-center justify-end gap-2">
-        <button
-          type="button"
-          className="mr-auto text-accent-ink"
+        <TextLink
+          className="mr-auto"
           aria-expanded={expanded}
           onClick={() => resize(!expanded)}
         >
           {expanded ? "收起详情" : "查看更新详情"}
-        </button>
+        </TextLink>
         <ActionButton
           tone="secondary"
           type="button"
