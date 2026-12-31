@@ -221,7 +221,9 @@ export async function apply(
     });
     let previousPath: string | null = null;
     const sync = () => {
-      const { contextPath: path, viewId } = layout.navigation.getState();
+      const { contextPath: path, viewId, borrowed } = layout.navigation.getState();
+      // 插件页面借用着共用面板，用哪份布局由它定。
+      if (borrowed) return;
       if (previousPath && previousPath !== path)
         layout.panels.getState().selectScope(previousPath);
       previousPath = path;

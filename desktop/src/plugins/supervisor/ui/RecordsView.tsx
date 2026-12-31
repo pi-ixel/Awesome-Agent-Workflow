@@ -6,7 +6,7 @@ import { Disclosure } from "../../../shared/ui/Disclosure.tsx";
 import { EmptyState } from "../../../shared/ui/EmptyState.tsx";
 import { MarkdownView } from "../../../shared/ui/MarkdownView.tsx";
 import { ModalShell } from "../../../shared/ui/ModalShell.tsx";
-import { PageHeader } from "../../../shared/ui/PageHeader.tsx";
+import { TitleBar } from "../../../shared/ui/TitleBar.tsx";
 import { SegmentedControl } from "../../../shared/ui/controls/SegmentedControl.tsx";
 import {
   ActionButton,
@@ -51,39 +51,36 @@ export function RecordsView() {
       aria-label="运行记录"
       className="flex h-full min-h-0 min-w-0 flex-1 flex-col"
     >
-      <PageHeader
-        className="shrink-0 px-6 pt-5 pb-4"
-        title="运行记录"
-        leading={
-          <IconButton
-            iconSize="compact"
-            aria-label="返回设置"
-            data-hint="返回设置"
-            className={iconClass}
-            onClick={() =>
-              view.setState({
-                page: "settings",
-                settingsTab: "general",
-                recordsOf: null,
-              })
-            }
-          >
-            <ArrowLeftIcon className="ui-icon-16" />
-          </IconButton>
-        }
-        actions={
-          <SegmentedControl
-            tabs
-            groupLabel="看哪种记录"
-            value={tab}
-            onChange={setTab}
-            options={[
-              { value: "runs", label: "每次运行" },
-              { value: "ledger", label: "账本" },
-            ]}
-          />
-        }
-      />
+      <TitleBar>
+        <IconButton
+          iconSize="compact"
+          aria-label="返回设置"
+          data-hint="返回设置"
+          className={iconClass}
+          onClick={() =>
+            view.setState({
+              page: "settings",
+              settingsTab: "general",
+              recordsOf: null,
+            })
+          }
+        >
+          <ArrowLeftIcon className="ui-icon-16" />
+        </IconButton>
+        <h2 className="min-w-0 flex-1 truncate text-ui-base font-semibold text-ink">
+          运行记录
+        </h2>
+        <SegmentedControl
+          tabs
+          groupLabel="看哪种记录"
+          value={tab}
+          onChange={setTab}
+          options={[
+            { value: "runs", label: "每次运行" },
+            { value: "ledger", label: "账本" },
+          ]}
+        />
+      </TitleBar>
       {error && (
         <Callout
           tone="danger"
@@ -92,7 +89,7 @@ export function RecordsView() {
           onDismiss={() => view.setState({ error: "" })}
         />
       )}
-      <div className="min-h-0 flex-1 overflow-y-auto px-6 pb-6">
+      <div className="min-h-0 flex-1 overflow-y-auto px-6 pt-4 pb-6">
         {tab === "runs" ? <RunList /> : <LedgerHistory />}
       </div>
     </section>

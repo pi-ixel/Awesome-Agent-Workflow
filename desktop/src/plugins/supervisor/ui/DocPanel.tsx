@@ -1,9 +1,6 @@
 /** 右边看的一份内容：上面是名称和几个操作，下面是全文。 */
 import type { ReactNode } from "react";
-import { IconButton } from "../../../shared/ui/IconButton.tsx";
 import { hintTooltipProps } from "../../../shared/ui/controls/HintTooltip.tsx";
-import { XIcon } from "../../../shared/ui/icons.tsx";
-import { iconClass } from "./parts.tsx";
 
 export function DocPanel({
   name,
@@ -11,7 +8,6 @@ export function DocPanel({
   icon,
   note,
   actions,
-  onClose,
   children,
 }: {
   readonly name: string;
@@ -19,7 +15,6 @@ export function DocPanel({
   readonly icon?: ReactNode;
   readonly note?: string;
   readonly actions?: ReactNode;
-  readonly onClose: () => void;
   readonly children: ReactNode;
 }) {
   return (
@@ -39,15 +34,6 @@ export function DocPanel({
           {note}
         </span>
         {actions}
-        <IconButton
-          iconSize="compact"
-          aria-label="关闭"
-          data-hint="关闭"
-          className={iconClass}
-          onClick={onClose}
-        >
-          <XIcon className="ui-icon-14" />
-        </IconButton>
       </header>
       <div className="min-h-0 flex-1 overflow-y-auto px-5 pt-4 pb-7">
         {children}

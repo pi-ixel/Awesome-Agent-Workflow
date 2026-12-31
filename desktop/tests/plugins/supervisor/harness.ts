@@ -11,6 +11,10 @@ import {
   type DocStore,
 } from "../../../src/plugins/supervisor/storage/docs.ts";
 import { createMatterActions } from "../../../src/plugins/supervisor/matters/actions.ts";
+import {
+  defaultPace,
+  type Pace,
+} from "../../../src/plugins/supervisor/bots/model.ts";
 import type {
   Matter,
   Work,
@@ -490,6 +494,8 @@ export interface HarnessOptions {
   /** 做完要由用户验收。 */
   readonly needsAcceptance?: boolean;
   readonly hasWorkflows?: boolean;
+  /** 用户在设置里选的：要不要等同意、审查范围、几次没进展就停。 */
+  readonly pace?: Partial<Pace>;
   readonly now?: () => number;
 }
 
@@ -628,6 +634,12 @@ export async function createHarness(options: HarnessOptions = {}) {
         changes: (options.dirty ?? []).map((file) => ({ path: file })),
       } as unknown as GitSnapshot),
     needsAcceptance: () => control.needsAcceptance,
+    pace: () => ({
+      ...defaultPace,
+      ...options.pace,
+      inspectGuide: "- 最坏会出什么事",
+    }),
+    stallLimitOf: () => options.pace?.stallLimit ?? defaultPace.stallLimit,
     seedOf: (_, request) => ({
       from: "主对话",
       at: 0,

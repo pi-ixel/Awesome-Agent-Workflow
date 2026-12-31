@@ -3,6 +3,7 @@ import { afterEach, expect, test } from "vitest";
 import type {
   EndedTurn,
   ThreadsState,
+  TurnLimit,
 } from "../../../src/plugins/supervisor/threads/threads.ts";
 import { askRules } from "../../../src/plugins/supervisor/ledger/ledger.ts";
 import type { WorkEvent } from "../../../src/plugins/supervisor/works/runner.ts";
@@ -16,7 +17,13 @@ const closing: (() => void)[] = [];
 afterEach(() => closing.splice(0).forEach((close) => close()));
 
 /** 事项已经开始、会话停下了，Supervisor 该来看。 */
-async function setup(settings = { isAuto: true, dailyLimit: 40 }) {
+async function setup(
+  settings: ReturnType<Parameters<typeof createWaker>[0]["settings"]> = {
+    isAuto: true,
+    dailyLimit: 40,
+  },
+  startsDirectly = false,
+) {
   const sv: Harness = await createHarness();
   await sv.begin();
   sv.reply("s-1", "做完了");
@@ -34,6 +41,7 @@ async function setup(settings = { isAuto: true, dailyLimit: 40 }) {
     readonly visible: string;
     readonly folded: string;
   }[] = [];
+  const limits: (TurnLimit | undefined)[] = [];
   const needs: string[] = [];
   const control = {
     usage: null as WakeUsage | null,
@@ -47,13 +55,15 @@ async function setup(settings = { isAuto: true, dailyLimit: 40 }) {
       isRunning: (id) => store.getState().running.includes(id),
       ensure: (id, title) =>
         Promise.resolve({ id, title, segments: [], updatedAt: 0 }),
-      ask: async (id, { visible, folded }) => {
+      ask: async (id, { visible, folded }, limit) => {
         asked.push({ id, visible, folded });
+        limits.push(limit);
         await control.answer();
         return {} as EndedTurn;
       },
     },
     settings: () => settings,
+    startsDirectly: () => startsDirectly,
     asks: () => askRules([]),
     readUsage: () => control.usage,
     writeUsage: (usage) => (control.usage = usage),
@@ -81,7 +91,7 @@ async function setup(settings = { isAuto: true, dailyLimit: 40 }) {
     reply: "看过了，接口还差一条",
     ...extra,
   });
-  return { sv, store, asked, needs, control, waker, id, event, turn };
+  return { sv, store, asked, limits, needs, control, waker, id, event, turn };
 }
 
 test("会话停下就去看，带上它最后说的、事项的记录和哪类事先问用户", async () => {
@@ -151,6 +161,36 @@ test("主对话里记下一件事却没问要不要开始，让它当场说清�
     { id: "main", visible: "「贺卡留言」还没有开始" },
   ]);
   expect(asked[0]!.folded).toContain("要不要开始");
+});
+
+test("设了直接开始：它记下却忘了开始的，替它开始，不再问", async () => {
+  const { sv, asked, waker, turn } = await setup(undefined, true);
+  await sv.plan({ title: "贺卡留言" });
+  await waker.settle(
+    turn({
+      threadId: "main",
+      trigger: { kind: "user", text: "加个贺卡留言" },
+      startedAt: 1,
+      reply: "安排好了，开发先做。",
+    }),
+  );
+  expect(asked).toEqual([]);
+  const card = sv.matters.store
+    .getState()
+    .items.find(({ title }) => title === "贺卡留言")!;
+  expect(card.approved?.basis).toContain("按你的设置直接开始");
+});
+
+test("多久没动静、一次最多多久就停，按设置的分钟数", async () => {
+  const { limits, waker, id, event } = await setup({
+    isAuto: true,
+    dailyLimit: 40,
+    quietMinutes: 5,
+    totalMinutes: 30,
+  });
+  waker.wake(id, event());
+  await settle();
+  expect(limits).toEqual([{ quietMs: 300_000, totalMs: 1_800_000 }]);
 });
 
 test("停在等用户允许的地方的不占位置：别的照常看，自己手上另外几件也是", async () => {

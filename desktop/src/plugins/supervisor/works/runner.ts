@@ -115,8 +115,6 @@ const replyLimit = 4000;
 const saidCount = 5;
 const saidLimit = 200;
 const idleTimeoutMs = 20 * 60_000;
-/** 连续推进几次没有新的标准做到，就停下找用户。 */
-export const maxPushes = 3;
 /** 只能看的时候动手，提醒几次还这样就算了。 */
 const maxRefusals = 2;
 

@@ -10,6 +10,7 @@ import { SegmentedControl } from "../../../shared/ui/controls/SegmentedControl.t
 import { ActionButton, Badge } from "../../../shared/ui/controls.tsx";
 import { ListFilterIcon } from "../../../shared/ui/icons.tsx";
 import {
+  choicesOf,
   decisionContent,
   isPendingPermissionForThread,
   outcomeLabels,
@@ -27,6 +28,12 @@ import {
   useRun,
   useSupervisor,
 } from "./supervisorHooks.ts";
+
+const choiceTones = {
+  once: "primary",
+  always: "secondary",
+  deny: "ghost",
+} as const;
 
 /** 等用户决定的申请；给出对话时只列在那里申请的。 */
 export function PendingPermissions({
@@ -62,17 +69,11 @@ export function PendingPermissions({
           <div className="flex flex-wrap items-center gap-2">
             <Scope project={item.project} />
             <div className="ml-auto flex shrink-0 items-center gap-2">
-              {(
-                [
-                  ["deny", "拒绝", "ghost"],
-                  ["always", "一直允许", "secondary"],
-                  ["once", "允许一次", "primary"],
-                ] as const
-              ).map(([choice, label, tone]) => (
+              {[...choicesOf(item)].reverse().map(({ choice, label }) => (
                 <ActionButton
                   key={choice}
                   type="button"
-                  tone={tone}
+                  tone={choiceTones[choice]}
                   size="compact"
                   disabled={busy === item.id}
                   onClick={() => choose(item.id, choice)}

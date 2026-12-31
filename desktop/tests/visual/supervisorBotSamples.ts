@@ -1,7 +1,10 @@
 /** Supervisor 验收页里的三个 Bot：各自的配置、手上的工作、说过的话，和新建时给的建议。 */
 import type { BotProposal } from "../../src/plugins/supervisor/bots/advisor.ts";
 import type { BotChange } from "../../src/plugins/supervisor/bots/config.ts";
-import type { Bot } from "../../src/plugins/supervisor/bots/model.ts";
+import {
+  defaultPace,
+  type Bot,
+} from "../../src/plugins/supervisor/bots/model.ts";
 import type {
   Matter,
   Work,
@@ -31,6 +34,7 @@ const bot = (id: string, name: string, extra: Partial<Bot>): Bot => ({
   rules: [],
   isAuto: true,
   dailyLimit: 60,
+  ...defaultPace,
   createdAt: at - 30 * day,
   updatedAt: at,
   ...extra,

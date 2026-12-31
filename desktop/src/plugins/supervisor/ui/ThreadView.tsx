@@ -10,7 +10,6 @@ import {
   useMemo,
   useRef,
   useState,
-  type ReactNode,
 } from "react";
 import { useStore } from "zustand";
 import { useRegisteredSnapshot } from "../../../shared/state/useRegisteredSnapshot.ts";
@@ -38,8 +37,9 @@ import {
 } from "../../../shared/ui/icons.tsx";
 import { fieldSurfaceClass } from "../../../shared/ui/inputStyles.ts";
 import { NavigationRow } from "../../../shared/ui/NavigationRow.tsx";
+import { TitleBar } from "../../../shared/ui/TitleBar.tsx";
 import { useMenuController } from "../../../shared/ui/useMenuController.ts";
-import { mainBot, type Bot } from "../bots/model.ts";
+import { hasTool, mainBot, type Bot } from "../bots/model.ts";
 import { isPendingPermissionForThread } from "../ledger/ledger.ts";
 import { isAsked } from "../matters/asks.ts";
 import { isOpen, isUpward, projectOf, type Matter } from "../matters/model.ts";
@@ -53,6 +53,8 @@ import { BotFace } from "./fox/BotFace.tsx";
 import { resolveMatterDockPose } from "./fox/pose.ts";
 import { SupervisorComposerFox } from "./fox/SupervisorComposerFox.tsx";
 import { PendingPermissions } from "./LedgerView.tsx";
+import { progressPanel } from "./place.ts";
+import { Reconnect } from "./Reconnect.tsx";
 import { WorkDoing } from "./WorkDoing.tsx";
 import {
   iconClass,
@@ -111,8 +113,17 @@ const MatterComposerFox = memo(function MatterComposerFox({
 });
 
 export function ThreadView() {
-  const { view, threads, matters, actions, chat, conversationView, home } =
-    useSupervisor();
+  const {
+    view,
+    threads,
+    matters,
+    actions,
+    chat,
+    conversationView,
+    home,
+    place,
+    slash,
+  } = useSupervisor();
   const run = useRun();
   const threadId = useStore(view, (state) => state.threadId);
   const pageError = useStore(view, (state) => state.error);
@@ -180,6 +191,24 @@ export function ThreadView() {
   /** 某个 Bot 的主对话。 */
   const isBotChat = !isMain && bot.id === threadId;
   const workspacePath = home();
+  const { project, projects } = useStore(place.store);
+  const extension = useStore(slash, (state) => state.extension);
+  const hasWorks = bot.id === mainBot || hasTool(bot, "works");
+  const isMatter = matter !== undefined;
+  // 事项列它牵涉到的几个项目，别的对话只列右侧边栏看的那个。
+  const conversationFiles = useMemo(
+    () =>
+      project
+        ? {
+            projects: isMatter
+              ? [project, ...projects.filter((path) => path !== project)]
+              : [project],
+            projectFor: place.projectFor,
+            show: place.show,
+          }
+        : undefined,
+    [place, project, projects, isMatter],
+  );
   // 伏案的是 Supervisor，Bot 自己那几份不画它。
   const isOwn = matter !== undefined && matter.owner === undefined;
   const composerDecoration = useMemo(
@@ -215,7 +244,7 @@ export function ThreadView() {
           ? "首页"
           : (matter?.title ?? (isBotChat ? bot.name : thread?.title) ?? "对话")
       }
-      className="flex h-full min-h-0 min-w-0 flex-1 flex-col overflow-hidden bg-base"
+      className="flex h-full min-h-0 min-w-0 flex-1 flex-col overflow-hidden"
     >
       {matter ? (
         <MatterHeader
@@ -234,16 +263,13 @@ export function ThreadView() {
           }
         />
       ) : (
-        <Header
-          menu={
-            <div className="flex shrink-0 items-center gap-1.5">
-              {isMain && <InboxJump />}
-              <Menu threadId={threadId} canRenew={canRenew} isMain={isMain} />
-            </div>
-          }
-        >
+        <TitleBar>
           <Title>{isMain ? bot.name : (thread?.title ?? "")}</Title>
-        </Header>
+          <Menu threadId={threadId} canRenew={canRenew} isMain={isMain} />
+          <Reconnect />
+          <Spacer />
+          {isMain && <InboxJump />}
+        </TitleBar>
       )}
       {pageError && (
         <Callout
@@ -259,7 +285,8 @@ export function ThreadView() {
             {/* 会话视图由项目插件注入，引用稳定，不是渲染时新建的组件。 */}
             {createElement(View, {
               workspacePath,
-              extension: null,
+              extension: hasWorks ? extension : null,
+              files: conversationFiles,
               draftPrompts: EMPTY_DRAFT_PROMPTS,
               approvalNote: approvalNoteOf(bot),
               isPlain: true,
@@ -279,6 +306,7 @@ export function ThreadView() {
               draftOwner={threadId}
               placeholder={withName("对", bot.name, "说")}
               composerDecoration={composerDecoration}
+              hasHistory={current?.hasTalked === true}
               onCaret={rememberCaret}
               status={!error && <Connecting />}
               onSend={(text) => chat.sendSoon(threadId, text)}
@@ -343,20 +371,8 @@ function Connecting() {
   );
 }
 
-function Header({
-  children,
-  menu,
-}: {
-  readonly children: ReactNode;
-  readonly menu: ReactNode;
-}) {
-  return (
-    <header className="flex min-h-11 shrink-0 items-center gap-2 border-b border-line py-1.5 pr-2 pl-5">
-      <div className="flex min-w-0 flex-1 items-center gap-2">{children}</div>
-      {menu}
-    </header>
-  );
-}
+/** 标题栏右边的几样靠右。 */
+const Spacer = () => <span className="min-w-0 flex-1" />;
 
 /** 标题默认会折行，省略号要加在里面一层才有。 */
 const Title = ({ children }: { readonly children: string }) => (
@@ -375,27 +391,15 @@ function MatterHeader({
   readonly bot: Bot;
   readonly canRenew: boolean;
 }) {
-  const { view, actions } = useSupervisor();
+  const { actions, place } = useSupervisor();
   const run = useRun();
   const go = useGo();
   const projects = useProjects();
-  const isPanelOpen = useStore(view, (state) => state.isPanelOpen);
+  const isPanelOpen = useStore(place.store, ({ tab }) => tab === progressPanel);
   const [isRenaming, setRenaming] = useState(false);
   const project = projectOf(matter);
   return (
-    <Header
-      menu={
-        <>
-          <ProgressChip matter={matter} />
-          <Menu
-            threadId={matter.id}
-            matter={matter}
-            canRenew={canRenew}
-            onRename={() => setRenaming(true)}
-          />
-        </>
-      }
-    >
+    <TitleBar>
       {bot.id !== mainBot ? (
         <>
           <NavigationRow
@@ -435,15 +439,25 @@ function MatterHeader({
       ) : (
         <Title>{matter.title}</Title>
       )}
-      {!isPanelOpen && !isRenaming && matter.goal !== matter.title && (
+      <Menu
+        threadId={matter.id}
+        matter={matter}
+        canRenew={canRenew}
+        onRename={() => setRenaming(true)}
+      />
+      <Reconnect />
+      {!isPanelOpen && !isRenaming && matter.goal !== matter.title ? (
         <span
           className="ml-1 min-w-0 flex-1 basis-0 truncate text-ui-caption text-ink-mute"
           data-hint={matter.goal}
         >
           {matter.goal}
         </span>
+      ) : (
+        <Spacer />
       )}
-    </Header>
+      <ProgressChip matter={matter} />
+    </TitleBar>
   );
 }
 
@@ -484,12 +498,9 @@ function TitleInput({
 
 /** 做到几条；点开看进展。还没谈出标准时没有。 */
 function ProgressChip({ matter }: { readonly matter: Matter }) {
-  const { view } = useSupervisor();
-  // 右边正在看文件时，点了换成进展。
-  const isPanelOpen = useStore(
-    view,
-    (state) => state.isPanelOpen && !state.openedFile,
-  );
+  const { place } = useSupervisor();
+  // 右边正在看别的标签时，点了换成进展。
+  const isPanelOpen = useStore(place.store, ({ tab }) => tab === progressPanel);
   const { part, count } = useMatterStatus(matter);
   return (
     <ActionButton
@@ -509,9 +520,7 @@ function ProgressChip({ matter }: { readonly matter: Matter }) {
           </span>
         )
       }
-      onClick={() =>
-        view.setState({ isPanelOpen: !isPanelOpen, openedFile: null })
-      }
+      onClick={place.toggleProgress}
     >
       {count || "进展"}
     </ActionButton>

@@ -17,6 +17,8 @@ export interface ReplyFileActions {
     line?: number,
     anchor?: HTMLElement,
   ) => void | Promise<void>;
+  /** 网页在页面自己的浏览器里打开；不给时由外层决定。 */
+  readonly openUrl?: (url: string) => Promise<void>;
 }
 
 /** 独立页面能在自己里面看文件时由它接管，正文里只显示文件名；没有接管的，路径就只是字。 */

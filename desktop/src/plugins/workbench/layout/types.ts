@@ -24,6 +24,12 @@ export interface WorkbenchUiState extends PageActivation {
   readonly openDock: string | null;
   readonly openView: (id: string, path: string | null, isCurrent?: () => boolean) => void;
   readonly restoreContextView: (view: PageActivation) => void;
+  /** 插件页面借用共用面板时，借用前停在哪；没有借用时为空。 */
+  readonly borrowed: PageActivation | null;
+  /** 让右侧边栏和底部面板看这个项目，原来停在哪留着；借用期间再调用只换项目。 */
+  readonly borrowContext: (path: string | null) => void;
+  /** 回到借用前停的地方；期间已经去了别的页面就不动。 */
+  readonly returnContext: () => void;
   readonly toggleDock: (id: string) => void;
   readonly closeDock: (id: string) => void;
   /** 功能页开关：再点同一页取消覆盖（回到树选中视图）。 */
@@ -67,6 +73,10 @@ export interface ProjectPanel {
 export interface PanelScope {
   readonly agent: string;
   readonly session: string | null;
+  /** 会话不在这个项目里时，它自己的工作区。 */
+  readonly workspace?: string;
+  /** 布局记在谁名下；背后会换会话的对话用它，换了会话标签还在。 */
+  readonly owner?: string;
 }
 
 export type ClosingTab = PanelTab & {

@@ -55,6 +55,7 @@ export function createBriefing({
       bot,
       common: bots.store.getState().common,
       roster: bots.roster(),
+      pace: bots.main(),
     }).text;
   const asksOf = ({ id }: Bot) =>
     askRules(

@@ -7,9 +7,10 @@ import { createStore } from "zustand/vanilla";
 import { describeUnknownError } from "../../../shared/errors.ts";
 import type { DocStore } from "../storage/docs.ts";
 import type { SupervisorSettings } from "../settings/settings.ts";
-import { currentSkills, mainSkills } from "./library.ts";
+import { currentSkills, mainSkills, stepSkills } from "./library.ts";
 import {
   botName,
+  defaultPace,
   mainBot,
   mainDuty,
   mainName,
@@ -39,6 +40,20 @@ type Legacy = Pick<
   "agentId" | "rules" | "disabled" | "isAuto" | "dailyLimit"
 >;
 
+/**
+ * Supervisor 随应用带的几份一直都在：处理一件事的步骤始终启用，看板的跟着看板工具走；
+ * 其余的可以停用，以前去掉过的算停用。
+ */
+const ownSkills = (skills: Bot["skills"]): Bot["skills"] => [
+  ...mainSkills.map((id) => {
+    const found = skills.find((skill) => skill.id === id);
+    return stepSkills.includes(id) || id === "board"
+      ? { ...(found ?? { id }), isOn: true }
+      : (found ?? { id, isOn: id === "coach" });
+  }),
+  ...skills.filter(({ id }) => !mainSkills.includes(id)),
+];
+
 /** 原来的设置换成同一种格式。 */
 export function mainFrom(legacy: Legacy): Bot {
   return {
@@ -50,10 +65,9 @@ export function mainFrom(legacy: Legacy): Bot {
     leaves: [],
     folder: "",
     isOpen: false,
-    skills: mainSkills.map((id) => ({
-      id,
-      isOn: !legacy.disabled.includes(id),
-    })),
+    skills: ownSkills(
+      mainSkills.map((id) => ({ id, isOn: !legacy.disabled.includes(id) })),
+    ),
     tools: toolIds,
     sources: [],
     agentId: legacy.agentId,
@@ -69,6 +83,7 @@ export function mainFrom(legacy: Legacy): Bot {
       })),
     isAuto: legacy.isAuto,
     dailyLimit: legacy.dailyLimit,
+    ...defaultPace,
     createdAt: 0,
     updatedAt: 0,
   };
@@ -77,9 +92,7 @@ export function mainFrom(legacy: Legacy): Bot {
 /** 应用后来加的、换了编号的技能，存着的配置里也跟上。 */
 function skillsNow({ id, skills }: Bot): Bot["skills"] {
   const current = currentSkills(skills);
-  return id === mainBot && !current.some((skill) => skill.id === "coach")
-    ? [...current, { id: "coach", isOn: true }]
-    : current;
+  return id === mainBot ? ownSkills(current) : current;
 }
 
 export function createBots(deps: {

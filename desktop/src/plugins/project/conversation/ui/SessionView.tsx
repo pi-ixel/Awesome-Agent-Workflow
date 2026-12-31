@@ -82,16 +82,14 @@ import {
   type CSSProperties,
   type ReactNode,
 } from "react";
-import { chatWidthClassOf, chatWidthOptions } from "./chatWidth.ts";
+import { chatWidthClassOf, queryRailInsetClass } from "./chatWidth.ts";
+import { ChatWidthToggle } from "./ChatWidthToggle.tsx";
 import { useProjectPreferences } from "../../ui/preferencesView.tsx";
 import { ActionButton, Spinner } from "../../../../shared/ui/controls.tsx";
 import { Callout } from "../../../../shared/ui/Callout.tsx";
 import { ScopedErrorBoundary } from "../../../../shared/ui/ErrorBoundary.tsx";
 import {
   ArrowDownIcon,
-  WidthFullIcon,
-  WidthStandardIcon,
-  WidthWideIcon,
 } from "../../../../shared/ui/icons.tsx";
 import { AssistantMessage } from "./AssistantMessage.tsx";
 import { ChatInput, idlePlaceholder } from "./ChatInput.tsx";
@@ -207,7 +205,7 @@ const renderSessionItem = (item: SessionItem): React.JSX.Element => (
   <SessionItemView item={item} />
 );
 
-/** 只摆对话本身时，附给 Agent 的说明不摆。 */
+/** 附给 Agent 的说明不摆。 */
 const renderPlainItem = (item: SessionItem): React.JSX.Element =>
   item.kind === "user" ? (
     <UserMessage item={item} showContext={false} />
@@ -432,6 +430,7 @@ export function SessionView({
   lead,
   tail,
   isPlain = false,
+  fileProjects,
   draftOwner,
   placeholder,
   approvalNote,
@@ -459,8 +458,10 @@ export function SessionView({
   readonly lead?: ReactNode;
   /** 接在最后一条消息后面的内容；有它时空会话不显示问候。 */
   readonly tail?: ReactNode;
-  /** 只摆对话本身：提问导航、宽度切换和附给 Agent 的说明不显示。 */
+  /** 附给 Agent 的说明不显示，说了话就回到最下面。 */
   readonly isPlain?: boolean;
+  /** 输入框里 @ 时列这些项目的文件；不给时是会话所在的和关联的。 */
+  readonly fileProjects?: readonly string[];
   /** 草稿归在谁名下；不给时跟着会话。 */
   readonly draftOwner?: string;
   /** 输入框平时的提示文字。 */
@@ -500,17 +501,17 @@ export function SessionView({
   const turnState = useSessionValue((state) => state.turnState);
   const isAwaitingUser = useSessionValue((state) => state.isAwaitingUser);
   const {
-    preferences,
     values: { messageStreamShowTodos: showPlans, messageStreamMode, chatWidth },
   } = useProjectPreferences();
   const activeSessionId = useSessionValue((state) => state.activeSessionId);
   const relatedProjects = useSessionValue((state) => state.relatedProjects);
   const fileCandidateProjects = useMemo(
     () =>
-      relatedProjects?.paths.length
+      fileProjects ??
+      (relatedProjects?.paths.length
         ? [relatedProjects.primary, ...relatedProjects.paths]
-        : undefined,
-    [relatedProjects],
+        : undefined),
+    [fileProjects, relatedProjects],
   );
   const agentKey = useSessionValue((state) => state.agentKey);
   const hasCumulativePromptUsage = useSessionValue(
@@ -624,11 +625,6 @@ export function SessionView({
     (isDraftPreparing || (!connectionPending && !(activePath === null && contextPath !== null)));
   // 内容宽度档：消息流 / 输入卡 / 停靠坞共用（对齐），就地三档循环
   const widthClass = chatWidthClassOf(chatWidth);
-  const nextWidth =
-    chatWidthOptions[
-      (chatWidthOptions.findIndex((o) => o.value === chatWidth) + 1) %
-        chatWidthOptions.length
-    ]?.value ?? "standard";
 
   // ---- 消息流窗口化 + 跟随状态机 ----
   const scrollRef = useRef<HTMLDivElement | null>(null);
@@ -910,9 +906,7 @@ export function SessionView({
     [queryBuilder, items, isAgentRunning],
   );
   // 只让内部内容列留位，主滚动视口始终延伸到悬浮卡右边。
-  const queryRailInset = !isPlain && queries.length >= 2
-    ? "pl-[clamp(0px,calc(100cqw_-_816px),max(28px,calc(var(--ui-icon-unit)*36_-_8px)))]"
-    : "";
+  const queryRailInset = queries.length >= 2 ? queryRailInsetClass : "";
   const syncActiveQuery = useCallback((): void => {
     const scroll = scrollRef.current;
     if (!scroll) return;
@@ -1224,7 +1218,7 @@ export function SessionView({
   // 前插历史先补偿 scrollTop，再读取当前提问，避免虚拟目录跟随中间位置抢走键盘焦点。
   useLayoutEffect(() => {
     syncActiveQuery();
-  }, [syncActiveQuery, visibleTurns, firstTurn, isPlain]);
+  }, [syncActiveQuery, visibleTurns, firstTurn]);
 
   const longHistory = items.length >= WINDOW_CHUNK;
   useLayoutEffect(() => {
@@ -1419,7 +1413,7 @@ export function SessionView({
     }
   };
   // 引用旧回复要先往上翻，发出后回到底部才看得到这条消息和回答；
-  // 只摆对话本身时，回答和接着要问的都在最下面，说了就回到那里。
+  // 有接在最后的内容时，回答和接着要问的都在最下面，说了就回到那里。
   const sendAndReveal: typeof sendPrompt = (text, ...rest) => {
     const accepted = sendPrompt(text, ...rest);
     if (
@@ -1784,33 +1778,7 @@ export function SessionView({
           topLeft={
             <>
               {/* 宽度切换：钉在会话区左上角（外层定位容器），三档循环（标准 / 宽 / 全宽），档位持久化 */}
-              {!fullView?.isFloating && !isPlain && <IconButton iconSize="compact"
-                type="button"
-                data-glass-layer="floating"
-                aria-label={`内容宽度：${
-                  chatWidthOptions.find((option) => option.value === chatWidth)
-                    ?.label ?? "标准"
-                }`}
-                data-hint={`内容宽度：${
-                  chatWidthOptions.find((option) => option.value === chatWidth)
-                    ?.label ?? "标准"
-                }（点击切换为${
-                  chatWidthOptions.find((option) => option.value === nextWidth)
-                    ?.label ?? "标准"
-                }）`}
-                onClick={() => {
-                  preferences?.setChatWidth(nextWidth);
-                }}
-                className="conversation-width-toggle absolute left-3 top-2 z-10 rounded-control border border-line bg-surface/80 text-ink-faint transition-colors hover:border-ink-faint hover:text-ink-soft"
-              >
-                {chatWidth === "wide" ? (
-                  <WidthWideIcon className="ui-icon-14" />
-                ) : chatWidth === "full" ? (
-                  <WidthFullIcon className="ui-icon-14" />
-                ) : (
-                  <WidthStandardIcon className="ui-icon-14" />
-                )}
-              </IconButton>}
+              {!fullView?.isFloating && <ChatWidthToggle />}
               {/* 会话查找浮层（Ctrl/Cmd+F）：浮在消息流顶部居中（ZCode
                TaskFindDialog chat 放置同位）；查找状态在本组件持有 */}
               {findOpen ? (
@@ -1839,14 +1807,12 @@ export function SessionView({
             </>
           }
         >
-          {!isPlain && (
-            <ConversationNavigator
-              key={`${contextPath}:${activeSessionId}`}
-              items={queries}
-              activateRef={activateQueryRef}
-              onJump={jumpToQuery}
-            />
-          )}
+          <ConversationNavigator
+            key={`${contextPath}:${activeSessionId}`}
+            items={queries}
+            activateRef={activateQueryRef}
+            onJump={jumpToQuery}
+          />
           <div
             ref={scrollRef}
             onScroll={handleScroll}

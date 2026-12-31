@@ -9,7 +9,12 @@ import {
 } from "../../bots/advisor.ts";
 import { applyTo, inCreation, type BotEdit } from "../../bots/config.ts";
 import type { BotLifecycle } from "../../bots/lifecycle.ts";
-import { newRule, type Bot, type BotSkill } from "../../bots/model.ts";
+import {
+  defaultPace,
+  newRule,
+  type Bot,
+  type BotSkill,
+} from "../../bots/model.ts";
 import type { BotStore } from "../../bots/store.ts";
 import { freeLook } from "../fox/faces.ts";
 
@@ -143,6 +148,7 @@ export function createCreation(deps: {
       rules: from.rules.map((text) => newRule(text, inCreation, at)),
       isAuto: true,
       dailyLimit: 60,
+      ...defaultPace,
       createdAt: at,
       updatedAt: at,
     };

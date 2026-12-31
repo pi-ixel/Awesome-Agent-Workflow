@@ -421,6 +421,18 @@ export const projectOf = ({
 }: Pick<Matter, "works" | "project">): string | null =>
   works.find((work) => work.project)?.project ?? project ?? null;
 
+/** 这件事牵涉到的项目，先后按安排；交给 Bot 的那几份也算。 */
+export function projectsOf(
+  { works, project }: Pick<Matter, "works" | "project">,
+  all: readonly Pick<Matter, "id" | "works" | "project">[],
+): readonly string[] {
+  const own = works.flatMap((work) => {
+    const child = all.find(({ id }) => id === work.matterId);
+    return [work.project, ...(child ? projectsOf(child, []) : [])];
+  });
+  return [...new Set([...own, project].filter((path) => !!path))] as string[];
+}
+
 /** 做到了几条；结束了的算全做完。 */
 export function progressOf({
   criteria,

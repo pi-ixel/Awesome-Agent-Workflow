@@ -5,7 +5,6 @@ import { ColumnResizer } from "../../../shared/ui/controls/ColumnResizer.tsx";
 import { useSupervisor } from "./supervisorHooks.ts";
 
 const bounds = {
-  panelWidth: { default: 360, min: 320, max: 720 },
   previewWidth: { default: 288, min: 240, max: 560 },
 } as const;
 

@@ -6,7 +6,6 @@ import { IconButton } from "../../../../shared/ui/IconButton.tsx";
 import { IntegerSettingInput } from "../../../../shared/ui/SettingsPageParts.tsx";
 import { ActionButton, ToggleSwitch } from "../../../../shared/ui/controls.tsx";
 import {
-  HandIcon,
   PlayIcon,
   PlusIcon,
   RefreshIcon,
@@ -15,10 +14,8 @@ import type {
   ScheduledTask,
   TaskTrigger,
 } from "../../../scheduledTasks/service.ts";
-import { hasTool, mainBot } from "../../bots/model.ts";
+import { defaultPace, hasTool, mainBot } from "../../bots/model.ts";
 import { executorOf } from "../../schedules/executor.ts";
-import { maxPushes } from "../../works/runner.ts";
-import { limit } from "../../works/wake.ts";
 import { iconClass } from "../parts.tsx";
 import { useRun, useSchedules, useSupervisor } from "../supervisorHooks.ts";
 import {
@@ -30,11 +27,34 @@ import {
 } from "./blocks.tsx";
 
 const icon = "ui-icon-16";
+/** 满足一条就停下来找用户。 */
+const stops = [
+  {
+    field: "quietMinutes",
+    label: "无响应时长（分钟）",
+    about: "会话超过该时长没有响应时停止",
+    max: 240,
+  },
+  {
+    field: "totalMinutes",
+    label: "单次运行时长（分钟）",
+    about: "会话单次运行达到该时长时停止",
+    max: 1440,
+  },
+  {
+    field: "stallLimit",
+    label: "无进展次数",
+    about: "连续推进该次数仍没有新进展时停止",
+    max: 20,
+  },
+] as const;
 
 export function AutoSettings({ bot, onEdit }: SectionProps) {
   // 不开会话的，工作都由自己做完，没有停下来要不要继续的事。
   const hasSessions = bot.id === mainBot || hasTool(bot, "works");
-  const value = <Field extends "isAuto" | "dailyLimit">(
+  const value = <
+    Field extends "isAuto" | "dailyLimit" | (typeof stops)[number]["field"],
+  >(
     field: Field,
     after: (typeof bot)[Field],
   ) => void onEdit({ kind: "value", field, before: bot[field], after });
@@ -77,11 +97,25 @@ export function AutoSettings({ bot, onEdit }: SectionProps) {
               />
             </Row>
           )}
-          <Row
-            icon={<HandIcon className={icon} />}
-            label="自动停止条件"
-            about={`连续 ${limit.quietMs / 60_000} 分钟无响应、单次运行满 ${limit.totalMs / 60_000} 分钟，或连续 ${maxPushes} 次推进没有新进展时停止，并通知你`}
-          />
+        </Block>
+      )}
+      {hasSessions && (
+        <Block title="停止条件" help="满足任一条件时停止，并通知你。">
+          {stops.map(({ field, label, about, max }) => (
+            <Row key={field} label={label} about={about}>
+              <IntegerSettingInput
+                key={bot[field]}
+                label={label}
+                value={bot[field]}
+                min={1}
+                max={max}
+                round={Math.round}
+                emptyValue={defaultPace[field]}
+                blurOnEnter
+                onChange={(after) => value(field, after)}
+              />
+            </Row>
+          ))}
         </Block>
       )}
     </>

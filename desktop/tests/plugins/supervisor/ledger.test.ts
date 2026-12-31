@@ -8,6 +8,7 @@ import { webviewStorage } from "../../../src/plugins/host/storage/storage.ts";
 import {
   askRules,
   asksOf,
+  choicesOf,
   createLedger,
   decisionContent,
   isOwnChoice,
@@ -15,6 +16,8 @@ import {
   parseLines,
   parsePermissions,
   permissionsKey,
+  pushAction,
+  pushProjects,
   type Permission,
 } from "../../../src/plugins/supervisor/ledger/ledger.ts";
 import {
@@ -171,6 +174,36 @@ describe("许可", () => {
     await expect(
       test.tool("ledger_record", { ...entry, project: web }),
     ).rejects.toThrow("不能用了");
+  });
+
+  it("收不回来的只能一次一次给；推送一直允许只放开这个项目的功能分支", async () => {
+    const test = setup();
+    const ask = async (action: string, project: string | null = web) => {
+      await test.ledger.request({ action, project, reason: "要用" });
+      return test.permissions()[0]!;
+    };
+    for (const action of ["删除 dist", "发邮件给客户", "推送到 main 分支"]) {
+      const { id } = await ask(action);
+      expect(choicesOf(test.ledger.permission(id))).toHaveLength(2);
+      await expect(test.ledger.decide(id, "always")).rejects.toThrow(
+        "只能允许一次",
+      );
+      await test.ledger.decide(id, "deny");
+    }
+    const { id } = await ask("git push origin feature/a");
+    await test.ledger.decide(id, "always");
+    expect(pushProjects(test.permissions())).toMatchObject([
+      { id, action: pushAction, project: web },
+    ]);
+    const push = (action: string, project = web) =>
+      test.tool("ledger_record", { action, project, permissionId: id });
+    expect(await push("推送 feature/b")).toContain("可以动手");
+    await expect(push("推送到主分支")).rejects.toThrow("只限功能分支");
+    await expect(push("强制推送 feature/b")).rejects.toThrow("只限功能分支");
+    await expect(push("推送 feature/b", api)).rejects.toThrow("只限项目");
+    expect(askRules(test.permissions())).toContain(web);
+    await test.ledger.revoke(id);
+    await expect(push("推送 feature/b")).rejects.toThrow("不能用了");
   });
 
   it("用户的原话以对话里真说过为准，不能去掉前面的“不要”", async () => {
@@ -689,7 +722,10 @@ describe("授权", () => {
     expect(await change("安装依赖", false, said)).toContain("去掉「安装依赖」");
     expect(names(test.permissions())).not.toContain("安装依赖");
     expect(await change("命名", false, said)).toContain("本来就由你自己定");
-    await expect(change("推送", false, said)).rejects.toThrow("去不掉");
+    await expect(change("删除", false, said)).rejects.toThrow("去不掉");
+    // 推送只能按项目放开，没说哪个项目要问清楚。
+    await expect(change("推送", false, said)).rejects.toThrow("哪个项目");
+    await expect(change("推送到主分支", false, said)).rejects.toThrow();
     // 这不是动手做事的许可。
     await expect(
       test.tool("ledger_record", {
@@ -701,6 +737,12 @@ describe("授权", () => {
     expect(listed).toContain("先问用户的事：");
     expect(listed).toContain("发版");
     expect(listed).toContain("用户没有另外允许你亲自动手做什么");
+
+    const open = { category: "推送", isAsked: false, project: web };
+    expect(
+      await test.tool("ledger_ask_first", { ...open, userSaid: said }),
+    ).toContain("不用先问");
+    expect(pushProjects(test.permissions())).toMatchObject([{ project: web }]);
   });
 
   it("替人做的决定记下类别和环境，列出后来怎样了", async () => {

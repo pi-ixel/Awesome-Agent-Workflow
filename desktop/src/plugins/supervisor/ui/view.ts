@@ -14,19 +14,23 @@ export type SupervisorPage =
 /** 每个 Bot 都有的五页，Supervisor 多两页。 */
 export type SettingsTab = ConfigTab | "team" | "general";
 
+export interface KeptPlace {
+  readonly project: string;
+  readonly isOpen: boolean;
+  /** 换之前默认看的那个；默认的变了，换的就不再算数。 */
+  readonly instead: string;
+}
+
 export interface SupervisorView {
   readonly page: SupervisorPage;
   /** 对话页上是哪段对话；某个 Bot 的主对话就是它的编号。 */
   readonly threadId: string;
   /** 工作页和设置页上是哪个 Bot；main 是 Supervisor。 */
   readonly botId: string;
-  /** 事项的进展展开着。 */
-  readonly isPanelOpen: boolean;
-  readonly panelWidth: number | undefined;
+  /** 每段对话的右侧边栏看哪个项目；没换过、也没开着面板的不记。 */
+  readonly places: Readonly<Record<string, KeptPlace>>;
   /** 新建 Bot 时右边的配置预览。 */
   readonly previewWidth: number | undefined;
-  /** 右边正在看的文件。 */
-  readonly openedFile: string | null;
   readonly settingsTab: SettingsTab;
   /** 侧栏里哪些项目收着，键是项目路径；没有的还没定过。 */
   readonly folded: Readonly<Record<string, boolean>>;
@@ -56,6 +60,19 @@ const parseFolded = (value: unknown): Readonly<Record<string, boolean>> =>
       )
     : {};
 
+const parsePlaces = (value: unknown): SupervisorView["places"] =>
+  typeof value === "object" && value !== null
+    ? Object.fromEntries(
+        Object.entries(value).filter((entry): entry is [string, KeptPlace] => {
+          const kept = entry[1] as Partial<KeptPlace> | null;
+          return (
+            typeof kept?.project === "string" &&
+            typeof kept.instead === "string"
+          );
+        }),
+      )
+    : {};
+
 export function createView(raw: string | null) {
   let saved: Readonly<Record<string, unknown>> = {};
   try {
@@ -73,12 +90,9 @@ export function createView(raw: string | null) {
         : mainThread,
     botId:
       typeof saved.botId === "string" && saved.botId ? saved.botId : mainThread,
-    isPanelOpen: saved.isPanelOpen === true,
-    panelWidth:
-      typeof saved.panelWidth === "number" ? saved.panelWidth : undefined,
+    places: parsePlaces(saved.places),
     previewWidth:
       typeof saved.previewWidth === "number" ? saved.previewWidth : undefined,
-    openedFile: null,
     settingsTab: "position",
     folded: parseFolded(saved.folded),
     recordsOf: null,
@@ -92,8 +106,7 @@ export const serializeView = ({
   page,
   threadId,
   botId,
-  isPanelOpen,
-  panelWidth,
+  places,
   previewWidth,
   folded,
 }: SupervisorView) =>
@@ -101,8 +114,7 @@ export const serializeView = ({
     page,
     threadId,
     botId,
-    isPanelOpen,
-    panelWidth,
+    places,
     previewWidth,
     folded,
   });

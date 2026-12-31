@@ -11,7 +11,11 @@ import {
 } from "../../../../shared/ui/icons.tsx";
 import { composerFieldClass } from "../../../../shared/ui/inputStyles.ts";
 import type { TaskRun } from "../../../scheduledTasks/service.ts";
-import { permissionText, type Permission } from "../../ledger/ledger.ts";
+import {
+  choicesOf,
+  permissionText,
+  type Permission,
+} from "../../ledger/ledger.ts";
 import { noResultNote } from "../../matters/migrate.ts";
 import {
   progressOf,
@@ -233,6 +237,12 @@ function useOnce() {
   };
 }
 
+const choiceTones = {
+  once: "primary",
+  always: "secondary",
+  deny: "ghost",
+} as const;
+
 /** 它要亲自动手之前的申请。 */
 export function PermissionCard({
   item,
@@ -249,11 +259,6 @@ export function PermissionCard({
     ? threads.threadOf(item.sessionId)
     : undefined;
   const matter = threadId ? matters.get(threadId) : undefined;
-  const choices = [
-    { choice: "once", label: "允许一次", tone: "primary" },
-    { choice: "always", label: "一直允许", tone: "secondary" },
-    { choice: "deny", label: "拒绝", tone: "ghost" },
-  ] as const;
   return (
     <InboxCard
       botId={botId}
@@ -272,10 +277,10 @@ export function PermissionCard({
       fold={fold}
       actions={
         <>
-          {choices.map(({ choice, label, tone }) => (
+          {choicesOf(item).map(({ choice, label }) => (
             <ActionButton
               key={choice}
-              tone={tone}
+              tone={choiceTones[choice]}
               size="compact"
               disabled={isBusy}
               onClick={() => void once(decide(item.id, choice))}
@@ -603,7 +608,7 @@ export function ReportCard({
   readonly name: string;
   readonly botId: string;
 }) {
-  const { scheduledTasks, openRunChat, chat } = useSupervisor();
+  const { scheduledTasks, openRunChat, chat, place } = useSupervisor();
   const run = useRun();
   const go = useGo();
   const bot = useBot(botId);
@@ -640,7 +645,7 @@ export function ReportCard({
           <ActionButton
             tone="secondary"
             size="compact"
-            onClick={() => void run(scheduledTasks.openRunDetails(item.id))}
+            onClick={() => void run(place.openRun(item.id))}
           >
             查看详情
           </ActionButton>
@@ -691,13 +696,13 @@ export function DoneRow({
 }: {
   readonly item: Extract<InboxItem, { type: "done" }>;
 }) {
-  const { openMatter, scheduledTasks } = useSupervisor();
+  const { openMatter, place } = useSupervisor();
   const run = useRun();
   const { matterId, run: report } = item;
   const open = matterId
     ? () => openMatter(matterId)
     : report
-      ? () => void run(scheduledTasks.openRunDetails(report.id))
+      ? () => void run(place.openRun(report.id))
       : undefined;
   return (
     <div className="flex min-h-11 items-center gap-2.5 rounded-popover border border-line px-3 text-ui-base">

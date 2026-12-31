@@ -14,9 +14,11 @@ export const emptyProjectPage: ProjectPage = {
 };
 
 export function projectPageOf(state: WorkbenchUiState): ProjectPage {
+  // 插件页面借用共用面板时，项目界面还停在原来那页。
+  const { contextPath, viewId } = state.borrowed ?? state;
   return Object.freeze({
-    contextPath: state.contextPath,
-    conversationPage: state.viewId === projectConversationPageId,
+    contextPath,
+    conversationPage: viewId === projectConversationPageId,
     overlayOpen: state.overlay !== null,
   });
 }

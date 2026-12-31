@@ -1,9 +1,11 @@
 /**
  * 交出去之前的把关。平时的活做完直接交；只有出了错很难收回的（算钱、删数据、改权限、往外发），
- * 先另找一个没参与的会话来挑错。用户说直接交就不挑，正在挑的也停下。
+ * 先另找一个没参与的会话来挑错；用户也可以在设置里改成每件都挑，或都不挑。用户说直接交就不挑，正在挑的也停下。
  */
+import type { ReviewMode } from "../bots/model.ts";
 import {
   critiqueOf,
+  critiqueReason,
   critiqueWork,
   isRisk,
   needsCritique,
@@ -23,6 +25,9 @@ export function riskOf(value: unknown): MatterRisk | undefined {
 export function createHandover(deps: {
   readonly matters: MatterStore;
   readonly runner: Pick<WorkRunner, "pump" | "stop">;
+  readonly reviewMode: () => ReviewMode;
+  /** 用户能改的审查要求。 */
+  readonly inspectGuide: () => string;
 }) {
   const { matters } = deps;
 
@@ -33,13 +38,14 @@ export function createHandover(deps: {
       const work = critiqueWork(
         current,
         `w${nextNumber(current.works.map(({ id }) => id))}`,
+        deps.inspectGuide(),
       );
       return {
         ...traced(current, {
           at: matters.now(),
           by: "supervisor",
           workId: work.id,
-          text: "出错后难以挽回，交付前由未参与的会话独立审查",
+          text: critiqueReason(current),
         }),
         works: [...current.works, work],
       };
@@ -80,17 +86,23 @@ export function createHandover(deps: {
     args: ToolArgs,
   ): Promise<{ readonly wait: string } | { readonly checked: string }> {
     const risk = matter.risk ?? riskOf(args.risk);
-    if (matter.parent || !risk) return { checked: "" };
+    const mode = deps.reviewMode();
+    if (matter.parent || (!risk && mode !== "all")) return { checked: "" };
+    // 已经在审的照常走完，之后才按新的设置来。
+    if (mode === "none" && !critiqueOf(matter))
+      return { checked: "按你的设置，未进行交付前审查。" };
     if (matter.isDirect)
       return { checked: "你要求直接交付，未进行交付前审查。" };
-    if (!needsCritique({ ...matter, risk })) return { checked: "" };
-    if (risk !== matter.risk)
+    const current = risk ? { ...matter, risk } : matter;
+    if (!critiqueOf(matter) && !needsCritique(current, mode))
+      return { checked: "" };
+    if (risk && risk !== matter.risk)
       await matters.change(matter.id, (current) => ({ ...current, risk }));
     const critique = critiqueOf(matter);
     if (!critique) {
-      await startCritique({ ...matter, risk });
+      await startCritique(current);
       return {
-        wait: "还没有交：这件事出了错很难收回，已经另找一个没参与的会话做交付前审查。它先想清楚该查什么，想好了叫你来审。现在停下，用两三句话告诉用户：已经做好、正在做交付前审查、为什么这件要审查、一般要几分钟，不想等回复「直接交」。",
+        wait: `还没有交：${risk ? "这件事出了错很难收回" : "用户设置了每件工作都做交付前审查"}，已经另找一个没参与的会话做交付前审查。它先想清楚该查什么，想好了叫你来审。现在停下，用两三句话告诉用户：已经做好、正在做交付前审查、为什么这件要审查、一般要几分钟，不想等回复「直接交」。`,
       };
     }
     if (critique.status === "failed" || critique.status === "stopped")

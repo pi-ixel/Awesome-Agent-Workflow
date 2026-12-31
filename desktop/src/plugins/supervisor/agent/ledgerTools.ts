@@ -8,9 +8,12 @@ import {
   decisionContent,
   fixedAsks,
   isFor,
+  isGuardedPush,
   isSameAsk,
   isUsable,
   permissionText,
+  pushAction,
+  pushProjects,
   type Ledger,
   outcomeLabels,
   type LedgerRecord,
@@ -352,6 +355,26 @@ export function createLedgerTools(deps: {
       await setAsk(caller, undefined, category, quote);
       return `已经记下，以后「${category}」先问用户。用一句话告诉他`;
     }
+    if (isSameAsk("推送", category) && !isGuardedPush(category)) {
+      const project = deps.resolveProject(text(args.project));
+      if (!project)
+        throw new Error(
+          "推送只能按项目放开，而且只限功能分支：在 project 写是哪个项目；他没说是哪个，问清楚再改",
+        );
+      const { permissions } = ledger.store.getState();
+      if (
+        !pushProjects(permissions, caller.bot?.id).some((item) =>
+          sameProject(item.project, project),
+        )
+      )
+        await ledger.allow({
+          action: pushAction,
+          project,
+          reason: `你说：${quote}`,
+          ...(caller.bot ? { bot: caller.bot.id } : {}),
+        });
+      return `以后在「${deps.projectName(project)}」推送功能分支不用先问。告诉他：推主分支、强制推送、合入和发布仍然会先问，要收回可以在设置的「权限」里改`;
+    }
     if (fixedAsks.some((fixed) => isSameAsk(fixed, category)))
       throw new Error(
         `「${category}」收不回来，始终要先问用户，去不掉。跟他说明白`,
@@ -392,6 +415,10 @@ export function createLedgerTools(deps: {
       )
         throw new Error(
           `这条许可只限项目「${deps.projectName(permission.project)}」：project 填它，别的项目要另外申请`,
+        );
+      if (permission.action === pushAction && isGuardedPush(text(args.action)))
+        throw new Error(
+          "这条许可只限功能分支；推主分支、强制推送、合入和发布要另外用 ledger_request_permission 申请",
         );
       return { basis: `许可：${permission.action}`, permission };
     }

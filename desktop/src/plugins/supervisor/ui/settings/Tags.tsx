@@ -10,7 +10,7 @@ import {
 import { IconButton } from "../../../../shared/ui/IconButton.tsx";
 import type { IconProps } from "../../../../shared/ui/UiIcon.tsx";
 import { ActionButton } from "../../../../shared/ui/controls.tsx";
-import { ShieldCheckIcon, XIcon } from "../../../../shared/ui/icons.tsx";
+import { XIcon } from "../../../../shared/ui/icons.tsx";
 import { composerFieldClass } from "../../../../shared/ui/inputStyles.ts";
 import { iconClass } from "../parts.tsx";
 import { AddButton, PresetInput } from "./blocks.tsx";
@@ -27,7 +27,7 @@ export interface TagItem {
 export function Tags({
   addLabel,
   placeholder = addLabel,
-  fixed,
+  taken = [],
   tags,
   presets,
   iconOf,
@@ -39,8 +39,8 @@ export function Tags({
   /** 输入框读出来的名称。 */
   readonly addLabel: string;
   readonly placeholder?: string;
-  /** 去不掉的那几类，合成一枚。 */
-  readonly fixed?: TagItem;
+  /** 已经固定在别处的，不再加。 */
+  readonly taken?: readonly string[];
   readonly tags: readonly TagItem[];
   readonly presets?: readonly string[];
   readonly iconOf?: (text: string) => ComponentType<IconProps>;
@@ -51,21 +51,11 @@ export function Tags({
   readonly onRemove: (text: string) => void;
 }) {
   const has = (text: string) =>
-    fixed?.text.split("、").includes(text) ||
-    tags.some((tag) => tag.text === text);
+    taken.includes(text) || tags.some((tag) => tag.text === text);
   const formId = useId();
   return (
     <div className="flex w-full items-end gap-2">
       <div className="flex min-w-0 flex-1 flex-wrap items-center gap-2 rounded-popover border border-line-strong bg-surface p-2">
-        {fixed && (
-          <span
-            className={`${tagClass} gap-1.5 border-line px-2.5 text-ink-mute`}
-            data-hint={fixed.hint}
-          >
-            <ShieldCheckIcon className="ui-icon-14 shrink-0" />
-            {fixed.text}
-          </span>
-        )}
         {tags.map((tag) => (
           <Tag
             key={tag.text}

@@ -2047,6 +2047,7 @@
     "targets": [
       "apply/ConversationView → plugins/project/ui/workbench.ts#apply/ConversationView",
       "apply/PendingConversation → plugins/project/ui/workbench.ts#apply/PendingView",
+      "apply/Reconnect → withProjectView(SessionReconnect, projectView)",
       "apply/collapsedHeaderActions/\"new-session\"/View → withProjectView(NewSessionHeaderAction, projectView)",
       "apply/exitDetails/\"project-approvals\"/View → (inline)",
       "apply/headers/header.id/Banner → header.Banner && withProjectView(header.Banner, projectView)",
@@ -2371,7 +2372,11 @@
       "apply/\"supervisor\"/Icon → shared/ui/icons.tsx#BotIcon",
       "apply/View → plugins/supervisor/index.ts#apply/ConversationView",
       "apply/View → undefined",
+      "apply/panels/progressPanel/Icon → shared/ui/icons.tsx#FlagIcon",
+      "apply/panels/progressPanel/View → wrap(ProgressTab)",
+      "apply/panels/runPanel/View → wrapPanel(RunTab)",
       "apply/sidebar/section/Icon → shared/ui/icons.tsx#BotIcon",
+      "apply/sidebar/section/PanelLead → wrap(ProjectLead)",
       "apply/sidebar/section/View → wrap(SupervisorSidebar)",
       "apply/sidebar/section/WorkArea → wrap(SupervisorWorkspace)"
     ]
@@ -2518,7 +2523,8 @@
   "plugins/supervisor/ui/SupervisorWorkspace.tsx": {
     "definitions": {
       "布局与操纵": [
-        "SupervisorWorkspace"
+        "SupervisorWorkspace",
+        "Page"
       ]
     },
     "targets": []
@@ -2527,7 +2533,7 @@
     "definitions": {
       "布局与操纵": [
         "ThreadView",
-        "Header",
+        "Spacer",
         "MatterHeader",
         "MatterTail",
         "MainEmpty"
@@ -2588,6 +2594,9 @@
     "definitions": {
       "布局与操纵": [
         "AskSettings"
+      ],
+      "选择控件": [
+        "PushProjects"
       ]
     },
     "targets": [
@@ -2615,8 +2624,7 @@
     "definitions": {
       "布局与操纵": [
         "RuleSettings",
-        "RuleSettings/row",
-        "Reminder"
+        "RuleSettings/row"
       ],
       "导航与列表": [
         "RuleRow"
@@ -4504,14 +4512,6 @@
     },
     "targets": []
   },
-  "plugins/supervisor/ui/FilePanel.tsx": {
-    "definitions": {
-      "内容与专用绘制": [
-        "FilePanel"
-      ]
-    },
-    "targets": []
-  },
   "plugins/supervisor/ui/Popover.tsx": {
     "definitions": {
       "提示与确认": [
@@ -4728,7 +4728,6 @@
         "Sources"
       ],
       "选择控件": [
-        "AgentChoice",
         "ToolChoices"
       ],
       "命令按钮": [
@@ -4831,19 +4830,8 @@
   },
   "plugins/supervisor/ui/settings/AbilityScope.tsx": {
     "definitions": {
-      "布局与操纵": [
-        "OptionalAbilities"
-      ],
-      "内容与专用绘制": [
-        "BasicAbilities"
-      ]
-    },
-    "targets": []
-  },
-  "plugins/supervisor/ui/settings/WorkSteps.tsx": {
-    "definitions": {
-      "内容与专用绘制": [
-        "WorkSteps"
+      "选择控件": [
+        "AbilityScope"
       ]
     },
     "targets": []
@@ -4852,6 +4840,77 @@
     "definitions": {
       "提示与确认": [
         "BreachNotes"
+      ]
+    },
+    "targets": []
+  },
+  "plugins/project/conversation/ui/ChatWidthToggle.tsx": {
+    "definitions": {
+      "命令按钮": [
+        "ChatWidthToggle"
+      ]
+    },
+    "targets": []
+  },
+  "plugins/supervisor/ui/Reconnect.tsx": {
+    "definitions": {
+      "命令按钮": [
+        "Reconnect"
+      ]
+    },
+    "targets": []
+  },
+  "plugins/supervisor/ui/panels.tsx": {
+    "definitions": {
+      "布局与操纵": [
+        "ProgressTab",
+        "RunTab"
+      ],
+      "选择控件": [
+        "ProjectLead"
+      ],
+      "状态与统计": [
+        "Empty"
+      ]
+    },
+    "targets": []
+  },
+  "shared/ui/TitleBar.tsx": {
+    "definitions": {
+      "布局与操纵": [
+        "TitleBar",
+        "TitleBarSlot"
+      ]
+    },
+    "targets": []
+  },
+  "plugins/supervisor/ui/settings/AgentChoice.tsx": {
+    "definitions": {
+      "选择控件": [
+        "AgentChoice"
+      ]
+    },
+    "targets": []
+  },
+  "plugins/supervisor/ui/settings/LeadSteps.tsx": {
+    "definitions": {
+      "导航与列表": [
+        "LeadSteps"
+      ],
+      "选择控件": [
+        "StepChoice",
+        "Acceptance"
+      ]
+    },
+    "targets": []
+  },
+  "plugins/supervisor/ui/settings/SwitchRow.tsx": {
+    "definitions": {
+      "导航与列表": [
+        "SwitchRow"
+      ],
+      "内容与专用绘制": [
+        "NameAndAbout"
       ]
     },
     "targets": []

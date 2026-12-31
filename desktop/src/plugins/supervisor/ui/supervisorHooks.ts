@@ -17,7 +17,6 @@ import type { ReadonlySnapshot } from "../../../shared/state/readonlySnapshot.ts
 import { useRegisteredSnapshot } from "../../../shared/state/useRegisteredSnapshot.ts";
 import type { ReplyFileActions } from "../../../shared/ui/markdown/systemBrowser.ts";
 import type { AgentsService } from "../../agents/service.ts";
-import type { DocumentFileHost } from "../../host/types.ts";
 import type {
   PendingConversationProps,
   ProjectConversationViewProps,
@@ -49,6 +48,7 @@ import type { Threads } from "../threads/threads.ts";
 import type { WorkRunner } from "../works/runner.ts";
 import type { Waker } from "../works/wake.ts";
 import type { Creation } from "./create/creation.ts";
+import type { Place } from "./place.ts";
 import type { SettingsTab, ViewStore } from "./view.ts";
 
 export interface SupervisorUi {
@@ -114,6 +114,17 @@ export interface SupervisorUi {
     readonly View?: ComponentType<ProjectConversationViewProps>;
     /** 会话还没接上时用的。 */
     readonly Pending?: ComponentType<PendingConversationProps>;
+    /** 断开并重连。 */
+    readonly Reconnect?: ComponentType;
+  }>;
+  /** 右侧边栏：看哪个项目、开着什么。 */
+  readonly place: Pick<
+    Place,
+    "store" | "show" | "projectFor" | "toggleProgress" | "openRun" | "enter"
+  >;
+  /** 输入框「/」菜单里的工作流；没装工作流时为空。 */
+  readonly slash: ReadonlySnapshot<{
+    readonly extension: ProjectConversationViewProps["extension"];
   }>;
   /** Supervisor 的工作目录；还没准备好时为空。 */
   readonly home: () => string | null;
@@ -131,13 +142,8 @@ export interface SupervisorUi {
     id: string,
     choice: "once" | "always" | "deny",
   ) => Promise<void>;
-  /** 看一份文件：内容、它变了没有、打开它在的文件夹。 */
-  readonly files: Pick<
-    DocumentFileHost,
-    "preview" | "watch" | "openInFileManager"
-  >;
   /** 话里提到的文件：在就能点，点了在右边看。 */
-  readonly fileActions: Required<Pick<ReplyFileActions, "verify" | "open">>;
+  readonly fileActions: Required<ReplyFileActions>;
   readonly pickFolder: (title: string) => Promise<string | null>;
   readonly pickFiles: (title: string) => Promise<readonly string[]>;
   /** 选个位置存成文件；取消时返回 false。 */
@@ -195,7 +201,7 @@ export const useMainName = () => useBot(mainBot).name;
 export function useGo() {
   const { view, openThread } = useSupervisor();
   return useMemo(() => {
-    const clear = { error: "", recordsOf: null, openedFile: null } as const;
+    const clear = { error: "", recordsOf: null } as const;
     return {
       thread: openThread,
       settings: (botId: string, settingsTab?: SettingsTab) =>

@@ -1,7 +1,7 @@
 /**
  * 事项的工具，Supervisor 和 Bot 用的是同一套：记下、改、开始、核对、问用户、结束。
  *
- * 判断由它们做，这里守住几条规则：没有用户的同意不开始、不改要求；没有能检验的证据不算完成；
+ * 判断由它们做，这里守住几条规则：没有用户的同意不开始（他设了直接开始的除外）、不改要求；没有能检验的证据不算完成；
  * 结果由谁来看按用户设的办。谁能碰哪件事见 matterScope，怎么拆成几份见 planning，
  * 执行会话的几个工具见 workTools。
  */
@@ -9,7 +9,13 @@ import type {
   LiveSessionSnapshot,
   SessionTarget,
 } from "../../project/service.ts";
-import type { Bot } from "../bots/model.ts";
+import { inspectSkill, skillText } from "../bots/library.ts";
+import {
+  defaultPace,
+  type Bot,
+  type ReviewMode,
+  type StartMode,
+} from "../bots/model.ts";
 import {
   mergeCriteria,
   newMatterId,
@@ -72,10 +78,22 @@ import {
 import { createHandover, riskOf } from "./handover.ts";
 import { createWorkTools, type WorkToolDeps } from "./workTools.ts";
 
+/** 用户定的做事尺度，见 bots/model.ts。 */
+export interface MatterPace {
+  readonly startMode: StartMode;
+  readonly reviewMode: ReviewMode;
+  readonly inspectGuide: string;
+}
+const usualPace = (): MatterPace => ({
+  ...defaultPace,
+  inspectGuide: skillText({ id: inspectSkill, isOn: true })!.text,
+});
+
 export interface MatterToolDeps extends ScopeDeps, PlannerDeps, WorkToolDeps {
   readonly actions: MatterActions;
   readonly threads: Pick<Threads, "ensure" | "targetOf">;
   readonly evidence: EvidenceChecker;
+  readonly pace?: () => MatterPace;
   readonly taskTitle: (id: string) => string | undefined;
   readonly live: (target: SessionTarget) => LiveSessionSnapshot | undefined;
   /** 用户要做完由他验收，不能自己结束。botId 为空是 Supervisor。 */
@@ -86,6 +104,10 @@ export interface MatterToolDeps extends ScopeDeps, PlannerDeps, WorkToolDeps {
   readonly seedOf: (caller: Caller, request: string) => ThreadSeed;
   readonly onOpened: (matter: Matter) => void;
 }
+
+/** 用户设了直接开始，不用再等他点头。 */
+export const directBasis = ({ origin }: Pick<Matter, "origin">) =>
+  `按你的设置直接开始：${origin.text}`;
 
 /** 问过他之后，这段对话里也要留下问的是什么，他回头看得懂自己答的是哪句。 */
 const askedText =
@@ -155,7 +177,12 @@ export function createMatterTools(deps: MatterToolDeps) {
     saidBy,
   } = scope;
   const { worksOf, rearrange, strayText } = createPlanner(deps);
-  const handoverGate = createHandover(deps);
+  const pace = deps.pace ?? usualPace;
+  const handoverGate = createHandover({
+    ...deps,
+    reviewMode: () => pace().reviewMode,
+    inspectGuide: () => pace().inspectGuide,
+  });
   const workTools = createWorkTools(deps, scope, { worksOf });
 
   const projectIn = (input: string): string => {
@@ -275,6 +302,8 @@ export function createMatterTools(deps: MatterToolDeps) {
     if (follows)
       return `用户在「${nameOf(follows.owner)}」那边说过要做这一步的，现在就用 matter_start，userSaid 照抄他说这一步的那句；没说过的，等他看过再开始。`;
     if (caller.isUnattended) return "用户现在不在，等他看过再开始。";
+    if (pace().startMode === "direct")
+      return `用户选了「直接开始」：他让做的，现在就用 matter_start，userSaid 不填；再用几句话告诉他目标、完成标准和安排。他只是在商量的，说给他听就停下。${reusedText(works)}`;
     const tell = "把目标、安排和拿不准的用几句话说给他听，问要不要开始";
     return `${
       answeredAt(caller) === undefined
@@ -651,6 +680,9 @@ export function createMatterTools(deps: MatterToolDeps) {
       throw new Error("还没有安排执行会话，先用 matter_update 写 works");
     refuseUnowned(matter.works, matter.criteria);
     const quote = text(args.userSaid);
+    // 用户不在场时自己发现的事，还是等他看过。
+    const isDirect =
+      !quote && pace().startMode === "direct" && !caller.isUnattended;
     if (/收尾|验收/.test(quote) && !/开始|开工|动手|去做|做吧/.test(quote))
       throw new Error(
         `没有开始：用户说「${clip(quote, 40)}」是让做完的那件收尾，不是同意开始「${matter.title}」。先说给他听，问他要不要做，然后停下等他`,
@@ -672,6 +704,7 @@ export function createMatterTools(deps: MatterToolDeps) {
       );
     const basis =
       asked ??
+      (isDirect ? directBasis(matter) : undefined) ??
       saidBy(
         matter,
         caller,
@@ -1018,7 +1051,7 @@ export function createMatterTools(deps: MatterToolDeps) {
     if (!result) throw new Error("请写 result");
     // 「直接交」是不等挑错了，不是看过结果说通过。
     const isHurry =
-      Boolean(matter.risk) &&
+      (Boolean(matter.risk) || pace().reviewMode === "all") &&
       !matter.reviews &&
       !text(args.skipSaid) &&
       hurry.test(text(args.userSaid));

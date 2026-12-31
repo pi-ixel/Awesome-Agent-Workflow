@@ -1,4 +1,4 @@
-/** 权限：列在里面的先问用户，没列的由它自己定；允许过它亲自做的也在这里收回。 */
+/** 权限：列在里面的先问用户，没列的由它自己定；推送按项目放开，允许过它亲自做的也在这里收回。 */
 import type { ComponentType } from "react";
 import { useStore } from "zustand";
 import type { IconProps } from "../../../../shared/ui/UiIcon.tsx";
@@ -24,9 +24,18 @@ import {
   fixedAsks,
   isFor,
   isUsable,
+  pushAction,
+  pushProjects,
 } from "../../ledger/ledger.ts";
+import { pathKey } from "../../../../shared/panelPaths.ts";
+import { Listbox } from "../../../../shared/ui/controls.tsx";
 import { ProjectTag, withName } from "../parts.tsx";
-import { useMainName, useRun, useSupervisor } from "../supervisorHooks.ts";
+import {
+  useMainName,
+  useProjects,
+  useRun,
+  useSupervisor,
+} from "../supervisorHooks.ts";
 import {
   Block,
   RemoveAction,
@@ -47,17 +56,18 @@ const icons: Readonly<Record<string, ComponentType<IconProps>>> = {
   升级版本: ArrowUpIcon,
 };
 export const askIcon = (action: string) => icons[action] ?? HandIcon;
-export const fixedAskTag = {
-  text: fixedAsks.join("、"),
-  hint: "固定事项，始终需要你确认",
-} as const;
+/** 收不回来的几类不列成标签：去不掉，写成一句说明原因。 */
+export const alwaysAskText =
+  "删除、对外发送和花钱难以挽回，每次都会先向你确认。";
 /** 分派来的默认不逐份请用户看，免得整件事还没好先来问几遍。 */
 export const acceptanceHint = (main: string) =>
   `每项结果先由你确认，再交回。未选择时，${withName("", main, "分派的由它核对")}，你直接交代的由你确认`;
 
 /** 不开会话也不跑命令的 Bot 碰不到代码，那几类不列给它。 */
 export function askPresets(bot: Bot): readonly string[] {
-  if (bot.id === mainBot) return commonAsks;
+  // 要不要验收在处理步骤里选，这里不再列一遍。
+  if (bot.id === mainBot)
+    return commonAsks.filter((ask) => ask !== acceptanceAsk);
   const isCoding = hasTool(bot, "works") || hasTool(bot, "commands");
   return [
     ...commonAsks.filter((ask) => isCoding || !codeAsks.includes(ask)),
@@ -77,16 +87,22 @@ export function AskSettings({ bot, onEdit }: SectionProps) {
   const main = useMainName();
   const isMain = bot.id === mainBot;
   const botId = isMain ? undefined : bot.id;
-  const asks = asksOf(permissions, botId);
+  const asks = asksOf(permissions, botId).filter(
+    ({ action }) => !isMain || action !== acceptanceAsk,
+  );
   const allowed = permissions.filter(
-    (item) => !item.isAsk && isUsable(item) && isFor(item, botId),
+    (item) =>
+      !item.isAsk &&
+      item.action !== pushAction &&
+      isUsable(item) &&
+      isFor(item, botId),
   );
   return (
     <>
       <Block title="需要你确认的事项">
         <Tags
           addLabel="添加需要确认的事项"
-          fixed={fixedAskTag}
+          taken={fixedAsks}
           tags={asks.map(({ action, reason }) => ({
             text: action,
             hint:
@@ -102,11 +118,13 @@ export function AskSettings({ bot, onEdit }: SectionProps) {
           onRemove={(before) => void onEdit({ kind: "ask", before })}
         />
         <p className="mt-2 text-ui-sm leading-relaxed text-ink-mute">
+          {alwaysAskText}
           {isMain
             ? `未列出的事项由 ${bot.name} 自行决定；超出目标且无法判断时，再向你确认。`
             : `未列出的事项由${withName("", bot.name, "自行决定")}；无法判断且影响结果时，先请示 ${main}。`}
         </p>
       </Block>
+      <PushProjects botId={botId} />
       {allowed.length > 0 && (
         <Block title="已允许的操作">
           <ul>
@@ -139,5 +157,71 @@ export function AskSettings({ bot, onEdit }: SectionProps) {
         </Block>
       )}
     </>
+  );
+}
+
+/** 推送按项目放开，只限功能分支；没放开的照旧先问。 */
+function PushProjects({ botId }: { readonly botId: string | undefined }) {
+  const { ledger } = useSupervisor();
+  const run = useRun();
+  const projects = useProjects();
+  const permissions = useStore(ledger.store, (state) => state.permissions);
+  const allowed = pushProjects(permissions, botId);
+  const options = projects
+    .options()
+    .filter(
+      ({ value }) =>
+        !allowed.some(({ project }) => pathKey(project) === pathKey(value)),
+    );
+  return (
+    <Block
+      title="可直接推送的项目"
+      help="仅限功能分支。推送主分支、强制推送、合入和发布，每次都会先向你确认。"
+    >
+      {allowed.length > 0 && (
+        <ul className="mb-2">
+          {allowed.map(({ id, project }) => (
+            <li
+              key={id}
+              className="group flex min-h-10 items-center gap-2 border-b border-line"
+            >
+              <span className="flex min-w-0 flex-1">
+                <ProjectTag path={project} />
+              </span>
+              <span className={rowActionsClass}>
+                <RemoveAction
+                  label={projects.name(project)}
+                  onRemove={() => void run(ledger.revoke(id))}
+                />
+              </span>
+            </li>
+          ))}
+        </ul>
+      )}
+      <div className="flex flex-wrap items-center gap-3">
+        {options.length > 0 && (
+          <Listbox
+            label="添加可直接推送的项目"
+            placeholder="添加项目"
+            value={null}
+            onChange={(project) =>
+              void run(
+                ledger.allow({
+                  action: pushAction,
+                  project,
+                  ...(botId ? { bot: botId } : {}),
+                }),
+              )
+            }
+            options={options}
+          />
+        )}
+        <span className="text-ui-sm text-ink-mute">
+          {allowed.length
+            ? "其他项目推送前先向你确认"
+            : "尚未添加，推送前都会先向你确认"}
+        </span>
+      </div>
+    </Block>
   );
 }

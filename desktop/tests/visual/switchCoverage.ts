@@ -33,9 +33,8 @@ export const switchCoverage = {
   "plugins/scheduledTasks/ui/TaskViews.tsx": [["启用任务"]],
   "plugins/experiments/ui/ExperimentsSettings.tsx": [["Supervisor"]],
   "plugins/supervisor/ui/create/steps.tsx": [["撰写本周周报"]],
-  "plugins/supervisor/ui/settings/AbilitySettings.tsx": [["汇报撰写"]],
-  "plugins/supervisor/ui/settings/AbilityScope.tsx": [
-    ["会话执行", "写入文件", "运行命令", "历史会话", "任务看板"],
+  "plugins/supervisor/ui/settings/SwitchRow.tsx": [
+    ["新建会话", "历史会话", "写入文件", "运行命令", "任务看板"],
   ],
   "plugins/supervisor/ui/settings/PositionSettings.tsx": [
     ["接受 Supervisor 分派"],

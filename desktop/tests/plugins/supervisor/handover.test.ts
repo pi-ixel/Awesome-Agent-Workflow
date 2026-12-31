@@ -4,7 +4,13 @@ import {
   workDoingText,
 } from "../../../src/plugins/supervisor/matters/model.ts";
 import { isLooking } from "../../../src/plugins/supervisor/works/lookOnly.ts";
-import { createHarness, ran, settle, type Harness } from "./harness.ts";
+import {
+  createHarness,
+  ran,
+  settle,
+  type Harness,
+  type HarnessOptions,
+} from "./harness.ts";
 
 const opened: Harness[] = [];
 afterEach(() => opened.splice(0).forEach((sv) => sv.dispose()));
@@ -12,8 +18,12 @@ afterEach(() => opened.splice(0).forEach((sv) => sv.dispose()));
 const passed = "3 passed (3)";
 
 /** 做完、每条都有证据，只差交出去。 */
-async function proven(extra: object = {}, needsAcceptance = false) {
-  const sv = await createHarness({ needsAcceptance });
+async function proven(
+  extra: object = {},
+  needsAcceptance = false,
+  pace: HarnessOptions["pace"] = {},
+) {
+  const sv = await createHarness({ needsAcceptance, pace });
   opened.push(sv);
   const { id } = await sv.begin(extra as Record<string, unknown>);
   sv.reply("s-1", "做完了", ran("npm test", passed));
@@ -189,6 +199,22 @@ test("开始时没写、交的时候才说碰到数据的，也挑", async () =>
   await settle();
   expect(sv.matter()).toMatchObject({ risk: "data" });
   expect(sv.matter().works).toHaveLength(2);
+});
+
+test("审查范围按设置：选全部的平时的活也审，用的是他改过的要求；选不审查的高风险也直接交", async () => {
+  const all = await proven({ risk: "none" }, false, { reviewMode: "all" });
+  await all.end();
+  await settle();
+  expect(all.sv.matter().works[1]).toMatchObject({ isCritique: true });
+  expect(all.sv.fake.sent.at(-1)!.text).toContain("最坏会出什么事");
+
+  const none = await proven({ risk: "money" }, true, { reviewMode: "none" });
+  await none.end({ ask: "行吗？" });
+  expect(none.sv.matter().works).toHaveLength(1);
+  expect(none.sv.matter().waiting).toMatchObject({
+    kind: "review",
+    checked: "按你的设置，未进行交付前审查。",
+  });
 });
 
 test("正在挑时用户说直接交：停下来马上交；没说过不行，说这句也不等于通过", async () => {

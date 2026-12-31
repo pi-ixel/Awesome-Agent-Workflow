@@ -6,6 +6,7 @@
  * - Bot 的问题该送给谁由程序分，它只管问，所以 matter_ask 比 Supervisor 的少几栏。
  */
 import type { AgentToolDefinition } from "../../host/types.ts";
+import { reviewTexts, startTexts } from "../bots/config.ts";
 import { hasTool, mainBot, toolIds, type Bot } from "../bots/model.ts";
 
 type Schema = Readonly<Record<string, unknown>>;
@@ -390,14 +391,13 @@ const matterTools = ({
   ),
   tool(
     "matter_start",
-    "用户看过目标和标准、同意开始之后调用，执行会话随即开始。",
+    "用户看过目标和标准、同意开始之后调用，执行会话随即开始。用户在设置里选了「直接开始」的，他让做的事记下后就调用。",
     {
       id: matterId,
       userSaid: string(
-        `用户同意开始的那句话，是在听你说过这些之后说的；${userSaid}`,
+        `用户同意开始的那句话，是在听你说过这些之后说的；用户选了「直接开始」时不填；${userSaid}`,
       ),
     },
-    ["userSaid"],
   ),
   tool(
     "matter_check",
@@ -652,8 +652,10 @@ const configTool = (isLead: boolean) =>
     `用户说以后都要怎样${isLead ? "，或哪类活以后归哪个 Bot、不归哪个 Bot" : "，或哪类活以后归你、不归你"}，或纠正了你的写法、口气、做法时，记进设置，之后照着做，不用他说第二遍；他看得到，也能撤回。改的只是这一件自己的内容（这个数写错了、这里换成蓝色）不记。以后某类事要先问他，用 ledger_ask_first；到点要做的，用 schedule_save。他没说过就不要改。`,
     {
       what: oneOf(
-        ["rule", "take", "leave", "duty"],
-        "rule 以后都要守的规则，写法、说话、做事的要求都算；take 以后归它的一类活；leave 以后不归它的一类活；duty 改写职责",
+        isLead
+          ? ["rule", "take", "leave", "duty", "start", "review"]
+          : ["rule", "take", "leave", "duty"],
+        `rule 以后都要守的规则，写法、说话、做事的要求都算；take 以后归它的一类活；leave 以后不归它的一类活；duty 改写职责${isLead ? `；start 以后方案要不要等他同意，text 写「${Object.values(startTexts).join("」或「")}」；review 以后哪些工作做交付前审查，text 写「${Object.values(reviewTexts).join("」「")}」之一` : ""}`,
       ),
       text: string(
         "内容，一句话，只写要求本身、只写一件事，例如「标题不超过 15 个字」「活动稿」",
@@ -852,6 +854,9 @@ const ledgerTools: readonly AgentToolDefinition[] = [
     {
       category: string("哪类事，几个字，例如「命名」；已经有的照抄原来的说法"),
       isAsked: flag("true 以后先问他；false 以后不用问，由你自己定"),
+      project: string(
+        "只在「推送」不用再问时填：哪个项目，路径或名称。推送只能按项目放开，只限功能分支",
+      ),
       userSaid: string(userSaid),
     },
     ["category", "isAsked", "userSaid"],
@@ -880,9 +885,15 @@ const projectTool = tool(
   true,
 );
 
+/** 定时任务和培养 Bot 只有 Supervisor 能停用，停用了工具也收起来。 */
+const hasOwnSkill = (
+  { id, skills }: Pick<Bot, "id" | "skills">,
+  skill: string,
+) => id !== mainBot || skills.find((item) => item.id === skill)?.isOn !== false;
+
 /** 给它哪些工具，按它的配置来；没有的它看不到，也调不了。看板的由看板插件给。 */
 export function toolsFor(
-  bot: Pick<Bot, "id" | "tools">,
+  bot: Pick<Bot, "id" | "tools" | "skills">,
   board: readonly AgentToolDefinition[] = [],
 ): readonly AgentToolDefinition[] {
   const isLead = bot.id === mainBot;
@@ -894,18 +905,22 @@ export function toolsFor(
     ...matterTools({ isLead, hasWorks }),
     ...(hasWorks ? workTools(isLead) : []),
     guideTool,
-    ...scheduleTools,
+    ...(hasOwnSkill(bot, "schedule") ? scheduleTools : []),
     ...ledgerTools,
     ...(isLead ? [reviewTool] : []),
     configTool(isLead),
-    ...(isLead ? teamTools : []),
+    ...(isLead && hasOwnSkill(bot, "coach") ? teamTools : []),
     ...(boardTools.length ? boardTools : [projectTool]),
   ];
 }
 
 /** 配置里哪些变了，手上的工具就跟着变。 */
-export const toolsKeyOf = ({ id, tools }: Pick<Bot, "id" | "tools">) =>
-  [id === mainBot ? "lead" : "bot", ...tools].join();
+export const toolsKeyOf = (bot: Pick<Bot, "id" | "tools" | "skills">) =>
+  [
+    bot.id === mainBot ? "lead" : "bot",
+    ...bot.tools,
+    ...["schedule", "coach"].filter((id) => !hasOwnSkill(bot, id)),
+  ].join();
 
 export const toolServer = {
   name: "aaw-supervisor",

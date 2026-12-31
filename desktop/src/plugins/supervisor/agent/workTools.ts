@@ -5,6 +5,7 @@
  * Bot 做过的让它接着改同一份，带着没做到的不能收下。
  */
 import type { GitSnapshot, SessionRecordsHost } from "../../host/types.ts";
+import { defaultPace } from "../bots/model.ts";
 import type { Standing } from "../bots/standing.ts";
 import { choiceOf } from "../ledger/ledger.ts";
 import type { MatterActions } from "../matters/actions.ts";
@@ -16,7 +17,7 @@ import {
   type Work,
 } from "../matters/model.ts";
 import { traced, withWork, type MatterStore } from "../matters/store.ts";
-import { maxPushes, type WorkRunner } from "../works/runner.ts";
+import type { WorkRunner } from "../works/runner.ts";
 import {
   records,
   text,
@@ -42,6 +43,8 @@ export interface WorkToolDeps {
   ) => Promise<void>;
   /** 手下的 Bot 靠不靠得住。 */
   readonly standing?: Pick<Standing, "struggled" | "settle">;
+  /** 连着推进几次没有新进展就停；botId 为空是 Supervisor。 */
+  readonly stallLimitOf?: (botId?: string) => number;
   readonly now?: () => number;
 }
 
@@ -306,6 +309,8 @@ export function createWorkTools(
     if (!matter.approved) throw new Error("还没有开始");
     const work = workOf(matter, args);
     const child = work.matterId ? matters.get(work.matterId) : undefined;
+    const stallLimit =
+      deps.stallLimitOf?.(caller.bot?.id) ?? defaultPace.stallLimit;
     const said = text(args.text);
     if (!said) throw new Error("请写要说的话");
     const choice = choiceOf(args);
@@ -328,9 +333,9 @@ export function createWorkTools(
         waiting:
           current.waiting?.kind === "stopped" ? undefined : current.waiting,
       }));
-    } else if (work.pushes >= maxPushes)
+    } else if (work.pushes >= stallLimit)
       throw new Error(
-        `已经连续推进「${work.title}」${maxPushes} 次，没有新的标准做到。停下来用 matter_ask 找用户：卡在哪、试过什么、你建议怎么办`,
+        `已经连续推进「${work.title}」${stallLimit} 次，没有新的标准做到。停下来用 matter_ask 找用户：卡在哪、试过什么、你建议怎么办`,
       );
     else if (text(args.userSaid))
       saidBy(matter, caller, text(args.userSaid), 0, "请写 userSaid");

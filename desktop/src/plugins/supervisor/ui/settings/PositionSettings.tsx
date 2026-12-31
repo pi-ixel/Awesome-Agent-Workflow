@@ -1,4 +1,4 @@
-/** 定位：叫什么、负责什么；Bot 还有负责哪些工作，Supervisor 分派时只看这几项。 */
+/** 定位：叫什么、负责什么、用哪个 Agent；Bot 还有负责哪些工作，Supervisor 分派时只看这几项。 */
 import { useState, type ReactNode } from "react";
 import { mainBot } from "../../bots/model.ts";
 import {
@@ -16,7 +16,7 @@ import {
   type SectionProps,
 } from "./blocks.tsx";
 import { ToggleSwitch } from "../../../../shared/ui/controls.tsx";
-import { WorkSteps } from "./WorkSteps.tsx";
+import { AgentChoice } from "./AgentChoice.tsx";
 import { FacePicker } from "./FacePicker.tsx";
 import { Tags } from "./Tags.tsx";
 
@@ -31,7 +31,7 @@ export function PositionSettings({ bot, onEdit }: SectionProps) {
     <>
       <PositionFields bot={bot} onEdit={onEdit} />
       {!isMain && <Dispatch bot={bot} onEdit={onEdit} />}
-      <WorkSteps bot={bot} />
+      <AgentChoice bot={bot} onEdit={onEdit} />
       {!isMain && <Removal bot={bot} />}
     </>
   );

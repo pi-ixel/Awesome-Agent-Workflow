@@ -200,10 +200,22 @@ it("缺的做法直接补，写明为什么；用户写的、随应用来的、�
 
       // 改它自己：随应用来的不动，另外写一份，下一句就带上。
       await expect(
-        improve({ who: "我自己", replaces: "推进与核对" }),
+        improve({ who: "我自己", replaces: "核对结果" }),
       ).rejects.toThrow("随应用来的");
       await expect(improve({ who: undefined })).rejects.toThrow("改的是谁");
       await improve({ who: "我自己" });
+      // 处理一件事的步骤不能去掉，其他工作只是停用。
+      const quote = "这个不用你做了";
+      test.fake.add("s-main", said(quote));
+      const drop = (name: string) =>
+        improve({
+          who: "我自己",
+          replaces: name,
+          isRemoved: true,
+          userSaid: quote,
+        });
+      await expect(drop("核对结果")).rejects.toThrow("只能改写");
+      await drop("管理定时任务");
       await expect(improve({ what: "duty" })).rejects.toThrow("只能是");
 
       // 做得好不好它说了不算。

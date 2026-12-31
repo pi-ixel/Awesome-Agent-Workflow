@@ -2,7 +2,7 @@ import { IconButton } from "../../../shared/ui/IconButton.tsx";
 import { keyboardFocusClass } from "../../../shared/ui/controls.tsx";
 import { useWorkbenchUiValue, useRightPanelValue, readRightPanel, useWorkbenchLayout } from "./bindings/layoutView.ts";
 import { emptyPanel } from "../layout/rightPanelStore.ts";
-import { useContext } from "react";
+import { useContext, type Ref } from "react";
 import { useWorkbenchEntries, WorkbenchContext } from "./bindings/react.ts";
 import { useWorkbenchBasePage } from "./bindings/pages.ts";
 import { pathKey } from "../../../shared/panelPaths.ts";
@@ -10,7 +10,7 @@ import { hintTooltipProps } from "../../../shared/ui/controls/HintTooltip.tsx";
 import { ContextMenu } from "../../../shared/ui/ContextMenu.tsx";
 import { useMenuController } from "../../../shared/ui/useMenuController.ts";
 import { CircleHelpIcon, PanelRightCloseIcon, PanelRightOpenIcon } from "../../../shared/ui/icons.tsx";
-import type { WorkbenchLauncher, WorkbenchSnapshot } from "../types.ts";
+import type { WorkAreaFrame, WorkbenchLauncher, WorkbenchSnapshot } from "../types.ts";
 import { SidebarToggle } from "./SidebarToggle.tsx";
 import { HeaderIndicators } from "./HeaderIndicators.tsx";
 import { WindowControls } from "./WindowControls.tsx";
@@ -132,7 +132,14 @@ function SidePaneToggle({ project }: { readonly project: string }) {
  * Folder / 更多菜单），右侧是帮助、底部面板、分栏和窗控。
  * 空态（未选中项目的总览）左段留空。
  */
-export function ContextBar() {
+export function ContextBar({
+  frame,
+  titleRef,
+}: {
+  /** 占满中间的页面用了共用外框：标题由它写，工具按钮照常。 */
+  readonly frame?: WorkAreaFrame;
+  readonly titleRef?: Ref<HTMLDivElement>;
+} = {}) {
   const feedback = useContext(WorkbenchContext);
   const basePage = useWorkbenchBasePage();
   const overlay = useWorkbenchUiValue((state) => state.overlay === "settings" ? null : state.overlay);
@@ -142,6 +149,7 @@ export function ContextBar() {
   const contextPath = useWorkbenchUiValue((state) => state.contextPath);
   const sidebarId = useWorkbenchUiValue((state) => state.sidebarId);
   const sidebarPage = useWorkbenchEntries("sidebar").find((entry) => entry.id === sidebarId && entry.WorkArea);
+  const hasTools = overlay === null && (!sidebarPage || frame !== undefined);
   const header = useWorkbenchEntries("headers").find(({ id }) => id === basePage?.id);
   const collapsedActions = useWorkbenchEntries("collapsedHeaderActions");
   const rightIndicators = useWorkbenchEntries("rightHeaderIndicators");
@@ -162,7 +170,7 @@ export function ContextBar() {
         {overlay !== null ? (
           <div />
         ) : (
-          <div className="flex min-w-0 items-center gap-2 overflow-hidden">
+          <div className={`flex min-w-0 items-center gap-2 overflow-hidden ${frame ? "flex-1" : ""}`}>
             {sidebarCollapsed && (
               <>
                 <SidebarToggle collapsed={true} />
@@ -172,7 +180,13 @@ export function ContextBar() {
                 <HeaderIndicators compact />
               </>
             )}
-            {sidebarPage
+            {frame ? (
+              <div
+                ref={titleRef}
+                data-tauri-drag-region=""
+                className="flex h-full min-w-0 flex-1 items-center gap-2"
+              />
+            ) : sidebarPage
               ? <span className="truncate text-ui-base font-semibold">{sidebarPage.label}</span>
               : Title && contextPath !== null && <Title project={contextPath} />}
           </div>
@@ -183,10 +197,10 @@ export function ContextBar() {
               <View key={id} />
             ))}
             <HelpMenuButton />
-            {overlay === null && !sidebarPage && docks.map(({ id, launcher }) =>
+            {hasTools && docks.map(({ id, launcher }) =>
               launcher && <DockToggle key={id} id={id} launcher={launcher} />,
             )}
-            {overlay === null && !sidebarPage && contextPath !== null && (
+            {hasTools && contextPath !== null && (
               <SidePaneToggle project={contextPath} />
             )}
           </div>

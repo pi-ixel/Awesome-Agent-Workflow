@@ -23,15 +23,29 @@ const isSame = (a: SkillText, b: SkillText) =>
 
 export function SkillDialog({
   skill,
+  noun = "工作方法",
+  isStep = false,
+  note,
   onSave,
   onClose,
 }: {
   readonly skill: BotSkill;
+  /** 新建时标题里叫它什么。 */
+  readonly noun?: string;
+  /** 固定的一步：名称和时机是定好的，只改做法。 */
+  readonly isStep?: boolean;
+  /** 写在做法下面的一句说明。 */
+  readonly note?: string;
   readonly onSave: (skill: BotSkill) => void;
   readonly onClose: () => void;
 }) {
-  const saved = skillText(skill) ?? { name: "", use: "", text: "" };
   const preset = presetText(skill.id);
+  const written = skillText(skill) ?? { name: "", use: "", text: "" };
+  const saved =
+    isStep && preset
+      ? { ...written, name: preset.name, use: preset.use }
+      : written;
+  const title = saved.name || `新建${noun}`;
   const [draft, setDraft] = useState(saved);
   const isChanged = !isSame(draft, saved);
   const change = (patch: Partial<SkillText>) =>
@@ -52,7 +66,7 @@ export function SkillDialog({
   };
   return (
     <ModalShell
-      label="工作方法"
+      label={title}
       size="form"
       // 写了一半的不因为点到外面就没了。
       dismissOnBackdrop={!isChanged}
@@ -67,7 +81,7 @@ export function SkillDialog({
       >
         <header className="flex shrink-0 items-center gap-2 px-6 pt-5 pb-3">
           <h2 className="min-w-0 flex-1 text-ui-lg font-semibold text-ink">
-            工作方法
+            {title}
           </h2>
           <IconButton
             iconSize="dialog"
@@ -79,31 +93,33 @@ export function SkillDialog({
           </IconButton>
         </header>
         <div className="flex min-h-0 flex-1 flex-col gap-3 overflow-y-auto px-6 py-1">
-          <div className="grid grid-cols-[10rem_1fr] gap-3">
-            <Field label="名称">
-              {(id) => (
-                <input
-                  id={id}
-                  required
-                  value={draft.name}
-                  onChange={(event) => change({ name: event.target.value })}
-                  className={settingsInputClass}
-                />
-              )}
-            </Field>
-            <Field label="适用时机">
-              {(id) => (
-                <input
-                  id={id}
-                  value={draft.use}
-                  placeholder="例如：动笔之前"
-                  onChange={(event) => change({ use: event.target.value })}
-                  className={settingsInputClass}
-                />
-              )}
-            </Field>
-          </div>
-          <Field label="步骤">
+          {!isStep && (
+            <div className="grid grid-cols-[10rem_1fr] gap-3">
+              <Field label="名称">
+                {(id) => (
+                  <input
+                    id={id}
+                    required
+                    value={draft.name}
+                    onChange={(event) => change({ name: event.target.value })}
+                    className={settingsInputClass}
+                  />
+                )}
+              </Field>
+              <Field label="适用时机">
+                {(id) => (
+                  <input
+                    id={id}
+                    value={draft.use}
+                    placeholder="例如：动笔之前"
+                    onChange={(event) => change({ use: event.target.value })}
+                    className={settingsInputClass}
+                  />
+                )}
+              </Field>
+            </div>
+          )}
+          <Field label="具体做法">
             {(id) => (
               <textarea
                 id={id}
@@ -114,6 +130,9 @@ export function SkillDialog({
               />
             )}
           </Field>
+          {note && (
+            <p className="text-ui-sm leading-relaxed text-ink-mute">{note}</p>
+          )}
         </div>
         <footer className="flex shrink-0 items-center gap-2 px-6 pt-3 pb-5">
           {preset && !isSame(draft, preset) && (

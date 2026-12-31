@@ -14,6 +14,8 @@ import {
   type BotConfig,
   type BotRule,
   type BotSkill,
+  type ReviewMode,
+  type StartMode,
 } from "./model.ts";
 import type { BotStore } from "./store.ts";
 
@@ -99,10 +101,14 @@ const tabs: Readonly<Record<string, ConfigTab>> = {
 };
 const valueTabs: Partial<Readonly<Record<ValueField, ConfigTab>>> = {
   tools: "ability",
-  agentId: "ability",
+  startMode: "ability",
+  reviewMode: "ability",
   folder: "ability",
   isAuto: "auto",
   dailyLimit: "auto",
+  quietMinutes: "auto",
+  totalMinutes: "auto",
+  stallLimit: "auto",
 };
 export const tabOf = (edit: BotEdit): ConfigTab =>
   edit.kind === "value"
@@ -128,10 +134,41 @@ const valueNames: Partial<Readonly<Record<ValueField, string>>> = {
   duty: "职责",
   folder: "存放位置",
   isOpen: "接受分派",
-  tools: "可选能力",
+  tools: "可以使用的能力",
   isAuto: "自动推进",
   dailyLimit: "每日次数上限",
+  startMode: "确认方案",
+  reviewMode: "交付前审查",
+  quietMinutes: "无响应停止时间（分钟）",
+  totalMinutes: "单次运行上限（分钟）",
+  stallLimit: "无进展停止次数",
 };
+/** 确认方案、交付前审查各能选什么；设置里的选项和对话里的记录用同一套说法。 */
+export const startTexts: Readonly<Record<StartMode, string>> = {
+  agree: "经你同意后开始",
+  direct: "直接开始",
+};
+export const reviewTexts: Readonly<Record<ReviewMode, string>> = {
+  risk: "仅高风险工作",
+  all: "全部工作",
+  none: "不审查",
+};
+const optionText = (value: unknown): string =>
+  typeof value === "number"
+    ? String(value)
+    : typeof value === "string"
+      ? (startTexts[value as StartMode] ??
+        reviewTexts[value as ReviewMode] ??
+        value)
+      : "";
+const optionFields: readonly string[] = [
+  "startMode",
+  "reviewMode",
+  "dailyLimit",
+  "quietMinutes",
+  "totalMinutes",
+  "stallLimit",
+];
 const changed = (
   name: string,
   before: string | undefined,
@@ -164,6 +201,8 @@ export function editText(edit: BotEdit): string {
     case "value":
       // 存的是编号，不给人看。
       if (edit.field === "agentId") return "Agent 已更换";
+      if (optionFields.includes(edit.field))
+        return `${valueNames[edit.field]!}改为：${optionText(edit.after)}`;
       return `${valueNames[edit.field] ?? "形象"}${
         typeof edit.after === "string" && edit.after
           ? `改为：${edit.after}`

@@ -1,4 +1,4 @@
-/** 规则：每次都要守的要求，一条一行，写明是怎么来的；所有 Bot 共用的在下面。 */
+/** 规则：每次都要守的要求，一条一行，写明是怎么来的；所有 Bot 共用的在下面，改不了的收成一行。 */
 import { useState } from "react";
 import { useStore } from "zustand";
 import { IconButton } from "../../../../shared/ui/IconButton.tsx";
@@ -8,12 +8,10 @@ import {
   PencilIcon,
   PlusIcon,
   ShieldCheckIcon,
-  TaskListIcon,
 } from "../../../../shared/ui/icons.tsx";
 import { inSettings, ruleSource } from "../../bots/config.ts";
-import { constraintsOf } from "../../bots/constraints.ts";
 import { fixedRules, rulesToAdd } from "../../bots/library.ts";
-import { newRule, type Bot, type BotRule } from "../../bots/model.ts";
+import { newRule, type BotRule } from "../../bots/model.ts";
 import { InlineEdit } from "../InlineEdit.tsx";
 import { iconClass, withName } from "../parts.tsx";
 import { useSupervisor } from "../supervisorHooks.ts";
@@ -78,9 +76,7 @@ export function RuleSettings({ bot, onEdit }: SectionProps) {
   };
   return (
     <>
-      <Block
-        title={hasOthers ? withName("", bot.name, "的规则") : "自定义规则"}
-      >
+      <Block title={hasOthers ? withName("", bot.name, "的规则") : "规则"}>
         <AddLine
           label="添加一条规则"
           presets={presets}
@@ -88,10 +84,10 @@ export function RuleSettings({ bot, onEdit }: SectionProps) {
         />
         <ul>{bot.rules.map((rule) => row(rule, false))}</ul>
       </Block>
-      <Block
-        title={hasOthers ? "所有 Bot 共用" : "固定规则"}
-        action={
-          hasOthers && (
+      {hasOthers && (
+        <Block
+          title="所有 Bot 共用"
+          action={
             <IconButton
               iconSize="compact"
               aria-label="添加一条共用规则"
@@ -102,74 +98,43 @@ export function RuleSettings({ bot, onEdit }: SectionProps) {
             >
               <PlusIcon className="ui-icon-14" />
             </IconButton>
-          )
-        }
-      >
-        {isAdding && (
-          <AddLine
-            isAutoFocused
-            label="添加一条共用规则"
-            presets={presets}
-            onAdd={(text) => {
-              setAdding(false);
-              void add(text, true);
-            }}
-          />
-        )}
-        {common.length > 0 && (
-          <ul className="mb-2 border-b border-line">
-            {common.map((rule) => row(rule, true))}
-          </ul>
-        )}
-        <ul
-          aria-label="固定规则"
-          className="flex flex-col gap-2 pt-1 text-ui-base text-ink-soft"
+          }
         >
-          {fixedRules.map((text) => (
-            <li
-              key={text}
-              data-hint="固定规则，不可移除"
-              className="flex items-center gap-2.5"
-            >
-              <ShieldCheckIcon className="ui-icon-14 shrink-0 text-ink-mute" />
-              {text}
-            </li>
-          ))}
-        </ul>
-      </Block>
-      <Reminder bot={bot} common={common} />
-    </>
-  );
-}
-
-/** 每轮附在消息末尾的那段原文：用户看得到它每次都被提醒了什么。 */
-function Reminder({
-  bot,
-  common,
-}: {
-  readonly bot: Bot;
-  readonly common: readonly BotRule[];
-}) {
-  const { ledger } = useSupervisor();
-  const permissions = useStore(ledger.store, (state) => state.permissions);
-  const constraints = constraintsOf(bot, common, permissions);
-  return (
-    <Block
-      title="每轮提醒"
-      help="规则、权限和已停用的能力会随每轮消息一并附加，避免对话较长时被遗忘。修改后下一轮生效。"
-    >
+          {isAdding && (
+            <AddLine
+              isAutoFocused
+              label="添加一条共用规则"
+              presets={presets}
+              onAdd={(text) => {
+                setAdding(false);
+                void add(text, true);
+              }}
+            />
+          )}
+          {common.length > 0 ? (
+            <ul>{common.map((rule) => row(rule, true))}</ul>
+          ) : (
+            !isAdding && (
+              <p className="text-ui-base text-ink-mute">尚未添加共用规则</p>
+            )
+          )}
+        </Block>
+      )}
       <Fold
-        icon={<TaskListIcon className="ui-icon-16" />}
-        label="附加的内容"
-        value={`${constraints.length} 条`}
+        icon={<ShieldCheckIcon className="ui-icon-16" />}
+        label="安全底线"
+        value={`${fixedRules.length} 条`}
       >
-        <ul className="flex list-disc flex-col gap-1.5 pb-1 pl-4 text-ui-sm leading-relaxed text-ink-soft [overflow-wrap:anywhere]">
-          {constraints.map((text) => (
+        <p className="text-ui-sm text-ink-mute">
+          用于避免难以挽回的损失，对所有 Bot 始终有效，不可修改。
+        </p>
+        <ul className="mt-2 flex list-disc flex-col gap-1.5 pl-4 text-ui-base text-ink-soft">
+          {fixedRules.map((text) => (
             <li key={text}>{text}</li>
           ))}
         </ul>
       </Fold>
-    </Block>
+    </>
   );
 }
 

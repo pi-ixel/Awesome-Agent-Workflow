@@ -36,7 +36,7 @@ export const summaryOf = (
   [
     asks.length
       ? `需要你确认：${asks.join("、")}`
-      : "需要你确认：删除、推送、对外发送、花钱",
+      : "仅难以挽回的操作需要你确认",
   ],
   [
     timers

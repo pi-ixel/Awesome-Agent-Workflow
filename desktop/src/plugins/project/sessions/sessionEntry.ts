@@ -109,7 +109,8 @@ export function openSessionFromEntry(
     );
   const ui = layout.navigation.getState();
   // 回滚锚点：点击前的视图（失败时回到「没点过」的样子）
-  const previousView: PageActivation = { viewId: ui.viewId, contextPath: ui.contextPath };
+  const { viewId, contextPath } = ui.borrowed ?? ui;
+  const previousView: PageActivation = { viewId, contextPath };
   const rollback = () => {
     if (!inPlace) layout.navigation.getState().restoreContextView(previousView);
   };

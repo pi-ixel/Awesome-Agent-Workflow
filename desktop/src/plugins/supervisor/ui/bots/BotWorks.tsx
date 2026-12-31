@@ -1,4 +1,4 @@
-/** 一个 Bot 手上的工作：从哪来、现在怎样；做完的收在下面。 */
+/** 一个 Bot 的工作：靠不靠得住、缺什么，手上有哪些、从哪来；做完的收在下面。 */
 import type { ReactNode } from "react";
 import { useStore } from "zustand";
 import { Callout } from "../../../../shared/ui/Callout.tsx";
@@ -24,6 +24,7 @@ import {
   useSupervisor,
 } from "../supervisorHooks.ts";
 import { BotHeader } from "./BotHeader.tsx";
+import { BotGaps, BotRecord } from "./BotStanding.tsx";
 
 /** 已完成的先列这么多。 */
 const endedLimit = 50;
@@ -62,6 +63,10 @@ export function BotWorks() {
       )}
       <div className="min-h-0 flex-1 overflow-y-auto px-6 py-5">
         <div className="mx-auto flex w-full max-w-3xl flex-col gap-6">
+          <div className="-mb-6 empty:hidden">
+            <BotRecord bot={bot} />
+            <BotGaps bot={bot} />
+          </div>
           {!active.length && !ended.length && (
             <EmptyState
               icon={<TaskListIcon />}
@@ -244,7 +249,7 @@ function RunItem({
   readonly run: TaskRun;
   readonly name: string;
 }) {
-  const { scheduledTasks } = useSupervisor();
+  const { place } = useSupervisor();
   const isDone = run.status === "success";
   return (
     <ItemRow
@@ -267,7 +272,7 @@ function RunItem({
       note={runNotes[run.status]}
       isLit={run.status === "waiting"}
       at={run.at}
-      onOpen={() => void scheduledTasks.openRunDetails(run.id)}
+      onOpen={() => void place.openRun(run.id)}
     />
   );
 }

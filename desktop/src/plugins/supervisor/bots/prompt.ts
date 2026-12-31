@@ -8,7 +8,7 @@
  */
 import { fixedContent } from "../agent/content.ts";
 import { digest } from "../agent/contentSection.ts";
-import { leadSkills, skillText } from "./library.ts";
+import { inspectSkill, leadSkills, skillText } from "./library.ts";
 import { weakText } from "./standing.ts";
 import {
   hasTool,
@@ -18,6 +18,7 @@ import {
   type Bot,
   type BotRule,
   type BotSkill,
+  type Pace,
 } from "./model.ts";
 
 /** 主对话、一件事自己的对话，和到点另开的对话。 */
@@ -30,12 +31,29 @@ export interface PromptContext {
   readonly common: readonly BotRule[];
   /** 接受分派的 Bot。 */
   readonly roster: readonly Bot[];
+  /** Supervisor 定的：方案要不要等同意，交付前审查给哪些工作做。 */
+  readonly pace?: Pick<Pace, "startMode" | "reviewMode">;
 }
+
+/** 和做法里写的默认情况不一样时才说。 */
+const paceText = (pace: PromptContext["pace"]) =>
+  [
+    pace?.startMode === "direct"
+      ? "用户选了「直接开始」：他让做的事，用 matter_open 记下后马上用 matter_start，不问要不要开始，userSaid 不填；再用几句话告诉他目标、完成标准和怎么安排，他随时能叫停。他只是提问、商量的，不算让做；不确定的内容会使结果相差较大时，仍然先问清再记。"
+      : "",
+    pace?.reviewMode === "all"
+      ? "用户选了每件工作都做交付前审查，不只是难以挽回的：做好后程序会另找会话审查，照难以挽回的那样告诉他和处理。"
+      : pace?.reviewMode === "none"
+        ? "用户选了不做交付前审查：难以挽回的也不会另找会话审查，不要告诉他会审查；这类工作自己多核对一遍，在 attention 写明哪里要他留意。"
+        : "",
+  ]
+    .filter(Boolean)
+    .join("\n");
 
 /** Supervisor 在各种对话里常驻的技能；其余用到时再读。 */
 const carried: Readonly<Record<ThreadKind, readonly string[]>> = {
   main: ["assign", "discuss", "delegate"],
-  matter: ["assign", "discuss", "delegate", "advance"],
+  matter: ["assign", "discuss", "delegate", "advance", "accept"],
   run: ["discuss"],
 };
 /** Supervisor 自己的做法，给它或它自己补的，短的直接带上。 */
@@ -48,6 +66,8 @@ const usable = ({ bot, roster }: Pick<PromptContext, "bot" | "roster">) =>
   bot.skills.filter(
     (skill) =>
       skill.isOn &&
+      skill.id !== inspectSkill &&
+      (skill.id !== "board" || hasTool(bot, "board")) &&
       skillText(skill) !== undefined &&
       (!leadSkills.includes(skill.id) ||
         (bot.id === mainBot && roster.length > 0)),
@@ -178,6 +198,7 @@ export function assemble(context: PromptContext): {
           ...skills,
           ownHandsText(bot),
         ]),
+    context.kind === "run" ? "" : paceText(context.pace),
     sourcesText(bot),
     rulesText(bot.rules, common),
     later.length

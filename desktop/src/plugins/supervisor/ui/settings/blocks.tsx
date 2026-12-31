@@ -118,12 +118,15 @@ export function Row({
 export function OpenRow({
   hint,
   actions,
+  control,
   className = "",
   onOpen,
   children,
 }: {
   readonly hint?: string;
   readonly actions?: ReactNode;
+  /** 一直显示在箭头前面的选项，如这一步什么时候做。 */
+  readonly control?: ReactNode;
   readonly className?: string;
   readonly onOpen: () => void;
   readonly children: ReactNode;
@@ -137,7 +140,7 @@ export function OpenRow({
         onClick={onOpen}
       >
         <span
-          className={`flex min-w-0 flex-1 items-center ${actions ? "pr-15" : ""} ${className}`}
+          className={`flex min-w-0 flex-1 items-center ${control ? "pr-44" : actions ? "pr-15" : ""} ${className}`}
         >
           {children}
         </span>
@@ -149,6 +152,11 @@ export function OpenRow({
       {actions && (
         <span className={`${rowActionsClass} absolute inset-y-0 right-7`}>
           {actions}
+        </span>
+      )}
+      {control && (
+        <span className="absolute inset-y-0 right-7 flex items-center">
+          {control}
         </span>
       )}
     </div>

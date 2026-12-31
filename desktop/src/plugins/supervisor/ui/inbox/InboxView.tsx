@@ -14,6 +14,7 @@ import {
   MultiListbox,
 } from "../../../../shared/ui/controls.tsx";
 import { MessageCircleIcon, XIcon } from "../../../../shared/ui/icons.tsx";
+import { TitleBar } from "../../../../shared/ui/TitleBar.tsx";
 import { mainBot } from "../../bots/model.ts";
 import { mainThread } from "../../threads/threads.ts";
 import { BotFace } from "../fox/BotFace.tsx";
@@ -85,35 +86,35 @@ export function InboxView() {
       aria-label="汇报箱"
       className="flex h-full min-h-0 min-w-0 flex-1 flex-col overflow-hidden bg-base"
     >
-      <header className="shrink-0 border-b border-line px-6 py-2">
-        <div className="flex min-h-8 flex-wrap items-center gap-x-4 gap-y-2">
-          <h2 className="shrink-0 text-ui-base font-semibold text-ink">
-            汇报箱
-          </h2>
-          {(open.length > 0 || done.length > 0) && (
+      <TitleBar>
+        <h2 className="min-w-0 flex-1 truncate text-ui-base font-semibold text-ink">
+          汇报箱
+        </h2>
+        <SegmentedControl
+          groupLabel="范围"
+          value={isAll ? "all" : "open"}
+          onChange={(value) => setAll(value === "all")}
+          options={[
+            {
+              value: "open",
+              label: open.length ? `未处理 ${open.length}` : "未处理",
+            },
+            { value: "all", label: "全部" },
+          ]}
+        />
+      </TitleBar>
+      {(open.length > 0 || done.length > 0) && (
+        <div className="shrink-0 px-6 pt-3">
+          <div className="mx-auto flex w-full max-w-5xl flex-wrap items-center gap-x-4 gap-y-2">
             <Filters
               filter={filter}
               items={[...open, ...done]}
               onChange={change}
               onClear={() => setFilter(noFilter)}
             />
-          )}
-          <div className="ml-auto">
-            <SegmentedControl
-              groupLabel="范围"
-              value={isAll ? "all" : "open"}
-              onChange={(value) => setAll(value === "all")}
-              options={[
-                {
-                  value: "open",
-                  label: open.length ? `未处理 ${open.length}` : "未处理",
-                },
-                { value: "all", label: "全部" },
-              ]}
-            />
           </div>
         </div>
-      </header>
+      )}
       {pageError && (
         <Callout
           tone="danger"

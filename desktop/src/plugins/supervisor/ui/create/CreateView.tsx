@@ -14,6 +14,7 @@ import {
 import { mainBot } from "../../bots/model.ts";
 import { BotFace } from "../fox/BotFace.tsx";
 import { iconClass } from "../parts.tsx";
+import { TitleBar } from "../../../../shared/ui/TitleBar.tsx";
 import { SidePanel } from "../SidePanel.tsx";
 import { useGo, useRun, useSupervisor } from "../supervisorHooks.ts";
 import type { BotInMaking } from "./creation.ts";
@@ -70,7 +71,7 @@ export function CreateView() {
       aria-label="新建 Bot"
       className="flex h-full min-h-0 min-w-0 flex-1 flex-col bg-base"
     >
-      <header className="flex min-h-11 shrink-0 items-center border-b border-line pr-2 pl-5">
+      <TitleBar>
         <h2 className="min-w-0 flex-1 text-ui-base font-semibold text-ink">
           新建 Bot
         </h2>
@@ -83,7 +84,7 @@ export function CreateView() {
         >
           <XIcon className="ui-icon-16" />
         </IconButton>
-      </header>
+      </TitleBar>
       <Steps
         names={texts.map(({ name }) => name)}
         step={step}

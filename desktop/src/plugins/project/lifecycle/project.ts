@@ -335,6 +335,7 @@ export class DesktopProject {
         unarchiveSession,
         startNewSession: this.startNewSession.bind(this),
         lendForeground: this.lendForeground.bind(this),
+        placeForeground: this.annotationEditing.place,
         showConversation: this.showConversation.bind(this),
         runBackgroundPrompt: (request, observe) => {
           if (this.stopping || this.isExiting() || !this.operations.runBackgroundPrompt)
@@ -696,6 +697,7 @@ export class DesktopProject {
       ? { path, sessionId: before.activeSessionId, agentKey: before.agentKey }
       : null;
     return () => {
+      this.annotationEditing.place(null);
       const layout = this.getLayout();
       const workspace = this.workspace.getState();
       // 用户已经去开别的会话（正在打开的也算）时不动。

@@ -1,5 +1,5 @@
 /**
- * 一件事的进展，在对话右边，要看时才展开：做成什么样、还差什么、做到的凭什么、
+ * 一件事的进展，右侧边栏里的一个标签，要看时才展开：做成什么样、还差什么、做到的凭什么、
  * 它自己定了什么、哪些会话在做。来龙去脉是给它自己看的，不摆在这里。
  */
 import { useState, type ReactNode } from "react";
@@ -72,7 +72,6 @@ function useChangeTerms(matter: Matter) {
 }
 
 export function ProgressPanel({ matter }: { readonly matter: Matter }) {
-  const { view } = useSupervisor();
   // 请他验收时也摆出来：问的那句只说大概，细看在这里。
   const result = matter.outcome ? matter.result : matter.waiting?.result;
   return (
@@ -80,18 +79,6 @@ export function ProgressPanel({ matter }: { readonly matter: Matter }) {
       aria-label="进展"
       className="flex h-full min-h-0 min-w-0 flex-1 flex-col"
     >
-      <header className="flex min-h-11 shrink-0 items-center border-b border-line pr-2 pl-4">
-        <h2 className="mr-auto text-ui-base font-semibold text-ink">进展</h2>
-        <IconButton
-          iconSize="compact"
-          aria-label="关闭"
-          data-hint="关闭"
-          className={iconClass}
-          onClick={() => view.setState({ isPanelOpen: false })}
-        >
-          <XIcon className="ui-icon-14" />
-        </IconButton>
-      </header>
       <div className="flex min-h-0 flex-1 flex-col gap-6 overflow-y-auto px-4 pt-4 pb-7">
         <div className="flex flex-col gap-1.5">
           <Goal key={matter.id} matter={matter} />

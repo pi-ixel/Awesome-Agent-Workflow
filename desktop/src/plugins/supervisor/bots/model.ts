@@ -47,6 +47,31 @@ export const toolIds = [
 ] as const;
 export type BotTool = (typeof toolIds)[number];
 
+/** 方案列出来之后：等用户同意，还是直接开始。 */
+export const startModes = ["agree", "direct"] as const;
+export type StartMode = (typeof startModes)[number];
+/** 交付前审查给哪些工作做：出错后难以挽回的、全部、都不做。 */
+export const reviewModes = ["risk", "all", "none"] as const;
+export type ReviewMode = (typeof reviewModes)[number];
+/** 做事的几个尺度，用户都能调。 */
+export interface Pace {
+  readonly startMode: StartMode;
+  readonly reviewMode: ReviewMode;
+  /** 多久没有动静就停。 */
+  readonly quietMinutes: number;
+  /** 一次最多运行多久。 */
+  readonly totalMinutes: number;
+  /** 连着推进几次没有新进展就停。 */
+  readonly stallLimit: number;
+}
+export const defaultPace: Pace = {
+  startMode: "agree",
+  reviewMode: "risk",
+  quietMinutes: 10,
+  totalMinutes: 90,
+  stallLimit: 3,
+};
+
 export interface BotRule {
   readonly id: string;
   readonly text: string;
@@ -82,7 +107,8 @@ export interface BotWish {
   readonly at: number;
 }
 
-export interface Bot {
+/** startMode 和 reviewMode 只看 Supervisor 的，用户直接交代给 Bot 的也照它的来。 */
+export interface Bot extends Pace {
   readonly id: string;
   readonly name: string;
   readonly look: BotLook;
@@ -232,6 +258,16 @@ function parseSkill(value: unknown): readonly BotSkill[] {
   ];
 }
 
+const count = (value: unknown, otherwise: number) =>
+  typeof value === "number" && value >= 1 ? value : otherwise;
+const parsePace = (value: Record<string, unknown>): Pace => ({
+  startMode: pick(startModes, value.startMode, defaultPace.startMode),
+  reviewMode: pick(reviewModes, value.reviewMode, defaultPace.reviewMode),
+  quietMinutes: count(value.quietMinutes, defaultPace.quietMinutes),
+  totalMinutes: count(value.totalMinutes, defaultPace.totalMinutes),
+  stallLimit: count(value.stallLimit, defaultPace.stallLimit),
+});
+
 /** 读出来的一条；没有编号和名字的不用，其余缺了就按默认的。 */
 export function parseBot(value: unknown): Bot | null {
   if (!isRecord(value) || !text(value.id) || !text(value.name)) return null;
@@ -255,6 +291,7 @@ export function parseBot(value: unknown): Bot | null {
       typeof value.dailyLimit === "number" && value.dailyLimit >= 0
         ? value.dailyLimit
         : 60,
+    ...parsePace(value),
     isTrial: value.isTrial === true,
     weak: parseWeak(value.weak),
     wish: parseWish(value.wish),

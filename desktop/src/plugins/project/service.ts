@@ -118,6 +118,16 @@ declare module "cordis" {
   }
 }
 
+/** 会话开在私有工作区时，它和用户的项目怎么对上。 */
+export interface ConversationFiles {
+  /** 输入框里 @ 时列这些项目的文件；第一个是右侧边栏正在看的。 */
+  readonly projects: readonly string[];
+  /** 打开这个文件或网址时用哪个项目；和右侧边栏看的不是一个时先切过去。 */
+  readonly projectFor: (path: string) => string;
+  /** 右侧边栏换到这个项目。 */
+  readonly show: (project: string) => void;
+}
+
 /** 主会话视图的参数。 */
 export interface ProjectConversationViewProps {
   /** 当前会话所在的工作区（私有工作区的插件页面用）。 */
@@ -133,8 +143,10 @@ export interface ProjectConversationViewProps {
   readonly lead?: ReactNode;
   /** 接在最后一条消息后面的内容，和消息一起滚动；有它时空会话不显示问候。 */
   readonly tail?: ReactNode;
-  /** 只摆对话本身：提问导航、宽度切换和附给 Agent 的说明不显示，说了话就回到最下面。 */
+  /** 附给 Agent 的说明不显示，说了话就回到最下面；其余和项目会话一样。 */
   readonly isPlain?: boolean;
+  /** 会话不在用户的项目里时，文件从哪些项目找、用哪个项目打开。 */
+  readonly files?: ConversationFiles;
   /** 页面上的一个对话背后会换会话时给它的编号：草稿跟着它，不跟着会话。 */
   readonly draftOwner?: string;
   /** 输入框平时的提示文字；不给时用项目会话的。 */
@@ -154,6 +166,8 @@ export interface PendingConversationProps {
   readonly draftOwner: string;
   readonly placeholder?: string;
   readonly composerDecoration?: ReactNode;
+  /** 已经聊过几句：左边留出提问导航的位置，接上后内容不横移。 */
+  readonly hasHistory?: boolean;
   /** 输入框左下角的一小行，如正在连接。 */
   readonly status?: ReactNode;
   /** 光标停在哪；不在输入框里时为空。换成主会话视图后由调用方放回去。 */
@@ -176,6 +190,14 @@ export interface ProjectViews {
   readonly ConversationView: ComponentType<ProjectConversationViewProps>;
   /** 会话还没接上时先用它，接上了再换成 ConversationView。 */
   readonly PendingConversation: ComponentType<PendingConversationProps>;
+  /** 断开并重连当前会话；没有连着的会话时不显示。 */
+  readonly Reconnect: ComponentType;
+}
+
+/** 当前会话显示在插件页面上时，右侧边栏看哪个项目、草稿归在谁名下。 */
+export interface ForegroundPlace {
+  readonly project: string;
+  readonly draftOwner: string;
 }
 
 /** 会话前言：附在用户消息后面、默认收起的说明。 */
@@ -304,6 +326,8 @@ export interface ProjectSessions extends Pick<
    * 归还时如果当前会话还在私有工作区，就回到借用前的项目会话，不切页面。
    */
   lendForeground(): () => void;
+  /** 借用期间告诉项目插件会话显示在哪：右侧边栏里写的批注归到这个对话的草稿。归还时自动清掉。 */
+  placeForeground(place: ForegroundPlace | null): void;
   /** 返回 Agent 最后的回复。 */
   runBackgroundPrompt(
     request: BackgroundPrompt,

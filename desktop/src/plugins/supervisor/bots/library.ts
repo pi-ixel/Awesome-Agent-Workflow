@@ -5,6 +5,7 @@
  * - 给一个 Bot 写的技能、规则，别的 Bot 也能挑来用，所以自己写的也列进来。
  */
 import { parseContent, type ContentSection } from "../agent/contentSection.ts";
+import accept from "../agent/content/accept.md?raw";
 import advance from "../agent/content/advance.md?raw";
 import assign from "../agent/content/assign.md?raw";
 import board from "../agent/content/board.md?raw";
@@ -12,6 +13,7 @@ import coach from "../agent/content/coach.md?raw";
 import delegate from "../agent/content/delegate.md?raw";
 import diagnose from "../agent/content/diagnose.md?raw";
 import discuss from "../agent/content/discuss.md?raw";
+import inspect from "../agent/content/inspect.md?raw";
 import report from "../agent/content/report.md?raw";
 import review from "../agent/content/review.md?raw";
 import revise from "../agent/content/revise.md?raw";
@@ -27,6 +29,8 @@ export const skillLibrary: readonly ContentSection[] = [
   parseContent("discuss", discuss),
   parseContent("delegate", delegate),
   parseContent("advance", advance),
+  parseContent("inspect", inspect),
+  parseContent("accept", accept),
   parseContent("report", report),
   parseContent("board", board),
   parseContent("schedule", schedule),
@@ -43,23 +47,33 @@ export const skillLibrary: readonly ContentSection[] = [
 
 /** 把活交给哪个 Bot 只有 Supervisor 能定，别的 Bot 挑不到。 */
 export const leadSkills: readonly string[] = ["assign"];
+/** 处理一件事的六步，各有一份做法；可以改写，不能停用。 */
+export const stepSkills: readonly string[] = [
+  "discuss",
+  "delegate",
+  "assign",
+  "advance",
+  "inspect",
+  "accept",
+];
+/** 写给负责审查的会话，不是给它自己看的。 */
+export const inspectSkill = "inspect";
 /** 讲的是它怎么把一件事交办出去、推进到底；Bot 有自己的一份，不重复给。 */
 const mainOnly: readonly string[] = [
   ...leadSkills,
   "delegate",
   "advance",
+  inspectSkill,
+  "accept",
   "coach",
 ];
 /** Supervisor 一开始就有的。 */
 export const mainSkills: readonly string[] = [
-  "assign",
-  "discuss",
-  "delegate",
-  "advance",
-  "report",
+  ...stepSkills,
   "board",
   "schedule",
   "coach",
+  "report",
 ];
 
 /** 以前按工种分的几份，换成通用的哪一份。 */
@@ -128,7 +142,7 @@ export function skillsToAdd(
   ].filter(({ id }) => !has(id));
 }
 
-/** 写死在工作说明里的底线，在规则页列出来，去不掉。 */
+/** 写死在工作说明里的底线，改不了；在规则页收成一行，点开能看。 */
 export const fixedRules: readonly string[] = [
   "不编造内容，未完成的如实说明",
   "未经许可，不执行难以恢复的操作",
@@ -164,34 +178,36 @@ export const botAsks: readonly string[] = [
 ];
 
 export const toolTexts: Readonly<
-  Record<
-    BotTool,
-    { readonly name: string; readonly about: string; readonly limit: string }
-  >
+  Record<BotTool, { readonly name: string; readonly about: string }>
 > = {
+  works: {
+    name: "新建会话",
+    about: "将工作交给会话执行，项目代码由会话修改",
+  },
   sessions: {
     name: "历史会话",
-    about: "检索、阅读历史会话，并向会话副本提问",
-    limit: "已排除的项目除外",
-  },
-  works: {
-    name: "会话执行",
-    about: "新建会话执行工作，补充要求，核对运行记录",
-    limit: "项目代码由会话修改，不直接修改",
+    about: "从历史会话中查找结论和做法",
   },
   files: {
     name: "写入文件",
     about: "直接撰写稿件、报告等交付物",
-    limit: "不修改项目代码",
   },
   commands: {
     name: "运行命令",
     about: "直接运行测试和检查",
-    limit: "安装依赖、推送等操作须先申请许可",
   },
   board: {
     name: "任务看板",
     about: "查看和整理看板任务",
-    limit: "不删除任务",
   },
 };
+
+/** 停用后靠 Agent 自己遵守的那几项，写明应用不拦截；其余的停用后工具就没有了。 */
+export function softNote({ tools }: Pick<Bot, "tools">): string {
+  const names = (["files", "commands"] as const)
+    .filter((tool) => !tools.includes(tool))
+    .map((tool) => toolTexts[tool].name);
+  return names.length
+    ? `${names.join("、")}停用后由 Agent 遵守，应用不强制拦截；越界时在对话中标明。`
+    : "";
+}

@@ -5,8 +5,20 @@
  * - 新说的换掉旧的；他删掉、撤回过的，不拿同一句话再学回来；
  * - 会让它少问用户、多做主的，要他自己这么说过。
  */
-import type { BotConfigEditor, BotEdit } from "../bots/config.ts";
-import { mainBot, newRule, type Bot, type BotRule } from "../bots/model.ts";
+import {
+  reviewTexts,
+  startTexts,
+  type BotConfigEditor,
+  type BotEdit,
+} from "../bots/config.ts";
+import {
+  mainBot,
+  newRule,
+  reviewModes,
+  startModes,
+  type Bot,
+  type BotRule,
+} from "../bots/model.ts";
 import type { BotStore } from "../bots/store.ts";
 import type { Recorder } from "../ledger/recorder.ts";
 import { text, type Caller, type ToolArgs } from "./caller.ts";
@@ -120,9 +132,28 @@ export function createConfigTools(deps: {
         before: known,
       };
     }
+    if (what === "start" || what === "review") {
+      if (target.id !== mainBot || isCommon)
+        throw new Error("这一项只有一份，对所有人都算，不写 who");
+      const options =
+        what === "start"
+          ? startModes.map((mode) => [mode, startTexts[mode]] as const)
+          : reviewModes.map((mode) => [mode, reviewTexts[mode]] as const);
+      const chosen = options.find(
+        ([, name]) => squash(name) === squash(wanted),
+      );
+      if (!chosen)
+        throw new Error(
+          `text 只能写：${options.map(([, name]) => name).join("、")}`,
+        );
+      const field = what === "start" ? "startMode" : "reviewMode";
+      return target[field] === chosen[0]
+        ? `现在就是「${chosen[1]}」`
+        : { kind: "value", field, before: target[field], after: chosen[0] };
+    }
     if (target.id === mainBot || isCommon)
       throw new Error(
-        "你自己只有规则能改；接收范围和职责是给 Bot 的，在 who 写它的名字",
+        "你自己的接收范围和职责不在这里改，记成规则；接收范围和职责是给 Bot 的，在 who 写它的名字",
       );
     if (what === "take" || what === "leave") {
       const field = what === "take" ? "takes" : "leaves";
@@ -136,7 +167,8 @@ export function createConfigTools(deps: {
         throw new Error(`没有「${wanted}」这一条。${listText(items)}`);
       return { kind: "item", field, before: known };
     }
-    if (what !== "duty") throw new Error("what 只能是 rule、take、leave、duty");
+    if (what !== "duty")
+      throw new Error("what 只能是 rule、take、leave、duty、start、review");
     return {
       kind: "value",
       field: "duty",

@@ -10,6 +10,7 @@ import {
   shoot,
   sidebar,
   url,
+  titleBar,
 } from "./supervisorPage.ts";
 
 const say = async (page: Page, text: string) => {
@@ -141,7 +142,6 @@ test("主对话：消息流纯粹不被待办占屏，顶栏可一键跳去独�
   page,
 }) => {
   await page.goto(url("collapsed"));
-  const home = page.getByRole("region", { name: "首页" });
   const log = page.getByRole("log", { name: "消息流" });
   // 主对话直接显示真实聊天记录，底部不再塞入待办汇报。
   await expect(log.getByText("满减做到哪了？")).toBeInViewport();
@@ -156,7 +156,9 @@ test("主对话：消息流纯粹不被待办占屏，顶栏可一键跳去独�
   await shoot(page, "home");
 
   // 侧栏收起时，顶栏的入口直接跳去汇报箱；展开时侧栏已经有了，不再重复。
-  await home.getByRole("button", { name: /^汇报箱/ }).click();
+  await titleBar(page)
+    .getByRole("button", { name: /^汇报箱/ })
+    .click();
   await expect(inbox(page)).toBeVisible();
   await expect(
     inbox(page).getByText(/把工作流引擎的节点重试策略/),
@@ -337,7 +339,7 @@ test("汇报箱：定时任务的汇报在右侧看详情、打开对话", async
   expect(
     await page.evaluate(() => window.supervisorFixture.opened.at(-1)),
   ).toMatch(/^run-/);
-  await result.getByRole("button", { name: "关闭" }).click();
+  await page.getByRole("button", { name: "关闭 任务结果" }).click();
   await expect(result).toHaveCount(0);
 });
 
@@ -375,7 +377,7 @@ test("事项：正文只有对话；进展点开在右边，还差什么、凭�
   await expect(panel.getByRole("region", { name: "目标" })).toContainText(
     "满 300 减 50",
   );
-  await panel.getByRole("button", { name: "关闭" }).click();
+  await page.getByRole("button", { name: "进展 1/4" }).click();
   await expect(panel).toHaveCount(0);
 });
 
@@ -578,15 +580,17 @@ test("没有内容、存不下时都说明情况", async ({ page }) => {
   await expect(page.getByText(/磁盘已满/)).toBeVisible();
 });
 
-test("设置·权限：先问的几类是标签，点了改名，能加能去掉，固定的去不掉", async ({
+test("设置·权限：先问的几类是标签，点了改名，能加能去掉，收不回来的写明每次都问；推送按项目放开", async ({
   page,
 }) => {
   await page.goto(url("page=settings"));
   await openTab(page, "权限");
   const asks = page.getByRole("region", { name: "需要你确认的事项" });
   const tag = (name: string) => asks.getByRole("group", { name, exact: true });
-  await expect(asks.getByRole("group")).toHaveCount(5);
-  await expect(asks.getByText("删除、推送、对外发送、花钱")).toBeVisible();
+  await expect(asks.getByRole("group")).toHaveCount(4);
+  await expect(asks).toContainText("删除、对外发送和花钱难以挽回");
+  // 验收在处理步骤里选，不在这里再列一遍。
+  await expect(tag("结果验收")).toHaveCount(0);
 
   const input = asks.getByRole("combobox", { name: "添加需要确认的事项" });
   await input.click();
@@ -604,7 +608,7 @@ test("设置·权限：先问的几类是标签，点了改名，能加能去掉
   // 重复的、已经固定在里面的不再加。
   await input.fill("推送");
   await page.keyboard.press("Enter");
-  await expect(asks.getByRole("group")).toHaveCount(7);
+  await expect(asks.getByRole("group")).toHaveCount(6);
 
   await tag("发版").getByRole("button", { name: "编辑 发版" }).click();
   await asks.getByRole("textbox", { name: "编辑 发版" }).fill("发布版本");
@@ -617,6 +621,17 @@ test("设置·权限：先问的几类是标签，点了改名，能加能去掉
   await tag("发布版本").getByRole("button", { name: "移除 发布版本" }).click();
   await page.getByRole("button", { name: "确认移除 发布版本" }).click();
   await expect(tag("发布版本")).toHaveCount(0);
+
+  // 推送按项目放开，加上之后能收回。
+  const push = page.getByRole("region", { name: "可直接推送的项目" });
+  await push.getByRole("combobox").click();
+  await page.getByRole("option", { name: "商城" }).click();
+  await expect(push.getByRole("listitem")).toHaveCount(1);
+  await push.getByRole("listitem").hover();
+  await shoot(page, "settings-push");
+  await push.getByRole("button", { name: "删除" }).click();
+  await page.getByRole("button", { name: "确认删除 商城" }).click();
+  await expect(push.getByRole("listitem")).toHaveCount(0);
 
   const allowed = page.getByRole("region", { name: "已允许的操作" });
   const item = allowed.getByRole("listitem").filter({ hasText: "运行测试" });
@@ -676,12 +691,11 @@ test("设置·定时任务：新建、编辑、停用、删除都在这里", asy
   await expect(tasks.getByText("看依赖更新")).toBeVisible();
 });
 
-test("设置：Agent 和内置工作方法在能力里，自动推进在自动化里，通知和不查看的项目在通用里", async ({
+test("设置：Agent 在定位里，其他工作在能力里能停用，自动推进和停止条件在自动化里，通知和不查看的项目在通用里", async ({
   page,
 }) => {
   await page.setViewportSize({ width: 1280, height: 1200 });
   await page.goto(url("page=settings"));
-  await openTab(page, "能力");
   await page.getByRole("combobox", { name: "Agent" }).click();
   await expect(page.getByRole("option")).toHaveText([
     "Chrys",
@@ -690,7 +704,8 @@ test("设置：Agent 和内置工作方法在能力里，自动推进在自动�
   ]);
   await page.keyboard.press("Escape");
   await expect(page.getByRole("combobox", { name: "模型" })).toHaveCount(0);
-  const report = page.getByRole("switch", { name: "汇报撰写" });
+  await openTab(page, "能力");
+  const report = page.getByRole("switch", { name: "撰写汇报" });
   await expect(report).not.toBeChecked();
   await report.press("Space");
   await expect(report).toBeChecked();
@@ -704,6 +719,13 @@ test("设置：Agent 和内置工作方法在能力里，自动推进在自动�
   await expect(limit).toBeVisible();
   await page.getByRole("switch", { name: "会话停止后自动继续" }).press("Space");
   await expect(limit).toHaveCount(0);
+  // 停止条件改了就留着。
+  const quiet = page.getByRole("spinbutton", { name: "无响应时长（分钟）" });
+  await quiet.fill("5");
+  await page.keyboard.press("Enter");
+  await openTab(page, "通用");
+  await openTab(page, "自动化");
+  await expect(quiet).toHaveValue("5");
 
   await openTab(page, "通用");
   for (const name of ["需要你决定时通知", "完成时通知"]) {
@@ -749,7 +771,7 @@ test("运行记录：每次为什么开始、做了什么；导出默认不带�
   const [saved] = await page.evaluate(() => window.supervisorFixture.saved);
   expect(saved).toContain("满减做到哪了");
 
-  await records.getByRole("tab", { name: "账本" }).click();
+  await titleBar(page).getByRole("tab", { name: "账本" }).click();
   await records.getByText("修改任务「修登录页报错」").click();
   await expect(records.getByText("2026-12-14")).toBeVisible();
   await expect(records.getByText("查找会话")).toHaveCount(0);
@@ -775,4 +797,68 @@ test("每次询问旁边的问号说明 Supervisor 哪里不一样，自动放�
   await page.getByRole("button", { name: /审批默认模式/ }).click();
   await page.getByRole("menuitemradio", { name: /自动放行/ }).click();
   await expect(help).toHaveCount(0);
+});
+
+test("和会话页一样：右侧边栏、终端、宽度、提问导航、重连和「/」里的工作流都在", async ({
+  page,
+}) => {
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await page.goto(url("thread=main"));
+  const bar = titleBar(page);
+  const aside = page.getByRole("complementary", { name: "项目右侧工具栏" });
+  await expect(page.getByRole("button", { name: "断开并重连" })).toBeVisible();
+  await expect(page.getByRole("button", { name: /^内容宽度/ })).toBeVisible();
+  await expect(page.getByRole("navigation", { name: /提问/ })).toBeAttached();
+  // 只有一层标题栏。
+  await expect(page.locator("header")).toHaveCount(1);
+
+  // 默认看上次看的项目，能换；换了还是同一个面板。
+  await bar.getByTestId("side-pane-toggle").click();
+  const project = aside.getByRole("combobox", { name: "右侧边栏的项目" });
+  await expect(project).toContainText("商城");
+  await aside.getByText("从目录中选择一个文件").click();
+  await expect(aside.getByText("package.json")).toBeVisible();
+  await project.click();
+  await page.getByRole("option", { name: "订单服务" }).click();
+  await expect(aside.getByText("README.md")).toBeVisible();
+  await shoot(page, "panel-files");
+
+  // @ 列的是正看着的项目的文件，写进去的是完整路径。
+  const input = page.locator("[data-chat-input] textarea");
+  await input.fill("看看 @refund");
+  await page.getByRole("option", { name: /refund\.py/ }).click();
+  await expect(input).toHaveValue(/@D:\/dev\/订单服务\/src\/refund\.py/);
+  await input.fill("/评审");
+  await expect(page.getByRole("option", { name: /评审改动/ })).toBeVisible();
+  await input.fill("");
+
+  await bar.getByTestId("terminal-toggle").click();
+  await expect(page.getByText("终端 D:/dev/订单服务")).toBeVisible();
+
+  // 去汇报箱再回来，开着的还在；汇报箱有自己的一份。
+  await sidebar(page)
+    .getByRole("button", { name: /汇报箱/ })
+    .click();
+  await expect(aside.getByText("README.md")).toHaveCount(0);
+  await sidebar(page)
+    .getByRole("button", { name: "Supervisor", exact: true })
+    .click();
+  await expect(aside.getByText("README.md")).toBeVisible();
+});
+
+test("完整视图：右侧边栏占满时，对话收成输入框浮在下面，照样能说", async ({
+  page,
+}) => {
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await page.goto(url("thread=m-promo"));
+  await page.getByRole("button", { name: /^进展/ }).click();
+  await page.getByRole("button", { name: "进入完整视图" }).click();
+  const input = page.locator("[data-chat-input] textarea");
+  await expect(input).toBeVisible();
+  await expect(progress(page)).toBeVisible();
+  await shoot(page, "full-view");
+  await input.click();
+  await expect(
+    page.getByRole("log", { name: "消息流" }).getByText(/赠品不算进去/),
+  ).toBeInViewport();
 });

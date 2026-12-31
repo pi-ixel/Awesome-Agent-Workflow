@@ -4,6 +4,7 @@ import { useStore } from "zustand";
 import { Callout } from "../../../shared/ui/Callout.tsx";
 import { SegmentedControl } from "../../../shared/ui/controls/SegmentedControl.tsx";
 import { TextLink } from "../../../shared/ui/TextLink.tsx";
+import { TitleBar } from "../../../shared/ui/TitleBar.tsx";
 import { inSettings } from "../bots/config.ts";
 import { mainBot, type Bot } from "../bots/model.ts";
 import { BotHeader } from "./bots/BotHeader.tsx";
@@ -47,16 +48,16 @@ export function SettingsView() {
       className="flex h-full min-h-0 min-w-0 flex-1 flex-col bg-base"
     >
       {isMain ? (
-        <header className="flex min-h-11 shrink-0 items-center gap-2 border-b border-line px-5 text-ui-base">
+        <TitleBar>
           <TextLink
-            className="text-ink-mute hover:text-ink"
+            className="text-ui-base text-ink-mute hover:text-ink"
             onClick={() => openThread(mainBot)}
           >
             {bot.name}
           </TextLink>
           <span className="text-ink-ghost">/</span>
-          <h2 className="font-semibold text-ink">设置</h2>
-        </header>
+          <h2 className="text-ui-base font-semibold text-ink">设置</h2>
+        </TitleBar>
       ) : (
         <BotHeader bot={bot} tab="settings" />
       )}

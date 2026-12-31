@@ -24,7 +24,8 @@ import type {
 } from "../../service.ts";
 import type { ProjectComposer } from "../../composer/types.ts";
 import { useProjectPreferences } from "../../ui/preferencesView.tsx";
-import { chatWidthClassOf } from "./chatWidth.ts";
+import { chatWidthClassOf, queryRailInsetClass } from "./chatWidth.ts";
+import { ChatWidthToggle } from "./ChatWidthToggle.tsx";
 import "./composerDecoration.css";
 
 /** 草稿里的字和带着的引用；改字时引用原样留着。 */
@@ -47,6 +48,7 @@ export function PendingConversation({
   draftOwner,
   placeholder,
   composerDecoration,
+  hasHistory = false,
   status,
   onCaret,
   children,
@@ -60,6 +62,7 @@ export function PendingConversation({
 }) {
   const key = composerScopeKey(workspacePath, null, undefined, draftOwner);
   const widthClass = chatWidthClassOf(useProjectPreferences().values.chatWidth);
+  const inset = hasHistory ? queryRailInsetClass : "";
   const [text, setText] = useState(() => parseDraft(key).text);
   const [hasImages, setImages] = useState(false);
   const field = useRef<HTMLTextAreaElement>(null);
@@ -156,81 +159,94 @@ export function PendingConversation({
     <section
       aria-label="会话"
       aria-busy="true"
-      className="workspace-session @container-size flex min-h-0 flex-1 flex-col"
+      className="workspace-session @container-size relative flex min-h-0 flex-1 flex-col"
     >
+      <ChatWidthToggle />
       <div
         ref={scroll}
         className="conversation-scroll relative min-h-0 flex-1 overflow-x-hidden overflow-y-auto px-4 py-5 [scrollbar-gutter:stable_both-edges]"
       >
-        <div className={`mx-auto flex min-h-full flex-col gap-5 ${widthClass}`}>
-          {children}
+        <div className={`min-h-full ${inset}`}>
+          <div
+            className={`mx-auto flex min-h-full flex-col gap-5 ${widthClass}`}
+          >
+            {children}
+          </div>
         </div>
       </div>
       <div
         data-chat-input=""
         data-composer-dock="bottom"
-        className="relative shrink-0"
-        style={{ padding: "0 16px var(--composer-bottom-inset, 16px)" }}
+        className={`shrink-0 ${inset}`}
       >
-        {composerDecoration && (
-          <div
-            className={`composer-decoration pointer-events-none absolute inset-x-4 top-0 mx-auto ${widthClass}`}
-          >
-            <div className="composer-decoration-slot">{composerDecoration}</div>
-          </div>
-        )}
         <div
-          className={`composer-card relative @container/composer mx-auto w-full overflow-hidden rounded-composer bg-surface [--composer-inline-inset:13px] ${widthClass}`}
+          className="relative"
+          style={{ padding: "0 16px var(--composer-bottom-inset, 16px)" }}
         >
-          {/* 卡片是三行网格，第一行留给引用和附件，这里没有。 */}
-          <div />
-          <div className="composer-editor relative flex min-w-0 ps-[var(--composer-inline-inset)] pe-0.5 pt-3 [--composer-line-height:max(20px,calc(var(--ui-font-size)*1.35))]">
-            <textarea
-              ref={field}
-              rows={1}
-              aria-label="消息输入框"
-              placeholder={placeholder}
-              value={text}
-              onChange={(event) => {
-                change(event.target.value);
-                remember();
-              }}
-              onSelect={remember}
-              onFocus={remember}
-              onBlur={remember}
-              onCompositionStart={() => onComposing?.(true)}
-              onCompositionEnd={() => onComposing?.(false)}
-              onKeyDown={(event) => {
-                if (
-                  event.key !== "Enter" ||
-                  event.shiftKey ||
-                  event.nativeEvent.isComposing
-                )
-                  return;
-                event.preventDefault();
-                send();
-              }}
-              className={`${composerFieldClass} min-h-10 w-full resize-none overflow-y-auto rounded-control leading-[var(--composer-line-height)] placeholder:relative placeholder:start-[3px] placeholder:top-0.5`}
-            />
-          </div>
-          <div className="mt-3 flex items-end gap-1.5 px-[9px] pb-[9px]">
-            <span className="flex min-h-7 min-w-0 flex-1 items-center pl-1">
-              {status}
-            </span>
-            <span
-              className="flex"
-              data-hint={isPlain ? undefined : "带着引用或附件，连接后才能发送"}
+          {composerDecoration && (
+            <div
+              className={`composer-decoration pointer-events-none absolute inset-x-4 top-0 mx-auto ${widthClass}`}
             >
-              <IconButton
-                type="button"
-                aria-label="发送"
-                disabled={!text.trim() || !isPlain}
-                className="flex shrink-0 items-center justify-center rounded-pill bg-conversation-send text-conversation-send-ink transition-colors disabled:pointer-events-none disabled:opacity-50"
-                onClick={send}
+              <div className="composer-decoration-slot">
+                {composerDecoration}
+              </div>
+            </div>
+          )}
+          <div
+            className={`composer-card relative @container/composer mx-auto w-full overflow-hidden rounded-composer bg-surface [--composer-inline-inset:13px] ${widthClass}`}
+          >
+            {/* 卡片是三行网格，第一行留给引用和附件，这里没有。 */}
+            <div />
+            <div className="composer-editor relative flex min-w-0 ps-[var(--composer-inline-inset)] pe-0.5 pt-3 [--composer-line-height:max(20px,calc(var(--ui-font-size)*1.35))]">
+              <textarea
+                ref={field}
+                rows={1}
+                aria-label="消息输入框"
+                placeholder={placeholder}
+                value={text}
+                onChange={(event) => {
+                  change(event.target.value);
+                  remember();
+                }}
+                onSelect={remember}
+                onFocus={remember}
+                onBlur={remember}
+                onCompositionStart={() => onComposing?.(true)}
+                onCompositionEnd={() => onComposing?.(false)}
+                onKeyDown={(event) => {
+                  if (
+                    event.key !== "Enter" ||
+                    event.shiftKey ||
+                    event.nativeEvent.isComposing
+                  )
+                    return;
+                  event.preventDefault();
+                  send();
+                }}
+                className={`${composerFieldClass} min-h-10 w-full resize-none overflow-y-auto rounded-control leading-[var(--composer-line-height)] placeholder:relative placeholder:start-[3px] placeholder:top-0.5`}
+              />
+            </div>
+            <div className="mt-3 flex items-end gap-1.5 px-[9px] pb-[9px]">
+              <span className="flex min-h-7 min-w-0 flex-1 items-center pl-1">
+                {status}
+              </span>
+              <span
+                className="flex"
+                data-hint={
+                  isPlain ? undefined : "带着引用或附件，连接后才能发送"
+                }
               >
-                <ArrowUpIcon className="ui-icon-16" />
-              </IconButton>
-            </span>
+                <IconButton
+                  type="button"
+                  aria-label="发送"
+                  disabled={!text.trim() || !isPlain}
+                  className="flex shrink-0 items-center justify-center rounded-pill bg-conversation-send text-conversation-send-ink transition-colors disabled:pointer-events-none disabled:opacity-50"
+                  onClick={send}
+                >
+                  <ArrowUpIcon className="ui-icon-16" />
+                </IconButton>
+              </span>
+            </div>
           </div>
         </div>
       </div>

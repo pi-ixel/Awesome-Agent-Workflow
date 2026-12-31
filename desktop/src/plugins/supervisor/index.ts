@@ -15,7 +15,7 @@ import type { Context } from "cordis";
 import { createElement, type ComponentType } from "react";
 import { createStore } from "zustand/vanilla";
 import { pathKey } from "../../shared/panelPaths.ts";
-import { BotIcon } from "../../shared/ui/icons.tsx";
+import { BotIcon, ClockIcon, FlagIcon } from "../../shared/ui/icons.tsx";
 import {
   flushNativeConfiguration,
   nativeConfigurationStatus,
@@ -26,6 +26,7 @@ import {
   type ProjectConversationViewProps,
   type SessionTarget,
 } from "../project/service.ts";
+import type { PanelViewProps } from "../workbench/types.ts";
 import { createAskTools } from "./agent/askTools.ts";
 import { createBotTools } from "./agent/botTools.ts";
 import { createConfigTools } from "./agent/configTools.ts";
@@ -43,6 +44,7 @@ import { createBoardSource } from "./board/source.ts";
 import { createBotAdvisor } from "./bots/advisor.ts";
 import { createBreaches } from "./bots/breaches.ts";
 import { createConstraints, reminderText } from "./bots/constraints.ts";
+import { inspectSkill, skillText } from "./bots/library.ts";
 import { basisText, createBotConfig, editText } from "./bots/config.ts";
 import { createBotLifecycle } from "./bots/lifecycle.ts";
 import { createStanding } from "./bots/standing.ts";
@@ -96,6 +98,8 @@ import { seedTurns } from "./threads/seed.ts";
 import { createThreads, isLeadThread, mainThread } from "./threads/threads.ts";
 import { createCreation } from "./ui/create/creation.ts";
 import { createUnread } from "./ui/notice.ts";
+import { ProgressTab, ProjectLead, RunTab } from "./ui/panels.tsx";
+import { createPlace, progressPanel, runPanel } from "./ui/place.ts";
 import { SupervisorSidebar } from "./ui/SupervisorSidebar.tsx";
 import { SupervisorWorkspace } from "./ui/SupervisorWorkspace.tsx";
 import {
@@ -103,6 +107,7 @@ import {
   type SupervisorUi,
 } from "./ui/supervisorHooks.ts";
 import { createView, serializeView } from "./ui/view.ts";
+import { createSlashExtension } from "./workflows/slash.ts";
 import { createWorkflowSource } from "./workflows/source.ts";
 import { createDelegation } from "./works/delegation.ts";
 import { createEnvironments } from "./works/environment.ts";
@@ -244,7 +249,7 @@ export function apply(ctx: Context) {
 
   const openPage = () => workbench.navigation.getState().openSidebar(section);
   const openThread = (threadId: string) => {
-    view.setState({ page: "chat", threadId, error: "", openedFile: null });
+    view.setState({ page: "chat", threadId, error: "" });
     openPage();
   };
   const openMatter = (id: string) => {
@@ -256,17 +261,12 @@ export function apply(ctx: Context) {
     })().catch((cause: unknown) => view.setState({ error: errorText(cause) }));
   };
   const openInbox = () => {
-    view.setState({
-      page: "inbox",
-      error: "",
-      recordsOf: null,
-      openedFile: null,
-    });
+    view.setState({ page: "inbox", error: "", recordsOf: null });
     openPage();
   };
   const openRun = (id: string) => {
     openInbox();
-    void scheduledTasks.openRunDetails(id).catch(() => {});
+    void place.openRun(id).catch(() => {});
   };
   const openSession = (
     session: Pick<WorkSession, "workspacePath" | "agentKey" | "sessionId">,
@@ -278,24 +278,6 @@ export function apply(ctx: Context) {
       kind: found.directory ? ("directory" as const) : ("file" as const),
     };
   };
-  /** 在右边看；文件夹和看不了的格式用系统打开。 */
-  const openFile = async (path: string) => {
-    const { kind } = await checkFile("", path);
-    if (kind === "directory")
-      return host.files.openInFileManager(path, "open-directory");
-    if (/\.(?:docx|xlsx|pptx|pdf)$/i.test(path))
-      return host.files.openInFileManager(path, "open-document");
-    scheduledTasks.closeRunDetails();
-    view.setState({ openedFile: path });
-  };
-  ctx.effect(
-    () =>
-      scheduledTasks.store.subscribe(({ openedRun }, previous) => {
-        if (openedRun && openedRun !== previous.openedRun)
-          view.setState({ openedFile: null });
-      }),
-    "supervisor:opened-run",
-  );
   let highlightTimer: ReturnType<typeof setTimeout> | undefined;
   const highlight = (id: string) => {
     clearTimeout(highlightTimer);
@@ -648,6 +630,7 @@ export function apply(ctx: Context) {
     actions,
     threads,
     settings: (owner) => bots.get(owner) ?? bots.main(),
+    startsDirectly: () => bots.main().startMode === "direct",
     asks: (owner) =>
       askRules(permissions(), owner === mainBot ? undefined : owner),
     nameOf: (owner) => (bots.get(owner) ?? bots.main()).name,
@@ -817,6 +800,21 @@ export function apply(ctx: Context) {
             bots,
             tellBot: (...said) => delegation.tell(...said),
             standing,
+            pace: () => {
+              const main = bots.main();
+              return {
+                startMode: main.startMode,
+                reviewMode: main.reviewMode,
+                inspectGuide: skillText(
+                  main.skills.find(({ id }) => id === inspectSkill) ?? {
+                    id: inspectSkill,
+                    isOn: true,
+                  },
+                )!.text,
+              };
+            },
+            stallLimitOf: (botId) =>
+              (bots.get(botId ?? mainBot) ?? bots.main()).stallLimit,
             needsAcceptance: (botId) => needsAcceptance(permissions(), botId),
             isAskFirst: (category, botId) =>
               isAskFirst(permissions(), category, botId),
@@ -1081,7 +1079,9 @@ export function apply(ctx: Context) {
     lifecycle: {
       create: async (draft) => {
         const bot = await lifecycle.create(draft);
-        coach(bot);
+        // 用户停用了「培养 Bot」，就不主动补。
+        if (bots.main().skills.some(({ id, isOn }) => id === "coach" && isOn))
+          coach(bot);
         return bot;
       },
     },
@@ -1133,17 +1133,49 @@ export function apply(ctx: Context) {
   const conversationView = createStore<{
     View?: ComponentType<ProjectConversationViewProps>;
     Pending?: ComponentType<PendingConversationProps>;
+    Reconnect?: ComponentType;
   }>(() => ({}));
   ctx.inject(["projectViews"], (scoped) => {
     scoped.effect(() => {
-      const { ConversationView, PendingConversation } = scoped.projectViews;
+      const { ConversationView, PendingConversation, Reconnect } =
+        scoped.projectViews;
       conversationView.setState({
         View: ConversationView,
         Pending: PendingConversation,
+        Reconnect,
       });
       return () =>
-        conversationView.setState({ View: undefined, Pending: undefined });
+        conversationView.setState({
+          View: undefined,
+          Pending: undefined,
+          Reconnect: undefined,
+        });
     }, "supervisor:conversation-view");
+  });
+  const slash = createStore<{
+    readonly extension: ProjectConversationViewProps["extension"];
+  }>(() => ({ extension: null }));
+  ctx.inject(["projectExtension"], (scoped) => {
+    scoped.effect(() => {
+      const { extension, dispose } = createSlashExtension(
+        scoped.projectExtension,
+        threads,
+      );
+      slash.setState({ extension });
+      return () => {
+        slash.setState({ extension: null });
+        dispose();
+      };
+    }, "supervisor:slash-workflows");
+  });
+  const place = createPlace({
+    workbench,
+    project,
+    scheduledTasks,
+    matters,
+    threads,
+    view,
+    home: () => home,
   });
 
   /** 旧版的对话接到主对话前面，仍然能看。 */
@@ -1286,8 +1318,13 @@ export function apply(ctx: Context) {
         trigger: { kind: "user", text },
       });
     },
-    files: host.files,
-    fileActions: { verify: checkFile, open: openFile },
+    fileActions: {
+      verify: checkFile,
+      open: place.openPath,
+      openUrl: place.openPath,
+    },
+    place,
+    slash,
     pickFolder: (title) => host.dialogs.pickDirectory(title),
     pickFiles: (title) => host.dialogs.pickFiles(title),
     saveFile: async (name, contents) => {
@@ -1302,6 +1339,14 @@ export function apply(ctx: Context) {
   };
   const wrap = (View: ComponentType) => () =>
     createElement(SupervisorUiContext, { value: ui }, createElement(View));
+  const wrapPanel = (View: ComponentType<PanelViewProps>) =>
+    function SupervisorPanel(props: PanelViewProps) {
+      return createElement(
+        SupervisorUiContext,
+        { value: ui },
+        createElement(View, props),
+      );
+    };
   ctx.effect(
     () =>
       workbench.register("sidebar", {
@@ -1311,9 +1356,53 @@ export function apply(ctx: Context) {
         Icon: BotIcon,
         View: wrap(SupervisorSidebar),
         WorkArea: wrap(SupervisorWorkspace),
+        frame: place.frame,
+        PanelLead: wrap(ProjectLead),
         unread: createUnread({ matters, threads, ledger, scheduledTasks }),
       }),
     "supervisor:sidebar",
+  );
+  /** 只在事项的对话里能从新标签页打开。 */
+  const isMatterShown = () => {
+    const { page, threadId } = view.getState();
+    return (
+      place.store.getState().project !== null &&
+      page === "chat" &&
+      items().some(({ id }) => id === threadId)
+    );
+  };
+  ctx.effect(
+    () =>
+      workbench.register("panels", {
+        id: progressPanel,
+        launcher: {
+          label: "进展",
+          description: "目标、完成标准、证据和执行会话",
+          searchHint: "progress 进展 标准",
+          Icon: FlagIcon,
+          order: -30,
+          availability: {
+            subscribe: place.store.subscribe,
+            available: isMatterShown,
+          },
+        },
+        View: wrap(ProgressTab),
+      }),
+    "supervisor:progress-panel",
+  );
+  ctx.effect(
+    () =>
+      workbench.register("panels", {
+        id: runPanel,
+        present: () => ({
+          title: "任务结果",
+          typeLabel: "定时任务的结果",
+          searchHint: "run 定时任务 结果",
+          icon: createElement(ClockIcon, { className: "ui-icon-14 shrink-0" }),
+        }),
+        View: wrapPanel(RunTab),
+      }),
+    "supervisor:run-panel",
   );
 
   ctx.effect(
@@ -1325,6 +1414,7 @@ export function apply(ctx: Context) {
       runner.dispose();
       lifecycle.dispose();
       chat.dispose();
+      place.dispose();
       threads.dispose();
       tasks.dispose();
     },

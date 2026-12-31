@@ -7,6 +7,7 @@
 import {
   asksOf,
   fixedAsks,
+  pushText,
   type LedgerState,
   type Permission,
 } from "../ledger/ledger.ts";
@@ -26,7 +27,8 @@ export function constraintsOf(
   const instead = hasWorks
     ? "需要时用 work_add 安排会话处理"
     : "用户直接要求时同样不做，说明原因，并告诉用户可以在设置的「能力」中启用";
-  const asks = asksOf(permissions, isMain ? undefined : bot.id);
+  const botId = isMain ? undefined : bot.id;
+  const asks = asksOf(permissions, botId);
   return [
     isMain || hasTool(bot, "files")
       ? `不直接修改项目中的代码和文件${hasWorks ? "，交由会话处理" : "，只写自己的交付物"}。`
@@ -35,6 +37,7 @@ export function constraintsOf(
       ? ""
       : `未启用「运行命令」：只运行只读命令，如 git status、ls；测试、构建和脚本（包括 node -e）都不运行。${instead}。`,
     `以下事项须先征得用户同意：${[...fixedAsks, ...asks.map(({ action }) => oneLine(action))].join("、")}。推送包括发布和合并 PR，删除包括强制丢弃未提交的改动。`,
+    pushText(permissions, botId),
     ...[...bot.rules, ...common].map(({ text }) => oneLine(text)),
   ].filter(Boolean);
 }

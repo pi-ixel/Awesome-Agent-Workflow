@@ -9,6 +9,7 @@ import {
   shoot,
   sidebar,
   url,
+  titleBar,
 } from "./supervisorPage.ts";
 
 const group = (page: Page) =>
@@ -169,7 +170,9 @@ test("汇报箱：按谁、类型、项目、时间筛；处理过的翻得到�
   await expect(cards).toHaveCount(all);
 
   // 处理过的收成一行，点了去看那件事。
-  await box.getByRole("button", { name: "全部", exact: true }).click();
+  await titleBar(page)
+    .getByRole("button", { name: "全部", exact: true })
+    .click();
   await box.getByRole("combobox", { name: "谁的" }).click();
   await page.getByRole("option", { name: "测试" }).click();
   await page.keyboard.press("Escape");
@@ -195,16 +198,16 @@ test("交来的稿子：话里和清单里只显示文件名，点开在右边�
   await expect(names).toHaveCount(2);
   await expect(card).not.toContainText("D:\\dev");
   await names.first().click();
-  const paper = page.getByRole("region", { name: "十二月更新.md" });
+  const paper = page.getByRole("complementary", { name: "项目右侧工具栏" });
   await expect(paper).toContainText("自动减 50 元");
   await shoot(page, "file");
   await page.evaluate(() =>
     (window as unknown as { reviseDraft: () => void }).reviseDraft(),
   );
   await expect(paper).toContainText("自动减 60 元");
-  // 去看别的事，稿子就收起来。
-  await paper.getByRole("button", { name: "关闭" }).click();
-  await expect(paper).toHaveCount(0);
+  // 和会话页一样是个标签，不看了就关掉。
+  await paper.getByRole("button", { name: "关闭 十二月更新.md" }).click();
+  await expect(paper).not.toContainText("自动减 60 元");
 });
 
 test("新建：先问负责什么，挑一类就起草好，每步能改；建好直接进它的对话", async ({
@@ -248,10 +251,8 @@ test("新建：先问负责什么，挑一类就起草好，每步能改；建�
   await view.getByRole("button", { name: "下一步" }).click();
   await view.getByRole("button", { name: "数字写明口径和来源" }).click();
   await view.getByRole("button", { name: "下一步" }).click();
-  // 固定要问的去不掉。
-  await expect(
-    view.getByRole("button", { name: "删除、推送、对外发送、花钱" }),
-  ).toBeDisabled();
+  // 收不回来的不摆成能点的样子，写成一句说明。
+  await expect(view).toContainText("删除、对外发送和花钱难以挽回");
   // 它碰不到代码，改代码才有的几类不列。
   await expect(view.getByRole("button", { name: "提到客户" })).toBeVisible();
   await expect(view.getByRole("button", { name: "修改接口" })).toHaveCount(0);
@@ -464,8 +465,8 @@ test("设置·能力：工作方法点开看得到原文，改了还能恢复；
   await rows.filter({ hasText: "内容撰写" }).hover();
   await shoot(page, "ability-hover");
   await skills.getByText("内容撰写", { exact: true }).click();
-  const dialog = page.getByRole("dialog", { name: "工作方法" });
-  const text = dialog.getByLabel("步骤");
+  const dialog = page.getByRole("dialog", { name: "内容撰写" });
+  const text = dialog.getByLabel("具体做法");
   const preset = await text.inputValue();
   await text.fill("先列提纲。");
   await dialog.getByRole("button", { name: "保存" }).click();
@@ -486,42 +487,93 @@ test("设置·能力：工作方法点开看得到原文，改了还能恢复；
   await expect(skills.getByText("活动稿的口吻")).toBeVisible();
 });
 
-test("设置·可选能力：每项写明能做什么、有什么限制；停用后说明由 Agent 遵守", async ({
+test("设置·能力：Bot 只列可以开关的，停用后说明由 Agent 遵守；固定的底线收成一行", async ({
   page,
 }) => {
   await page.goto(url("page=settings&bot=bot-dev"));
   await openTab(page, "能力");
-  const scope = page.getByRole("region", { name: "可选能力" });
+  const scope = page.getByRole("region", { name: "可以使用" });
   const files = scope.getByRole("switch", { name: "写入文件" });
   await expect(files).not.toBeChecked();
   await expect(scope).toContainText("应用不强制拦截");
-  await expect(scope.getByRole("listitem")).toHaveCount(5);
-  // 改不了的单独列，不占开关的位置。
-  const basic = page.getByRole("region", { name: "基本能力" });
-  await expect(basic.getByRole("listitem")).toHaveCount(6);
-  await expect(basic.getByRole("switch")).toHaveCount(0);
+  await expect(scope.getByRole("switch")).toHaveCount(5);
+  for (const name of ["交付评估", "待完善项", "基本能力", "运行环境"])
+    await expect(page.getByRole("region", { name })).toHaveCount(0);
   expect(await fits(page)).toEqual({ page: 0, wide: [] });
   await shoot(page, "ability-scope");
-  const listed = scope.getByRole("listitem").filter({ hasText: "写入文件" });
   await files.press("Space");
   await expect(files).toBeChecked();
-  await expect(listed).not.toContainText("停用时");
+  // 能写文件了，接着问存到哪里。
+  await expect(
+    page.getByRole("region", { name: "交付物存放位置" }),
+  ).toBeVisible();
 
-  // 约束的提醒随设置变化，规则页看得到原文。
   await openTab(page, "规则");
-  const reminder = page.getByRole("region", { name: "每轮提醒" });
-  await expect(reminder).toBeVisible();
-  await shoot(page, "reminder");
+  const fixed = page.getByRole("region", { name: "安全底线" });
+  await expect(fixed.getByRole("listitem")).toHaveCount(0);
+  await fixed.getByRole("button", { name: "安全底线" }).click();
+  await expect(fixed.getByRole("listitem")).toHaveCount(5);
+  await shoot(page, "fixed-rules");
 
   await openTab(page, "定位");
-  const steps = page.getByRole("region", { name: "工作流程" });
-  await expect(steps.getByRole("listitem").first()).toContainText("接收工作");
   const accepts = page.getByRole("switch", { name: /^接受 .* 分派$/ });
   await accepts.press("Space");
   await expect(page.getByRole("region", { name: "分派" })).toContainText(
     /仅处理|由 .* 分派/,
   );
   await shoot(page, "position");
+});
+
+test("设置·能力：Supervisor 的六步点开能改，能选的就在那一行选", async ({
+  page,
+}) => {
+  await page.goto(url("page=settings"));
+  await openTab(page, "能力");
+  const steps = page.getByRole("region", { name: "处理一件事的步骤" });
+  const rows = steps.getByRole("listitem");
+  await expect(rows).toHaveCount(6);
+  await expect(steps.getByRole("switch")).toHaveCount(0);
+  const choose = async (label: string, option: string) => {
+    const box = steps.getByRole("combobox", { name: label });
+    await box.click();
+    await page.getByRole("option", { name: option, exact: true }).click();
+    await expect(box).toContainText(option);
+    // 选的时候不会打开那一步。
+    await expect(page.getByRole("dialog")).toHaveCount(0);
+  };
+  await choose("何时开始", "直接开始");
+  await choose("审查范围", "全部工作");
+  await choose("验收方式", "自动完成");
+  await choose("验收方式", "由你确认");
+  await shoot(page, "lead-steps");
+
+  await steps.getByText("核对结果", { exact: true }).click();
+  const dialog = page.getByRole("dialog", { name: "核对结果" });
+  const text = dialog.getByLabel("具体做法");
+  // 名称和时机是固定的，不摆出来。
+  await expect(dialog.getByRole("textbox")).toHaveCount(1);
+  await text.fill("先看日志，再逐条核对。");
+  await shoot(page, "lead-step");
+  await dialog.getByRole("button", { name: "保存" }).click();
+  await expect(rows.nth(3)).toContainText("已修改");
+
+  // 其他工作：随应用带的只能停用，不能删；自己写的能删。
+  const others = page.getByRole("region", { name: "其他工作" });
+  await expect(others.getByRole("switch")).toHaveCount(5);
+  await others.getByRole("listitem").nth(2).hover();
+  await expect(others.getByRole("button", { name: "删除" })).toHaveCount(0);
+  await others.getByRole("button", { name: "添加工作" }).click();
+  await page.getByRole("button", { name: "新建工作" }).click();
+  const own = page.getByRole("dialog", { name: "新建工作" });
+  await own.getByLabel("名称").fill("整理周会材料");
+  await own.getByLabel("具体做法").fill("按项目列出进展和风险。");
+  await own.getByRole("button", { name: "保存" }).click();
+  const mine = others.getByRole("listitem").filter({ hasText: "整理周会材料" });
+  await mine.hover();
+  await mine.getByRole("button", { name: "删除" }).click();
+  await page.getByRole("button", { name: "确认删除 整理周会材料" }).click();
+  await expect(mine).toHaveCount(0);
+  expect(await fits(page)).toEqual({ page: 0, wide: [] });
 });
 
 test("用了未启用的能力：对话里标明做了什么，长命令也不溢出", async ({
@@ -577,11 +629,11 @@ test("Supervisor 自己给 Bot 补的：在说这事的对话里写着改了什�
   await shoot(page, "bot-improved");
 });
 
-test("还靠不住的看得出来：实习、待改进有标记，设置里写清差在哪；请用户补的点一下就能说", async ({
+test("还靠不住的看得出来：实习、待改进有标记，「工作」页写清差在哪；请用户补的点一下就能说", async ({
   page,
 }) => {
   await page.goto(url("page=settings&bot=bot-dev"));
-  await openTab(page, "能力");
+  await head(page, "开发").getByRole("button", { name: "工作" }).click();
   const team = sidebar(page).getByRole("listitem");
   await expect(team.filter({ hasText: "开发" }).first()).toContainText(
     "待改进",

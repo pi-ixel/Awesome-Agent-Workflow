@@ -250,8 +250,18 @@ export function createRightPanelStore(
       selectScope(project, scope) {
         if (!active) return;
         const key = pathKey(project);
-        const id = scope ? sessionKey(key, scope.agent, scope.session) : "";
-        if ((get().scopes[key]?.key ?? "") === id) return;
+        const id = scope
+          ? sessionKey(key, scope.agent, scope.owner ?? scope.session)
+          : "";
+        const selected = get().scopes[key];
+        if ((selected?.key ?? "") === id) {
+          // 同一份布局，背后换了一个会话：标签留着。
+          if (scope && selected && selected.session !== scope.session)
+            set((state) => ({
+              scopes: { ...state.scopes, [key]: { ...selected, ...scope } },
+            }));
+          return;
+        }
         if (!get().scopes[key]?.key)
           overviews[key] = get().projects[key] ?? emptyPanel;
         const panel = read(key, id);

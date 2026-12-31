@@ -13,19 +13,18 @@ import {
 import {
   ArrowUpIcon,
   PencilIcon,
-  ShieldCheckIcon,
   XIcon,
 } from "../../../../shared/ui/icons.tsx";
 import { composerFieldClass } from "../../../../shared/ui/inputStyles.ts";
 import type { DraftTimer } from "../../bots/advisor.ts";
-import { fixedRules, rulesToAdd, skillText } from "../../bots/library.ts";
+import { rulesToAdd, skillText } from "../../bots/library.ts";
 import type { BotSkill } from "../../bots/model.ts";
 import { iconClass } from "../parts.tsx";
 import { acceptanceAsk } from "../../ledger/ledger.ts";
 import {
   acceptanceHint,
+  alwaysAskText,
   askPresets,
-  fixedAskTag,
 } from "../settings/AskSettings.tsx";
 import {
   SkillAdder,
@@ -257,6 +256,7 @@ export function AbilityStep({ made }: StepProps) {
   const { bot, offered } = made;
   return (
     <>
+      <ToolChoices {...section} />
       <Block
         title="工作方法"
         action={
@@ -312,7 +312,6 @@ export function AbilityStep({ made }: StepProps) {
           })}
         </ul>
       </Block>
-      <ToolChoices {...section} />
       <Sources {...section} />
       {open && (
         <SkillDialog
@@ -360,23 +359,19 @@ export function RuleStep({ made: { bot, offered } }: StepProps) {
         label="添加自定义规则，例如：标题不超过 15 个字"
         onAdd={(text) => creation.useRule(text, true)}
       />
-      <div className="mt-6">
-        <Block title="所有 Bot 共用，自动生效">
-          <ul className="text-ui-base text-ink-mute">
-            {common.map((text) => (
-              <li key={text} className="py-1">
-                {text}
-              </li>
-            ))}
-            {fixedRules.map((text) => (
-              <li key={text} className="flex items-center gap-1.5 py-1">
-                {text}
-                <ShieldCheckIcon className="ui-icon-14 shrink-0" />
-              </li>
-            ))}
-          </ul>
-        </Block>
-      </div>
+      {common.length > 0 && (
+        <div className="mt-6">
+          <Block title="所有 Bot 共用，自动生效">
+            <ul className="text-ui-base text-ink-mute">
+              {common.map((text) => (
+                <li key={text} className="py-1">
+                  {text}
+                </li>
+              ))}
+            </ul>
+          </Block>
+        </div>
+      )}
     </>
   );
 }
@@ -390,13 +385,6 @@ export function AskStep({ made: { bot, asks, offered } }: StepProps) {
   return (
     <>
       <div className="mb-3 flex flex-wrap gap-2">
-        <Choice
-          text={fixedAskTag.text}
-          hint={fixedAskTag.hint}
-          isOn
-          isFixed
-          onToggle={() => {}}
-        />
         {shown.map((text) => {
           const isOn = asks.includes(text);
           return (
@@ -416,6 +404,9 @@ export function AskStep({ made: { bot, asks, offered } }: StepProps) {
         label="添加自定义事项"
         onAdd={(text) => creation.useAsk(text, true)}
       />
+      <p className="mt-2 text-ui-sm leading-relaxed text-ink-mute">
+        {alwaysAskText}
+      </p>
     </>
   );
 }

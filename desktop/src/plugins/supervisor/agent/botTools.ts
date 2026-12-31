@@ -6,10 +6,16 @@
  * - 靠不靠得住由程序按真实的活来定（bots/standing.ts），这里只能标出不足，去不掉标记。
  */
 import type { BotConfigEditor } from "../bots/config.ts";
-import { isPreset, skillText } from "../bots/library.ts";
+import {
+  isPreset,
+  mainSkills,
+  skillText,
+  stepSkills,
+} from "../bots/library.ts";
 import type { BotLifecycle } from "../bots/lifecycle.ts";
 import {
   botName,
+  defaultPace,
   faceIds,
   mainBot,
   newSkillId,
@@ -194,6 +200,7 @@ export function createBotTools(deps: {
         rules: [],
         isAuto: true,
         dailyLimit: 60,
+        ...defaultPace,
       },
       asks: [],
       timers: [],
@@ -246,7 +253,22 @@ export function createBotTools(deps: {
             throw new Error(
               `没有这份工作方法：${wanted}。${listText(bot.skills.flatMap((skill) => skillText(skill)?.name ?? []))}`,
             );
-          await config.edit(bot.id, { kind: "skill", before: known }, source);
+          // Supervisor 随应用带的几份一直都在：步骤不能少，其余的停用就行。
+          if (bot.id === mainBot && stepSkills.includes(known.id))
+            throw new Error(
+              `「${skillText(known)!.name}」是处理一件事必经的步骤，不能去掉，只能改写`,
+            );
+          await config.edit(
+            bot.id,
+            bot.id === mainBot && mainSkills.includes(known.id)
+              ? {
+                  kind: "skill",
+                  before: known,
+                  after: { ...known, isOn: false },
+                }
+              : { kind: "skill", before: known },
+            source,
+          );
           return `已经去掉${whose}工作方法「${skillText(known)!.name}」。`;
         }
         // 只改怎么做的，名称和什么时候用照原来的。

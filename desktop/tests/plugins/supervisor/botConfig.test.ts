@@ -15,6 +15,8 @@ import {
   ruleSource,
   tabOf,
 } from "../../../src/plugins/supervisor/bots/config.ts";
+import { toolsFor } from "../../../src/plugins/supervisor/agent/definitions.ts";
+import { stepSkills } from "../../../src/plugins/supervisor/bots/library.ts";
 import { createBotLifecycle } from "../../../src/plugins/supervisor/bots/lifecycle.ts";
 import {
   calledBots,
@@ -582,4 +584,26 @@ describe("新建到一半", () => {
     creation.choose(weekly);
     expect(creation.store.getState().visited).toEqual([0]);
   });
+});
+
+it("处理一件事的步骤一直都在：以前停用过的重新启用，改写的留着；其他工作照旧停用", () => {
+  const main = mainFrom({
+    ...defaultSettings,
+    disabled: ["discuss", "report"],
+  });
+  const isOn = (id: string) =>
+    main.skills.find((skill) => skill.id === id)?.isOn;
+  expect(stepSkills.map(isOn)).toEqual(stepSkills.map(() => true));
+  expect(isOn("report")).toBe(false);
+  // 停用的工作，工具也收起来。
+  const names = (skills: Bot["skills"]) =>
+    toolsFor({ ...main, skills }).map(({ name }) => name);
+  expect(names(main.skills)).toContain("bot_create");
+  expect(
+    names(
+      main.skills.map((skill) =>
+        skill.id === "coach" ? { ...skill, isOn: false } : skill,
+      ),
+    ),
+  ).not.toContain("bot_create");
 });

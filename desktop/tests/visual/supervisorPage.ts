@@ -12,6 +12,8 @@ export const url = (query: string) =>
   `/tests/visual/supervisorFixture.html?${query}`;
 export const sidebar = (page: Page) =>
   page.getByRole("region", { name: "Supervisor", exact: true });
+/** 应用顶栏：页面的标题和操作都在这里。 */
+export const titleBar = (page: Page) => page.getByTestId("workspace-header");
 export const inbox = (page: Page) =>
   page.getByRole("region", { name: "汇报箱", exact: true });
 export const progress = (page: Page) =>

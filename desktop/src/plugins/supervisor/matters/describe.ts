@@ -163,7 +163,7 @@ export function describeMatter(
     `目标：${matter.goal || "（还没谈清）"}`,
     ...(matter.risk
       ? [
-          `出了错很难收回，交付前要另外挑错${matter.isDirect ? "；用户说直接交，不挑了" : ""}`,
+          `出错后难以挽回${matter.isDirect ? "；用户说直接交，不做交付前审查" : ""}`,
         ]
       : []),
     matter.criteria.length

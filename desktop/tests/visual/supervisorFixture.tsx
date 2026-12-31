@@ -1,4 +1,5 @@
 /** Supervisor 验收页：侧栏、首页、事项、设置和运行记录，覆盖每种状态与长文字。 */
+import type { ComponentType } from "react";
 import { createRoot } from "react-dom/client";
 import { createStore } from "zustand";
 import { HintTooltip } from "../../src/shared/ui/controls/HintTooltip.tsx";
@@ -59,7 +60,25 @@ import {
 import { createWorkflowSource } from "../../src/plugins/supervisor/workflows/source.ts";
 import { createWorkRunner } from "../../src/plugins/supervisor/works/runner.ts";
 import { createCreation } from "../../src/plugins/supervisor/ui/create/creation.ts";
+import {
+  ProgressTab,
+  ProjectLead,
+  RunTab,
+} from "../../src/plugins/supervisor/ui/panels.tsx";
+import {
+  createPlace,
+  progressPanel,
+  runPanel,
+} from "../../src/plugins/supervisor/ui/place.ts";
 import { createView } from "../../src/plugins/supervisor/ui/view.ts";
+import type { DocumentsService } from "../../src/plugins/documents/service.ts";
+import { ConversationDocumentContext } from "../../src/plugins/project/conversation/ui/documentView.ts";
+import type { WorkbenchService } from "../../src/plugins/workbench/service.ts";
+import ContentArea from "../../src/plugins/workbench/ui/ContentArea.tsx";
+import { WorkbenchContext } from "../../src/plugins/workbench/ui/bindings/react.ts";
+import { IconButton } from "../../src/shared/ui/IconButton.tsx";
+import { BotIcon, FlagIcon, RefreshIcon } from "../../src/shared/ui/icons.tsx";
+import { createSupervisorFrame } from "./supervisorFrame.tsx";
 import {
   createScheduler,
   type TaskData,
@@ -752,6 +771,7 @@ const workspace = createStore(() => ({
   selectedPath: null,
   pinnedPaths: [api, docsPath],
   recentWorkspaces: [],
+  privatePaths: [home],
   projectFolders: {},
 }));
 const foreground = createProjectForeground();
@@ -887,6 +907,7 @@ const project = {
       return fake.service.sessions.openPluginSession(request);
     },
     lendForeground: () => () => workspace.setState({ activePath: web }),
+    placeForeground: () => {},
     openSessionFromEntry: (_path: string, sessionId: string) => {
       opened.push(sessionId);
       focusHome(sessionId);
@@ -953,12 +974,38 @@ const pendingComposer = {
     return () => prefills.delete(listener);
   },
 };
+/** 应用外框在后面才建好。 */
+const documents: { current?: DocumentsService } = {};
+const openPath: { current?: WorkbenchService["openPath"] } = {};
+const slashEntries = createStore(() => [
+  {
+    id: "workflow:review:start",
+    label: "评审改动",
+    description: "按设计、实现、测试三步评审",
+    submit: () => Promise.resolve(),
+  },
+]);
+const extension = {
+  activityTitle: "AAW 工作流",
+  activities: createStore(() => ({ workspacePath: null, items: [] })),
+  slashGroup: "工作流入口",
+  slashEntries,
+  quickAction: createStore(() => null),
+  SessionBanner: () => null,
+} as unknown as NonNullable<ProjectConversationViewProps["extension"]>;
 const conversationView = createStore(() => ({
+  Reconnect: () => (
+    <IconButton aria-label="断开并重连" data-hint="断开并重连">
+      <RefreshIcon className="ui-icon-16" />
+    </IconButton>
+  ),
   View: ({
     draftPrompts,
     lead,
     tail,
     isPlain,
+    files,
+    extension,
     draftOwner,
     placeholder,
     composerDecoration,
@@ -966,16 +1013,26 @@ const conversationView = createStore(() => ({
   }: ProjectConversationViewProps) => (
     <ProjectViewContext.Provider value={conversationBinding}>
       <ProjectPreferencesContext.Provider value={preferences}>
-        <SessionView
-          draftPrompts={draftPrompts}
-          lead={lead}
-          tail={tail}
-          isPlain={isPlain}
-          draftOwner={draftOwner}
-          placeholder={placeholder}
-          composerDecoration={composerDecoration}
-          approvalNote={approvalNote}
-        />
+        <ConversationDocumentContext.Provider
+          value={{
+            openPath: (_project, path, ...rest) =>
+              openPath.current!(files!.projectFor(path), path, ...rest),
+          }}
+        >
+          <SessionView
+            extension={extension ?? undefined}
+            fileCandidates={documents.current}
+            fileProjects={files?.projects}
+            draftPrompts={draftPrompts}
+            lead={lead}
+            tail={tail}
+            isPlain={isPlain}
+            draftOwner={draftOwner}
+            placeholder={placeholder}
+            composerDecoration={composerDecoration}
+            approvalNote={approvalNote}
+          />
+        </ConversationDocumentContext.Provider>
       </ProjectPreferencesContext.Provider>
     </ProjectViewContext.Provider>
   ),
@@ -1665,121 +1722,167 @@ const creation = createCreation({
 });
 
 let discount = 50;
-let onFileChange = () => {};
-const files: SupervisorUi["files"] = {
-  preview: () =>
-    Promise.resolve({
-      kind: "text",
-      mime: "text/markdown",
-      bytes: 1,
-      content: draft(discount),
-    }),
-  watch: (_paths, changed) => {
-    onFileChange = changed;
-    return Promise.resolve(() => {});
-  },
-  openInFileManager: () => Promise.resolve(),
-};
+const frame = createSupervisorFrame((path) =>
+  path.endsWith("十二月更新.md")
+    ? draft(discount)
+    : `# ${path.split(/[\\/]/).at(-1)}\n\n内容`,
+);
+const { workbench } = frame;
+documents.current = frame.documents;
 /** 它把稿子改了。 */
 Object.assign(window, {
   reviseDraft: () => {
     discount = 60;
-    onFileChange();
+    frame.changed();
   },
 });
+const place = createPlace({
+  workbench,
+  project,
+  scheduledTasks: scheduler,
+  matters: matterStore,
+  threads,
+  view,
+  home: () => home,
+});
+openPath.current = workbench.openPath;
+workbench.navigation.getState().openView("project-overview", web);
+workbench.navigation.getState().openSidebar("supervisor");
+if (params.has("collapsed"))
+  workbench.navigation.getState().toggleSidebarCollapsed();
+
+const ui: SupervisorUi = {
+  view,
+  matters: matterStore,
+  actions,
+  runner,
+  threads,
+  bots,
+  config,
+  breaches,
+  navigation: workbench.navigation,
+  place,
+  slash: createStore(() => ({ extension })),
+  lifecycle,
+  creation,
+  fileActions: {
+    verify: (_root, path) => Promise.resolve({ path, kind: "file" }),
+    open: place.openPath,
+    openUrl: place.openPath,
+  },
+  pickFolder: () => Promise.resolve("D:/dev/docs/周报"),
+  pickFiles: () => Promise.resolve(["D:/dev/docs/发布说明.md"]),
+  waker: {
+    store: createStore(() => ({
+      looking: params.has("thinking") ? ["m-promo"] : [],
+      pending: [],
+    })),
+    wake: () => {},
+    usedToday: () => 4,
+  },
+  chat,
+  settings,
+  ledger,
+  runs,
+  runsVersion: createStore(() => 0),
+  scheduledTasks: {
+    ...scheduler,
+    scheduleText,
+    nextAt: (task) =>
+      task.enabled
+        ? (nextOccurrence(task.schedule, Date.now())?.at ?? null)
+        : null,
+    TaskEditor: (props) => (
+      <TaskEditor
+        {...props}
+        scheduler={scheduler}
+        project={project}
+        agents={agents}
+        executors={[]}
+      />
+    ),
+  },
+  project,
+  agents,
+  board: {
+    tasks: createStore(() => board.store.getState().tasks),
+    openTask: (id) => void opened.push(id),
+  },
+  conversationView,
+  home: () => home,
+  openThread: (threadId) => view.setState({ page: "chat", threadId }),
+  openMatter: (threadId) => view.setState({ page: "chat", threadId }),
+  openRunChat: (run) => {
+    opened.push(run.session!.sessionId);
+    return Promise.resolve();
+  },
+  openSession: ({ sessionId }) => {
+    opened.push(sessionId);
+    return Promise.resolve();
+  },
+  openSource: ({ sessionId }) => {
+    opened.push(sessionId);
+    return Promise.resolve();
+  },
+  decide: async (id, choice) => {
+    await ledger.decide(id, choice);
+  },
+  saveFile: (_name, contents) => {
+    saved.push(contents);
+    return Promise.resolve(true);
+  },
+};
+const wrap = (View: ComponentType) => () => (
+  <SupervisorUiContext value={ui}>
+    <View />
+  </SupervisorUiContext>
+);
+workbench.register("sidebar", {
+  id: "supervisor",
+  label: "Supervisor",
+  Icon: BotIcon,
+  View: wrap(SupervisorSidebar),
+  WorkArea: wrap(SupervisorWorkspace),
+  frame: place.frame,
+  PanelLead: wrap(ProjectLead),
+});
+workbench.register("panels", {
+  id: progressPanel,
+  launcher: {
+    label: "进展",
+    description: "目标、完成标准、证据和执行会话",
+    Icon: FlagIcon,
+    order: -30,
+    availability: {
+      subscribe: place.store.subscribe,
+      available: () => view.getState().threadId.startsWith("m-"),
+    },
+  },
+  View: wrap(ProgressTab),
+});
+workbench.register("panels", {
+  id: runPanel,
+  present: () => ({ title: "任务结果" }),
+  View: (props) => (
+    <SupervisorUiContext value={ui}>
+      <RunTab {...props} />
+    </SupervisorUiContext>
+  ),
+});
+Object.assign(window, { place, workbench });
 
 createRoot(document.getElementById("root")!).render(
-  <SupervisorUiContext
-    value={{
-      view,
-      matters: matterStore,
-      actions,
-      runner,
-      threads,
-      bots,
-      config,
-      breaches,
-      navigation: createStore(() => ({
-        sidebarCollapsed: params.has("collapsed"),
-      })),
-      lifecycle,
-      creation,
-      files,
-      fileActions: {
-        verify: (_root, path) => Promise.resolve({ path, kind: "file" }),
-        open: (path) => view.setState({ openedFile: path }),
-      },
-      pickFolder: () => Promise.resolve("D:/dev/docs/周报"),
-      pickFiles: () => Promise.resolve(["D:/dev/docs/发布说明.md"]),
-      waker: {
-        store: createStore(() => ({
-          looking: params.has("thinking") ? ["m-promo"] : [],
-          pending: [],
-        })),
-        wake: () => {},
-        usedToday: () => 4,
-      },
-      chat,
-      settings,
-      ledger,
-      runs,
-      runsVersion: createStore(() => 0),
-      scheduledTasks: {
-        ...scheduler,
-        scheduleText,
-        nextAt: (task) =>
-          task.enabled
-            ? (nextOccurrence(task.schedule, Date.now())?.at ?? null)
-            : null,
-        TaskEditor: (props) => (
-          <TaskEditor
-            {...props}
-            scheduler={scheduler}
-            project={project}
-            agents={agents}
-            executors={[]}
-          />
-        ),
-      },
-      project,
-      agents,
-      board: {
-        tasks: createStore(() => board.store.getState().tasks),
-        openTask: (id) => void opened.push(id),
-      },
-      conversationView,
-      home: () => home,
-      openThread: (threadId) => view.setState({ page: "chat", threadId }),
-      openMatter: (threadId) => view.setState({ page: "chat", threadId }),
-      openRunChat: (run) => {
-        opened.push(run.session!.sessionId);
-        return Promise.resolve();
-      },
-      openSession: ({ sessionId }) => {
-        opened.push(sessionId);
-        return Promise.resolve();
-      },
-      openSource: ({ sessionId }) => {
-        opened.push(sessionId);
-        return Promise.resolve();
-      },
-      decide: async (id, choice) => {
-        await ledger.decide(id, choice);
-      },
-      saveFile: (_name, contents) => {
-        saved.push(contents);
-        return Promise.resolve(true);
-      },
-    }}
-  >
+  <WorkbenchContext.Provider value={workbench}>
     <div className="flex h-dvh bg-base text-ink">
       <aside className="flex w-64 shrink-0 flex-col border-r border-line bg-sidebar">
-        <SupervisorSidebar />
+        <SupervisorUiContext value={ui}>
+          <SupervisorSidebar />
+        </SupervisorUiContext>
       </aside>
       <main className="min-w-0 flex-1">
-        <SupervisorWorkspace />
+        <ContentArea />
       </main>
       <HintTooltip />
     </div>
-  </SupervisorUiContext>,
+  </WorkbenchContext.Provider>,
 );

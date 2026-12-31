@@ -7,7 +7,7 @@ import type {
   ProjectViewProps,
   WorkbenchContributions,
 } from "../../workbench/types.ts";
-import type { ProjectConversation, ProjectService, ProjectSessions, ProjectWorkspace } from "../service.ts";
+import type { ConversationFiles, ProjectConversation, ProjectService, ProjectSessions, ProjectWorkspace } from "../service.ts";
 import type { SkillsService } from "../../skills/service.ts";
 import type { GitService } from "../../git/service.ts";
 import type { GitReviewNavigation } from "../../git/types.ts";
@@ -75,8 +75,10 @@ export interface ConversationPageProps {
   readonly lead?: React.ReactNode;
   /** 接在最后一条消息后面的内容。 */
   readonly tail?: React.ReactNode;
-  /** 只摆对话本身：提问导航、宽度切换和附给 Agent 的说明不显示。 */
+  /** 附给 Agent 的说明不显示，说了话就回到最下面。 */
   readonly isPlain?: boolean;
+  /** 会话不在用户的项目里时，文件从哪些项目找、用哪个项目打开。 */
+  readonly files?: ConversationFiles;
   /** 草稿归在谁名下；不给时跟着会话。 */
   readonly draftOwner?: string;
   /** 输入框平时的提示文字。 */
@@ -106,6 +108,7 @@ export function createConversationPage({
     lead,
     tail,
     isPlain,
+    files,
     draftOwner,
     placeholder,
     composerDecoration,
@@ -129,11 +132,17 @@ export function createConversationPage({
           fileReferences: documents?.fileReferences,
           showToast: workbench.showToast,
           assetUrl: documents?.assetUrl,
-          openAnnotation: (annotation, draft) =>
-            annotation.diff
-            ? openDiffAnnotation(annotation)
-              : documents?.openAnnotation(annotation, draft),
-          openPath: workbench.openPath,
+          project: files?.projects[0],
+          openAnnotation: (annotation, draft) => {
+            files?.show(annotation.project);
+            return annotation.diff
+              ? openDiffAnnotation(annotation)
+              : documents?.openAnnotation(annotation, draft);
+          },
+          openPath: files
+            ? (_project, path, ...rest) =>
+                workbench.openPath(files.projectFor(path), path, ...rest)
+            : workbench.openPath,
           canOpenUrl: (path: string) =>
             workbench.canOpen({ kind: "url", path }),
           createReferenceInspector: resolvers.length
@@ -142,7 +151,7 @@ export function createConversationPage({
         }) satisfies NonNullable<
           React.ContextType<typeof ConversationDocumentContext>
         >,
-      [openDiffAnnotation, documents, resolvers],
+      [openDiffAnnotation, documents, resolvers, files],
     );
     return (
       <ConversationDocumentContext.Provider value={links}>
@@ -162,6 +171,7 @@ export function createConversationPage({
           lead={lead}
           tail={tail}
           isPlain={isPlain}
+          fileProjects={files?.projects}
           draftOwner={draftOwner}
           placeholder={placeholder}
           composerDecoration={composerDecoration}

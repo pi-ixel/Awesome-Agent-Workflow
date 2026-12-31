@@ -1421,8 +1421,8 @@ function MarkdownViewBase({
       assetUrl,
       renderLocalImage,
       onToggleTask: toggleTask,
-      onOpenExternal: systemBrowser ?? onOpenExternal,
-      isSystemBrowser: Boolean(systemBrowser),
+      onOpenExternal: pageFiles?.openUrl ?? systemBrowser ?? onOpenExternal,
+      isSystemBrowser: !pageFiles?.openUrl && Boolean(systemBrowser),
       canOpenUrl: canOpenUrl ?? projectFiles?.canOpenUrl,
     }),
     [
@@ -1434,6 +1434,7 @@ function MarkdownViewBase({
       toggleTask,
       onOpenExternal,
       systemBrowser,
+      pageFiles?.openUrl,
       projectFiles?.canOpenUrl,
       canOpenUrl,
     ],

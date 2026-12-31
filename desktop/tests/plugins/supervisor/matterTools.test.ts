@@ -1287,3 +1287,30 @@ test("查执行情况给出命令和改动，会话自己的说法单独标明",
   expect(output).toContain("没提交的改动：src/discount.ts");
   expect(output).toContain("只是它自己说的");
 });
+
+test("设了直接开始：他让做的不用等同意；不在场时发现的仍然等他看过", async () => {
+  const sv = await setup({ pace: { startMode: "direct" } });
+  const { id } = await sv.plan();
+  await expect(
+    sv.runTool(
+      "matter_start",
+      { id },
+      { ...sv.callerIn(), isUnattended: true },
+    ),
+  ).rejects.toThrow("用户同意");
+  await sv.tool("matter_start", { id });
+  await settle();
+  expect(sv.matter().approved?.basis).toContain("按你的设置直接开始");
+  expect(sv.opened).toHaveLength(1);
+});
+
+test("几次没有进展就停，按设置的次数", async () => {
+  const sv = await tested({ pace: { stallLimit: 1 } });
+  const push = async () => {
+    await sv.tool("work_say", { matterId: sv.matter().id, text: "再改改" });
+    sv.reply("s-1", "改了", ran("npm test", passed));
+    await settle();
+  };
+  await push();
+  await expect(push()).rejects.toThrow("没有新的标准做到");
+});

@@ -1,4 +1,4 @@
-/** 定时任务交来的一份结果，当成文件在右边看。 */
+/** 定时任务交来的一份结果，右侧边栏里的一个标签。 */
 import { CopyButton } from "../../../shared/ui/CopyButton.tsx";
 import { IconButton } from "../../../shared/ui/IconButton.tsx";
 import { MarkdownView } from "../../../shared/ui/MarkdownView.tsx";
@@ -52,7 +52,6 @@ export function RunPanel({
           )}
         </>
       }
-      onClose={() => scheduledTasks.closeRunDetails()}
     >
       {result ? (
         <MarkdownView text={result} />

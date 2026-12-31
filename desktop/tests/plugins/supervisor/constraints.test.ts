@@ -2,22 +2,22 @@
 import { expect, it } from "vitest";
 import { createStore } from "zustand/vanilla";
 import type { SessionEvent } from "../../../src/plugins/agentRuntime/events.ts";
-import {
-  abilitiesOf,
-  softNote,
-  workStepsOf,
-} from "../../../src/plugins/supervisor/bots/abilities.ts";
 import { createBreaches } from "../../../src/plugins/supervisor/bots/breaches.ts";
 import {
+  constraintsOf,
   createConstraints,
   reminderText,
 } from "../../../src/plugins/supervisor/bots/constraints.ts";
+import { softNote } from "../../../src/plugins/supervisor/bots/library.ts";
 import type {
   Bot,
   BotTool,
 } from "../../../src/plugins/supervisor/bots/model.ts";
 import { mainFrom } from "../../../src/plugins/supervisor/bots/store.ts";
-import type { Permission } from "../../../src/plugins/supervisor/ledger/ledger.ts";
+import {
+  pushAction,
+  type Permission,
+} from "../../../src/plugins/supervisor/ledger/ledger.ts";
 import { defaultSettings } from "../../../src/plugins/supervisor/settings/settings.ts";
 
 const main = mainFrom(defaultSettings);
@@ -115,26 +115,25 @@ it("用了未启用的能力就记下；只读命令、没做成的、已启用�
   expect(breaches.latest("t")).toEqual([]);
 });
 
-it("能力范围写明停用后的限制；工作流程随能力和验收要求变化", () => {
-  const limitOf = (bot: Bot, name: string) =>
-    abilitiesOf(bot).find((item) => item.name === name)?.limit;
-  expect(limitOf(botWith(), "写入文件")).toContain("停用时");
+it("停用后只能由 Agent 遵守的能力写明应用不拦截", () => {
   expect(softNote(botWith("files"))).toMatch(/^运行命令停用后.*不强制拦截/);
+  expect(softNote(botWith())).toMatch(/^写入文件、运行命令停用后/);
   expect(softNote(botWith("files", "commands"))).toBe("");
-  expect(softNote(main)).toBe("");
-  expect(limitOf(botWith("files"), "写入文件")).not.toContain("停用时");
-  expect(limitOf(botWith(), "工作流")).toBeUndefined();
-  expect(limitOf(botWith("works"), "工作流")).toBeDefined();
-  // Supervisor 不直接写文件、跑命令，不列出来。
-  expect(limitOf(main, "写入文件")).toBeUndefined();
-  expect(limitOf(main, "Bot 管理")).toBeDefined();
+});
 
-  const stepsOf = (bot: Bot, needsAcceptance: boolean) =>
-    workStepsOf(bot, { main: "Supervisor", needsAcceptance }).map(
-      ({ name }) => name,
-    );
-  expect(stepsOf(main, true).at(-1)).toBe("验收");
-  expect(stepsOf(main, false).at(-1)).toBe("完成");
-  expect(stepsOf(botWith("works"), false)).toContain("安排执行");
-  expect(stepsOf(botWith(), false)).toContain("独立完成");
+it("允许直接推送的项目写进提醒，只给放开的那个 Bot", () => {
+  const permission = {
+    id: "p",
+    action: pushAction,
+    project: "D:/web",
+    status: "allowed",
+    reason: "",
+    askedAt: 1,
+  } as Permission;
+  expect(constraintsOf(main, [], [permission]).join("\n")).toMatch(
+    /D:\/web[\s\S]*主分支/,
+  );
+  expect(constraintsOf(botWith(), [], [permission]).join("\n")).not.toContain(
+    "D:/web",
+  );
 });

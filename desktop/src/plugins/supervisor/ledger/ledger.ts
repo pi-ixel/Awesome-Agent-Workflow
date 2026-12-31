@@ -133,8 +133,77 @@ export const isOwnChoice = (record: LedgerRecord) =>
   record.status === "done" &&
   Boolean(record.category);
 
-/** 收不回来的，始终先问人，去不掉。 */
+/** 收不回来的，始终先问人，去不掉；推送可以按项目放开，见 pushAction。 */
 export const fixedAsks = ["删除", "推送", "对外发送", "花钱"] as const;
+/** 按项目放开的推送：只限功能分支，存成一条长期许可。 */
+export const pushAction = "推送功能分支";
+const pushes = /推送|推到|推上|push/i;
+/** 推送里仍要每次先问的：主分支、强制推送、合入和发布。 */
+export const isGuardedPush = (action: string) =>
+  /main|master|主分支|主干|release|发布|发版|合并|合入|merge|强制|force|--?f\b/i.test(
+    action,
+  );
+const cannotRepeat =
+  /删除|删掉|清空|清理|丢弃|覆盖|\brm\b|delete|drop|发送|发给|发到|发邮件|群发|对外|通知客户|花钱|付款|支付|购买|充值|下单|扣款/i;
+/** 这条申请能不能一直允许：收不回来的只能一次一次给，推送只能放开到功能分支。 */
+export const lastingOf = ({
+  action,
+  project,
+}: Pick<Permission, "action" | "project">): "any" | "push" | "none" =>
+  cannotRepeat.test(action)
+    ? "none"
+    : pushes.test(action)
+      ? project !== null && !isGuardedPush(action)
+        ? "push"
+        : "none"
+      : isGuardedPush(action) && /发布|发版|合并|合入|merge/i.test(action)
+        ? "none"
+        : "any";
+/** 申请能怎么批：收不回来的没有长期允许，推送写明只放开功能分支。 */
+export const choicesOf = (
+  permission: Pick<Permission, "action" | "project">,
+): readonly {
+  readonly choice: "once" | "always" | "deny";
+  readonly label: string;
+}[] => {
+  const lasting = lastingOf(permission);
+  return [
+    { choice: "once", label: "允许一次" },
+    ...(lasting === "none"
+      ? []
+      : [
+          {
+            choice: "always" as const,
+            label: lasting === "push" ? "该项目功能分支一直允许" : "一直允许",
+          },
+        ]),
+    { choice: "deny", label: "拒绝" },
+  ];
+};
+/** 哪些项目可以直接推送功能分支。 */
+export const pushProjects = (
+  permissions: readonly Permission[],
+  botId?: string,
+): readonly (Permission & { readonly project: string })[] =>
+  permissions.flatMap((item) =>
+    item.action === pushAction &&
+    item.project !== null &&
+    !item.isAsk &&
+    isUsable(item) &&
+    isFor(item, botId)
+      ? [{ ...item, project: item.project }]
+      : [],
+  );
+/** 写给它看的一句；没有放开的为空。 */
+export const pushText = (
+  permissions: readonly Permission[],
+  botId?: string,
+): string => {
+  const names = pushProjects(permissions, botId).map(({ project }) => project);
+  return names.length
+    ? `推送功能分支已经允许的项目：${names.join("、")}。只限功能分支，用 ledger_list 里的那条许可登记后直接推；推主分支、强制推送、合入和发布仍须先征得同意。`
+    : "";
+};
 /** 做完要由人看过才算。程序按它决定能不能自己结束，不靠模型记得。 */
 export const acceptanceAsk = "结果验收";
 /** 添加时列出来选的常见几类。 */
@@ -256,6 +325,9 @@ export const askRules = (
     botId
       ? "- 不属于的：怎么做、怎么写你自己定；会影响结果、交代里又没写明的，用 matter_ask 问，会送到 Supervisor 那里。"
       : "- 不属于的，你自己定，不去问他；只有超出了这件事的目标、你又拿不准时才问。",
+    ...[pushText(permissions, botId)]
+      .filter(Boolean)
+      .map((line) => `- ${line}`),
   ].join("\n");
 
 export interface LedgerState {
@@ -637,8 +709,15 @@ export function createLedger(deps: LedgerDeps) {
       return changePermission(label[choice], "user", () => {
         const found = permission(id);
         if (found.status !== "pending") throw new Error("这条申请已经处理过");
+        const lasting = lastingOf(found);
+        if (choice === "always" && lasting === "none")
+          throw new Error("这类操作难以挽回，只能允许一次");
         return {
           ...found,
+          // 放开的是这个项目的功能分支，不是申请里写的那一次。
+          ...(choice === "always" && lasting === "push"
+            ? { action: pushAction }
+            : {}),
           status: choice === "deny" ? "denied" : "allowed",
           decidedAt: now(),
           ...(choice === "once" ? { isOnce: true as const } : {}),

@@ -8,6 +8,8 @@
  */
 import { createStore } from "zustand/vanilla";
 import { describeUnknownError } from "../../../shared/errors.ts";
+import { directBasis } from "../agent/matterTools.ts";
+import { defaultPace, type Pace } from "../bots/model.ts";
 import type { MatterActions } from "../matters/actions.ts";
 import {
   describeHandover,
@@ -37,8 +39,14 @@ import type { WorkEvent } from "./runner.ts";
 
 /** 同时最多看这么多件：都要占 Agent 连接，给用户自己的会话留余量。 */
 const maxLooking = 3;
-/** Bot 写稿、跑回归都在自己的对话里做，一轮可能很长。 */
-export const limit: TurnLimit = { quietMs: 10 * 60_000, totalMs: 90 * 60_000 };
+/** 一轮做到多久算太久，按它设的来：Bot 写稿、跑回归都在自己的对话里做，可能很长。 */
+const limitOf = ({
+  quietMinutes = defaultPace.quietMinutes,
+  totalMinutes = defaultPace.totalMinutes,
+}: Partial<Pick<Pace, "quietMinutes" | "totalMinutes">>): TurnLimit => ({
+  quietMs: quietMinutes * 60_000,
+  totalMs: totalMinutes * 60_000,
+});
 
 /** 他的话听着是通过了：没有在问，也没有提要求。 */
 const soundsAccepted = (said: string) =>
@@ -294,13 +302,15 @@ const ownerOf = (matter: Matter | undefined) => matter?.owner ?? main;
 
 export function createWaker(deps: {
   readonly matters: MatterStore;
-  readonly actions: Pick<MatterActions, "wait" | "askAgain">;
+  readonly actions: Pick<MatterActions, "approve" | "wait" | "askAgain">;
   readonly threads: Pick<Threads, "ask" | "ensure" | "isRunning" | "store">;
   /** 各自的自动推进和次数上限。 */
   readonly settings: (owner: string) => {
     readonly isAuto: boolean;
     readonly dailyLimit: number;
-  };
+  } & Partial<Pick<Pace, "quietMinutes" | "totalMinutes">>;
+  /** 用户设了直接开始：他让做的记下来就开始，不等他点头。 */
+  readonly startsDirectly?: () => boolean;
   /** 哪些事要先问用户，写给它看的。 */
   readonly asks: (owner: string) => string;
   readonly nameOf?: (owner: string) => string;
@@ -498,7 +508,7 @@ export function createWaker(deps: {
           ),
           trigger: { kind: "work", text: line },
         },
-        limit,
+        limitOf(deps.settings(owner)),
       );
     } catch (cause) {
       if (disposed || deps.isExiting?.()) return;
@@ -523,6 +533,12 @@ export function createWaker(deps: {
       );
     if (!opened.length || !reply || hasAsked(reply) || deps.isExiting?.())
       return;
+    // 用户设了直接开始：它没有问什么，就是忘了开始，替它补上。
+    if (deps.startsDirectly?.()) {
+      for (const matter of opened)
+        await actions.approve(matter.id, directBasis(matter));
+      return;
+    }
     const names = opened.map(({ title }) => `「${title}」`).join("");
     await threads.ask(
       threadId,
@@ -531,7 +547,7 @@ export function createWaker(deps: {
         folded: `${names}已经记下，但用户还没点头，没有开始。你刚才那段话没问他，他会以为已经在做了。现在用一两句话说清楚：还没开始，打算怎么安排，要不要开始。刚才说过的不用重复，不调用工具，说完停下等他。`,
         trigger: { kind: "work", text: `${names}还没有开始` },
       },
-      limit,
+      limitOf(deps.settings(threadId)),
     );
   }
 
@@ -560,7 +576,7 @@ export function createWaker(deps: {
         folded: `${names}还在等用户验收，没有结束。他刚才说：\n${quoted(trigger.text)}\n这是通过的意思，现在就用 matter_end 结束（${left.map(({ id }) => `id 写 ${id}`).join("；")}），userSaid 照抄他那句，再用一句话告诉他收尾了。他是要改的，现在就安排人改。都不是的，不调用工具，只回「好」。`,
         trigger: { kind: "work", text: `${names}还没有收尾` },
       },
-      limit,
+      limitOf(deps.settings(threadId)),
     );
   }
 

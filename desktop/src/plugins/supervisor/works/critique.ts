@@ -1,5 +1,5 @@
 /**
- * 交付之前的挑错，只给出了错很难收回的活：算钱、删数据、改权限、往外发。
+ * 交付之前的挑错，默认只给出了错很难收回的活：算钱、删数据、改权限、往外发；用户能改成全部或都不做。
  *
  * - 做的人和核对的人都照着同一份标准看，标准没写到的看不出来，所以另找一个没参与的会话，
  *   不给它看完成标准，也不告诉它做的人怎么说，只告诉它要的是什么、最怕哪里错；
@@ -9,6 +9,7 @@
  * - 只挑一次，挑出来的逐条处理；改过的由证据是否过时来把关，不来回挑。
  */
 import { pathKey } from "../../../shared/panelPaths.ts";
+import type { ReviewMode } from "../bots/model.ts";
 import type {
   CritiqueStep,
   Matter,
@@ -40,9 +41,10 @@ export const critiqueOf = ({
   works.filter((work) => work.isCritique && !work.isReplaced).at(-1);
 
 /** 没有项目可看的，另找会话也看不出什么。 */
-export const needsCritique = (matter: Matter) =>
+export const needsCritique = (matter: Matter, mode: ReviewMode = "risk") =>
+  mode !== "none" &&
   matter.parent === undefined &&
-  matter.risk !== undefined &&
+  (mode === "all" || matter.risk !== undefined) &&
   !matter.isDirect &&
   placesOf(matter).length > 0;
 
@@ -82,8 +84,9 @@ const background = (matter: Matter) => {
 /**
  * 第一步只想不查：写出一份审视设计。
  * 做的人怎么说的不告诉它，跟着他的说法走，会漏掉同样的地方。
+ * guide 是用户能改的审查要求；只看不动手的几条由程序守住，不在里面。
  */
-export const critiqueTask = (matter: Matter): string =>
+export const critiqueTask = (matter: Matter, guide: string): string =>
   [
     "你没有参与下面这件事。它做好了，正要交出去，由你来找会出事的地方。这一步只想清楚查什么、怎么查，写成一份审视设计就停下，等回复再查。",
     background(matter),
@@ -93,12 +96,8 @@ export const critiqueTask = (matter: Matter): string =>
     ].join("\n"),
     [
       "再从后果倒着想，写下来：",
-      "- 谁会用它，在什么情况下用；还有谁会用到它产生的东西。换到他们每一个的位置：拿到手会怎么理解、接着怎么做。",
-      "- 最坏会出什么事，哪种真实的情况会走到那一步。一件一条，后果最重的在最前面。",
-      "- 每一条写清：看到什么算有问题，看到什么算没问题，怎么查。",
+      guide,
       "- 怎么查：读得出来的就读，不跑。非跑不可的，写明跑什么、用什么自己造的东西、会碰到哪些真的文件、数据、账号或收到的人。碰得到真的就不跑，写「没法验证」和为什么。对着真的跑它的预览、空跑模式也算碰得到：不会真动，是做的人说的，写错了就真动了。",
-      "- 先抓这次做的东西本身、自己查得到的；要问外面才知道的（别的系统怎么跑、别人怎么定的），合成几句放在后面。",
-      "- 想到了但现实里几乎不会发生、或出了事也不要紧的，归到「不查」，各写一句理由。",
     ].join("\n"),
     "最后单独列出非跑不可的有哪些；没有就写没有。",
   ].join("\n\n");
@@ -140,14 +139,23 @@ export const designNote = (matter: Matter, reply: string): string =>
     ].join("\n"),
   ].join("\n\n");
 
+export const critiqueReason = ({ risk }: Pick<Matter, "risk">) =>
+  risk
+    ? "出错后难以挽回，交付前由未参与的会话独立审查"
+    : "按设置，交付前由未参与的会话独立审查";
+
 /** 排进这件事里的一项，和别的会话一样看得到、点得开。 */
-export const critiqueWork = (matter: Matter, id: string): Work => ({
+export const critiqueWork = (
+  matter: Matter,
+  id: string,
+  guide: string,
+): Work => ({
   id,
   title: "交付前审查",
-  task: critiqueTask(matter),
+  task: critiqueTask(matter, guide),
   project: placesOf(matter)[0]!,
   how: "new",
-  reason: "出错后难以挽回，交付前由未参与的会话独立审查",
+  reason: critiqueReason(matter),
   isReadOnly: true,
   isCritique: true,
   critiqueStep: "design",
