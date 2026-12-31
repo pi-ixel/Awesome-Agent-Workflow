@@ -27,6 +27,7 @@ async function openConversation(page: Page, baseURL: string | undefined, mode = 
   await button("登录").click();
   await button("添加项目").click();
   await button("添加文件夹").click();
+  if (mode === "?linked") await button("添加文件夹").click();
   await button("创建项目").click();
   await button("新建会话").last().click();
   await button("P0-workspace").first().hover();
@@ -276,6 +277,82 @@ test("原生菜单受抑时右键可用，选区外与空行不会沿用旧选�
   await current.click({ button: "right", position: point });
   await expect(menu.locator('[data-menu-item="paste"]')).toBeEnabled();
   await expect(menu.locator('[data-menu-item="quote"]')).toBeDisabled();
+});
+
+test("副目录文档批注留在原会话，不新增独立项目", async ({ page, baseURL }) => {
+  test.setTimeout(90000);
+  page.setDefaultTimeout(10000);
+  const { button, input, send } = await openConversation(page, baseURL, "?linked");
+  await send("阅读项目", "PLAIN");
+  await input.fill("原来的草稿");
+  await button("切换文件树项目，当前项目 P0-workspace").click();
+  await page.getByRole("menuitemradio", { name: "Hadoop" }).click();
+  await page.getByRole("treeitem", { name: "Guide.md" }).click();
+  const body = page.getByRole("region", { name: "Markdown 正文" });
+  await body.locator("p").first().click({ clickCount: 3 });
+  await button("批注").click();
+  await page.getByLabel("批注意见").fill("检查副目录这段");
+  await button("添加到会话").click();
+  await button("1 条评论").click();
+  await expect(page.getByText("检查副目录这段", { exact: true })).toBeVisible();
+  await expect(page.locator(".workspace-sidebar").getByRole("button", { name: "Hadoop", exact: true })).toHaveCount(0);
+  await expect(input).toHaveValue("原来的草稿");
+  await expect(page.getByText("PLAIN", { exact: true })).toBeVisible();
+  await input.click();
+  await body.hover();
+  await page.mouse.wheel(0, 2450);
+  await expect.poll(() => body.evaluate(el => el.scrollTop)).toBeGreaterThan(2200);
+  await button("源码").click();
+  await expect(body).toHaveCount(0);
+  await button("切换文件树项目，当前项目 Hadoop").click();
+  await page.getByRole("menuitemradio", { name: "P0-workspace" }).click();
+  await expect(button("切换文件树项目，当前项目 P0-workspace")).toBeVisible();
+  await button("1 条评论").click();
+  const card = page.getByRole("button", { name: /^Guide\.md/ });
+  await expect(card).toHaveAttribute("data-hint", "D:/Hadoop/Guide.md");
+  await card.click();
+  await expect(button("切换文件树项目，当前项目 Hadoop")).toBeVisible();
+  await expect(body.locator("p").first()).toBeInViewport();
+});
+
+test("Markdown 预览只滚动后切换会话，排版变化仍回到原段落", async ({ page, baseURL }) => {
+  test.setTimeout(90000);
+  const { button, send } = await openConversation(page, baseURL, "?reading");
+  await send("阅读文档", "PLAIN");
+  await page.getByRole("treeitem", { name: "Guide.md" }).click();
+  const body = page.getByRole("region", { name: "Markdown 正文" });
+  const reading = () => body.evaluate((el) => {
+    const top = el.getBoundingClientRect().top;
+    const p = [...el.querySelectorAll("p")].find(p => p.getBoundingClientRect().bottom > top);
+    return { text: p?.textContent, y: p && p.getBoundingClientRect().top - top, width: el.clientWidth };
+  });
+  await body.hover();
+  await page.mouse.wheel(0, 2450);
+  await expect.poll(() => body.evaluate(el => el.scrollTop)).toBeGreaterThan(2200);
+  const before = await reading();
+  const project = button("P0-workspace").first();
+  await project.hover();
+  await button("新建会话").last().click();
+  await expect(body).toHaveCount(0);
+  await send("其他任务", "PLAIN");
+  await page.setViewportSize({ width: 2050, height: 900 });
+  if ((await project.getAttribute("aria-expanded")) === "false") await project.click();
+  await page.locator('.workspace-sidebar [data-selection-key*="fixture-1"]').click();
+  await expect(body).toBeVisible();
+  await expect.poll(async () => (await reading()).width).not.toBe(before.width);
+  await expect.poll(async () => (await reading()).text).toBe(before.text);
+  await expect.poll(async () => Math.abs((await reading()).y! - before.y!)).toBeLessThan(5);
+  const paragraph = body.locator("p").filter({ hasText: before.text! });
+  await paragraph.click({ clickCount: 3 });
+  await button("批注").click();
+  await page.getByLabel("批注意见").fill("还没添加的意见");
+  const editing = await reading();
+  await page.locator('.workspace-sidebar [data-selection-key*="fixture-2"]').click();
+  await expect(page.getByLabel("批注意见")).toHaveCount(0);
+  await page.locator('.workspace-sidebar [data-selection-key*="fixture-1"]').click();
+  await expect.poll(async () => (await reading()).text).toBe(editing.text);
+  await expect(page.getByLabel("批注意见")).toHaveCount(0);
+  await expect(button("1 条评论")).toHaveCount(0);
 });
 
 test("同项目切回原会话精确恢复文件树内的阅读位置", async ({
