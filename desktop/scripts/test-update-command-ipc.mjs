@@ -400,13 +400,25 @@ try {
         `Boolean(document.querySelector('button[aria-label="更新 Desktop"]'))`,
       ),
     );
-    await evaluate(
-      `document.querySelector('button[aria-label="更新 Desktop"]').click()`,
+    const entry = `document.querySelector('button[aria-label="更新 Desktop"]')`;
+    const card = `document.querySelector('section[aria-label="Desktop 更新"]')`;
+    const clickCard = (text) =>
+      evaluate(`[...${card}.querySelectorAll('button')].find(button => button.textContent.trim() === '${text}').click()`);
+    const openCard = async () => {
+      await evaluate(`${entry}.click()`);
+      await waitFor("update card", () => evaluate(`Boolean(${card}?.offsetWidth)`));
+    };
+    await openCard();
+    await clickCard("查看更新详情");
+    await waitFor("expanded notes", () =>
+      evaluate(`Boolean(${card}?.querySelector('[aria-label="更新说明正文"]'))`),
     );
-    await evaluate(`
-      [...document.querySelector('[role="dialog"][aria-label="Desktop 更新"]').querySelectorAll('button')]
-        .find(button => button.textContent.trim() === '重启更新').click()
-    `);
+    await clickCard("稍后更新");
+    await waitFor("dismissed card", () => evaluate(`!${card}`));
+    assert.equal(ended, false);
+    await openCard();
+    console.log("PASS: expanded notes, deferred, reopened update card; old PID", child.pid);
+    await clickCard("立即重启");
     await Promise.race([exited, delay(15000)]);
     assert.ok(ended, "The update UI did not hand off and exit");
     assert.equal(exitCode, 0);
@@ -418,6 +430,9 @@ try {
         "Boolean(document.querySelector('[data-testid=\"desktop-window-controls\"]'))",
       ),
     );
+    const status = await evaluate(invoke("update_status", {}));
+    assert.equal(status.currentVersion, "9000.0.0");
+    await evaluate(invoke("set_close_to_tray", { enabled: false }));
     await evaluate(click("close"));
     await waitFor("restarted Desktop close confirmation", () =>
       evaluate(`Boolean(${dialog})`),
@@ -938,7 +953,7 @@ async function prepareIsolatedWindow(handoff) {
         isolatedAgent ||
         sessionRecovery ||
         lifecycle ||
-        workbenchResume ||
+        handoff ||
         sessionPanel) &&
       !process.env.AAW_CORDIS_SMOKE_DEV_ORIGIN
     ) {
@@ -1062,7 +1077,7 @@ async function prepareIsolatedWindow(handoff) {
     };
     const keys = handoff ? generateKeyPairSync("ed25519") : undefined;
     const targetDir = path.resolve(process.env.CARGO_TARGET_DIR ?? "src-tauri/target");
-    await run(
+    const build = (config) => run(
       "cargo",
       [
         "build",
@@ -1070,6 +1085,7 @@ async function prepareIsolatedWindow(handoff) {
           ? ["--features", "migration-smoke"]
           : []),
         "--offline",
+        ...(handoff ? ["--bin", "aaw"] : []),
         "--example",
         "cordis_native_smoke",
         "-j",
@@ -1080,7 +1096,7 @@ async function prepareIsolatedWindow(handoff) {
         env: {
           ...process.env,
           CARGO_TARGET_DIR: targetDir,
-          TAURI_CONFIG: JSON.stringify(override),
+          TAURI_CONFIG: JSON.stringify(config),
           ...(keys && {
             AAW_DESKTOP_UPDATE_PUBLIC_KEY: keys.publicKey
               .export({ type: "spki", format: "der" })
@@ -1090,6 +1106,7 @@ async function prepareIsolatedWindow(handoff) {
         },
       },
     );
+    await build(override);
     const environment = { AAW_CORDIS_SMOKE_IDENTIFIER: identifier };
     if (sessionPanel) environment.AAW_DEV_INSTANCE_DIR = dataDirectory;
     if (isolatedAgent) {
@@ -1117,6 +1134,7 @@ async function prepareIsolatedWindow(handoff) {
         override,
         updates,
         keys.privateKey,
+        build,
       );
     return {
       origin: override.build.devUrl,
@@ -1153,7 +1171,7 @@ async function run(program, args, options) {
   });
 }
 
-async function prepareInstalledUpdate(binary, config, updates, privateKey) {
+async function prepareInstalledUpdate(binary, config, updates, privateKey, build) {
   const version = "9000.0.0";
   const directory = await fs.mkdtemp(
     path.join(await fs.realpath(root), "handoff-"),
@@ -1161,7 +1179,31 @@ async function prepareInstalledUpdate(binary, config, updates, privateKey) {
   const destination = path.join(directory, "Installed AAW fixture");
   const debug = path.join(directory, "debug");
   await fs.mkdir(debug);
+  // Startup acknowledges the version embedded in the executable, not the NSIS metadata.
+  const predecessor = path.join(directory, "predecessor.exe");
+  await fs.copyFile(binary, predecessor);
+  await build({ ...config, version });
+  // Keep the test installer away from the real Explorer context menu.
+  const template = path.join(directory, "installer.nsi");
+  const source = await fs.readFile("src-tauri/installer/installer.nsi", "utf8");
+  // The isolated installer must not register its temporary bin directory on the user's PATH.
+  const isolatedSource = source
+    .replace("AAWDesktop.OpenProject", config.identifier + ".OpenProject")
+    .replace(/nsExec::Exec '[^'\r\n]*aaw\.exe" path (?:add|remove)'/g, 'Push "0"');
+  assert.doesNotMatch(isolatedSource, /AAWDesktop\.OpenProject|aaw\.exe" path (?:add|remove)/);
+  await fs.writeFile(template, isolatedSource);
+  // Full NSIS installs require both TinyASR files before committing the swap.
+  const assets = JSON.parse(await fs.readFile("voice-input/bundled.json", "utf8"));
+  for (const [file, expected] of Object.entries(assets)) {
+    const data = await fs.readFile(path.join("voice-input/dist", file));
+    assert.equal(createHash("sha256").update(data).digest("hex"), expected, file);
+  }
+  const bundle = {
+    windows: { nsis: { template } },
+    resources: { "../voice-input/dist/tinyasr/": "voice-input/tinyasr/" },
+  };
   await fs.copyFile(binary, path.join(debug, "desktop.exe"));
+  await fs.copyFile(path.resolve(binary, "../../aaw.exe"), path.join(debug, "aaw.exe"));
   await run(
     process.execPath,
     [
@@ -1174,7 +1216,7 @@ async function prepareInstalledUpdate(binary, config, updates, privateKey) {
       "--no-sign",
       "--no-binary-patching",
       "--config",
-      JSON.stringify({ ...config, version }),
+      JSON.stringify({ ...config, version, bundle }),
     ],
     { env: { ...process.env, CARGO_TARGET_DIR: directory } },
   );
@@ -1191,11 +1233,8 @@ async function prepareInstalledUpdate(binary, config, updates, privateKey) {
   const installedHash = createHash("sha256")
     .update(await fs.readFile(executable))
     .digest("hex");
-  // Distinguish the old executable from the package without compiling the app twice.
-  await fs.appendFile(
-    executable,
-    "\nAAW Cordis installed predecessor fixture\n",
-  );
+  await fs.copyFile(predecessor, executable);
+  assert.notEqual(createHash("sha256").update(await fs.readFile(executable)).digest("hex"), installedHash);
   const marker = path.join(destination, "preserve.txt");
   await fs.writeFile(marker, "preserve installed data");
   const bytes = await fs.readFile(installer);
@@ -1235,6 +1274,7 @@ async function prepareInstalledUpdate(binary, config, updates, privateKey) {
         if (log.includes("is accepting input.")) break;
         await delay(250);
       }
+      console.log(log);
       assert.match(
         log,
         /waiting for Desktop to exit\.[\s\S]*Starting verified installer\.[\s\S]*Installer exit code: 0[\s\S]*is accepting input\./,
@@ -1249,6 +1289,7 @@ async function prepareInstalledUpdate(binary, config, updates, privateKey) {
         await fs.readFile(marker, "utf8"),
         "preserve installed data",
       );
+      console.log("PASS: preserved data and matched installed desktop.exe SHA-256", installedHash);
     },
     async uninstall() {
       await run(path.join(destination, "uninstall.exe"), ["/S", "/UPDATE"]);

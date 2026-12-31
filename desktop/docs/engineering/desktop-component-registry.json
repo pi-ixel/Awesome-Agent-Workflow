@@ -3003,6 +3003,14 @@
     },
     "targets": []
   },
+  "plugins/updates/ui/UpdateCard.tsx": {
+    "definitions": {
+      "提示与确认": [
+        "UpdateCard"
+      ]
+    },
+    "targets": []
+  },
   "plugins/updates/ui/UpdateReleaseNotes.tsx": {
     "definitions": {
       "布局与操纵": [

@@ -70,6 +70,8 @@ const ready: UpdateSnapshot = {
   },
 };
 beforeEach(async () => {
+  vi.setSystemTime(new Date(2026, 11, 30, 2));
+  localStorage.removeItem("aaw-desktop/last-update-reminder");
   vi.clearAllMocks();
   gate = createHostExitGate();
   terminal = createTerminalService(
@@ -452,7 +454,7 @@ it("键盘聚焦显示旧版日志，无日期时隐藏日期，Esc 关闭", () 
   expect(updates.state.getState().dialog).toBe(false);
 });
 
-it("点击入口关闭浮层并打开确认弹窗，弹窗复用 Markdown 日志", () => {
+it("点击入口打开非模态更新卡片，可原位展开 Markdown 日志", () => {
   publishUpdate({
     ...ready,
     ready: {
@@ -469,8 +471,10 @@ it("点击入口关闭浮层并打开确认弹窗，弹窗复用 Markdown 日志
   const button = screen.getByRole("button", { name: "更新 Desktop" });
   fireEvent.focus(button);
   fireEvent.click(button);
-  expect(screen.queryByRole("region")).not.toBeInTheDocument();
-  expect(screen.getByRole("dialog", { name: "Desktop 更新" })).toBeVisible();
+  expect(screen.queryByRole("region", { name: /更新日志/ })).toBeNull();
+  expect(screen.queryByRole("dialog")).toBeNull();
+  expect(screen.getByText("新版本已就绪")).toBeVisible();
+  fireEvent.click(screen.getByText("查看更新详情"));
   expect(screen.getByRole("heading", { name: "修复" })).toBeVisible();
 });
 
@@ -542,7 +546,8 @@ it("下载中的新版本优先于旧安装包，详情实时切换到校验和�
   expect(screen.queryByRole("button", { name: "更新 Desktop" })).toBeNull();
   act(() => publishUpdate({ ...ready, ready: transfer.available }));
   expect(screen.getByRole("button", { name: "更新 Desktop" })).toBeVisible();
-  expect(screen.getByText("0.1.1 → 0.3.0")).toBeVisible();
+  fireEvent.click(screen.getByText("查看更新详情"));
+  expect(screen.getByText(/v0.1.1 → v0.3.0/)).toBeVisible();
 });
 it("紧凑进度环和下载重试共用更新服务，检查失败静默", () => {
   publishUpdate({ ...transfer, ready: null });
@@ -585,18 +590,18 @@ it("取消更新不会停止任务", async () => {
   await openTerminal();
   updates.setDialog(true);
   render(<UpdateController updates={updates} workbench={workbench} />);
-  fireEvent.click(screen.getByText("重启更新"));
+  fireEvent.click(screen.getByText("立即重启"));
   expect(screen.getByText("有 1 个终端仍打开，更新时会关闭。")).toBeVisible();
   expect(screen.getByRole("button", { name: "确认更新" })).toBeVisible();
   expect(invoke).not.toHaveBeenCalled();
-  fireEvent.click(screen.getByText("稍后"));
+  fireEvent.click(screen.getByText("稍后更新"));
   expect(closeRealRuntime).not.toHaveBeenCalled();
 });
 it("确认停止后才锁定版本，释放终端后启动安装器", async () => {
   await openTerminal();
   updates.setDialog(true);
   render(<UpdateController updates={updates} workbench={workbench} />);
-  fireEvent.click(screen.getByText("重启更新"));
+  fireEvent.click(screen.getByText("立即重启"));
   expect(invoke).not.toHaveBeenCalled();
   fireEvent.click(screen.getByRole("button", { name: "确认更新" }));
   await waitFor(() => expect(invoke).toHaveBeenCalledWith("update_install"));
@@ -616,7 +621,7 @@ it("未连接的终端标签不要求强制更新", async () => {
   terminal.setConnectionError(tab.id, "终端启动失败");
   updates.setDialog(true);
   render(<UpdateController updates={updates} workbench={workbench} />);
-  fireEvent.click(screen.getByText("重启更新"));
+  fireEvent.click(screen.getByText("立即重启"));
   await waitFor(() => expect(invoke).toHaveBeenCalledWith("update_install"));
   expect(closeRealRuntime).toHaveBeenCalledWith({ force: false });
 });
@@ -627,7 +632,7 @@ it("终端视图卸载期间进程退出，即使标签状态滞后也不阻拦�
   expect(terminal.tabs.getState().tabs[0]?.status).toBe("running");
   updates.setDialog(true);
   render(<UpdateController updates={updates} workbench={workbench} />);
-  fireEvent.click(screen.getByText("重启更新"));
+  fireEvent.click(screen.getByText("立即重启"));
   await waitFor(() => expect(invoke).toHaveBeenCalledWith("update_install"));
   expect(closeRealRuntime).toHaveBeenCalledWith({ force: false });
 });
@@ -636,12 +641,12 @@ it("确认期间会话结束后收起提示并按正常流程重启", async () =
   useSessionStore.setState({ isAgentRunning: true });
   updates.setDialog(true);
   render(<UpdateController updates={updates} workbench={workbench} />);
-  fireEvent.click(screen.getByText("重启更新"));
+  fireEvent.click(screen.getByText("立即重启"));
   expect(screen.getByText("有会话正在执行，更新会中断该会话。")).toBeVisible();
   useSessionStore.setState({ isAgentRunning: false });
   await act(() => vi.advanceTimersByTimeAsync(500));
   vi.useRealTimers();
-  fireEvent.click(screen.getByRole("button", { name: "重启更新" }));
+  fireEvent.click(screen.getByRole("button", { name: "立即重启" }));
   await waitFor(() => expect(invoke).toHaveBeenCalledWith("update_install"));
   expect(closeRealRuntime).toHaveBeenCalledWith({ force: false });
 });
@@ -649,7 +654,7 @@ it("锁定版本失败时不会停止当前任务", async () => {
   vi.mocked(invoke).mockRejectedValue(new Error("更新版本已变化"));
   updates.setDialog(true);
   render(<UpdateController updates={updates} workbench={workbench} />);
-  fireEvent.click(screen.getByText("重启更新"));
+  fireEvent.click(screen.getByText("立即重启"));
   await waitFor(() =>
     expect(screen.getByRole("alert")).toHaveTextContent("更新版本已变化"),
   );
@@ -667,7 +672,7 @@ it("更新前允许取消未保存 Markdown 确认，并保留文件和运行资
       <MarkdownDocumentDialogs editor={editor} />
     </>,
   );
-  fireEvent.click(screen.getByText("重启更新"));
+  fireEvent.click(screen.getByText("立即重启"));
   const dialog = await screen.findByRole("dialog", {
     name: "保存 Markdown 修改？",
   });
@@ -681,7 +686,7 @@ it("更新前允许取消未保存 Markdown 确认，并保留文件和运行资
     "unsaved",
   );
   expect(gate.isExiting()).toBe(false);
-  expect(screen.getByText("重启更新")).toBeEnabled();
+  expect(screen.getByText("立即重启")).toBeEnabled();
 });
 it("准备期间出现新任务时再次确认，不直接停止任务", async () => {
   vi.mocked(invoke).mockImplementation((command) => {
@@ -691,7 +696,7 @@ it("准备期间出现新任务时再次确认，不直接停止任务", async (
   });
   updates.setDialog(true);
   render(<UpdateController updates={updates} workbench={workbench} />);
-  fireEvent.click(screen.getByText("重启更新"));
+  fireEvent.click(screen.getByText("立即重启"));
   await waitFor(() =>
     expect(screen.getByRole("button", { name: "确认更新" })).toBeEnabled(),
   );
@@ -708,7 +713,7 @@ it("安装器交接失败保留旧版界面并支持重试", async () => {
   });
   updates.setDialog(true);
   render(<UpdateController updates={updates} workbench={workbench} />);
-  fireEvent.click(screen.getByText("重启更新"));
+  fireEvent.click(screen.getByText("立即重启"));
   await waitFor(() =>
     expect(screen.getByRole("alert")).toHaveTextContent("installer failed"),
   );
@@ -716,7 +721,7 @@ it("安装器交接失败保留旧版界面并支持重试", async () => {
   expect(closeRealRuntime).toHaveBeenCalled();
   expect(invoke).toHaveBeenCalledWith("update_cancel");
   expect(gate.isExiting()).toBe(false);
-  expect(screen.getByText("重启更新")).toBeEnabled();
+  expect(screen.getByText("立即重启")).toBeEnabled();
 });
 it("便携版只打开下载页，不运行安装器", async () => {
   publishUpdate({ ...ready, installed: false, phase: "manual" });
@@ -885,4 +890,148 @@ it("does not acknowledge startup until the update service has a snapshot", async
   await vi.waitFor(() => expect(started).toHaveBeenCalledTimes(1));
   stop();
   await service.dispose();
+});
+
+it("09:30 后等待，跨到本地午夜同一版本仍能自动安装", async () => {
+  localStorage.removeItem("aaw-desktop/last-auto-install");
+  vi.useFakeTimers();
+  vi.setSystemTime(new Date(2026, 11, 30, 9, 30));
+  const stop = updates.watchIdle(workbench, vi.fn());
+  try {
+    await vi.advanceTimersByTimeAsync(500);
+    expect(invoke).not.toHaveBeenCalledWith(
+      "update_prepare",
+      expect.anything(),
+    );
+    await vi.advanceTimersByTimeAsync(14.5 * 3600000 - 1500);
+    await vi.advanceTimersByTimeAsync(999);
+    expect(gate.isExiting()).toBe(false);
+    await vi.advanceTimersByTimeAsync(1001);
+    expect(invoke).toHaveBeenCalledWith("update_install");
+  } finally {
+    stop();
+    localStorage.removeItem("aaw-desktop/last-auto-install");
+  }
+});
+
+it("忙至 09:30 时显示一次提醒，稍后更新后重新挂载只提醒新版本", async () => {
+  vi.useFakeTimers();
+  vi.setSystemTime(new Date(2026, 11, 30, 9, 29, 59));
+  const focus = vi.spyOn(document, "hasFocus").mockReturnValue(true);
+  useSessionStore.setState({ isAgentRunning: true });
+  const view = (
+    <UpdateController
+      updates={updates}
+      workbench={workbench}
+      watchIdle={() => updates.watchIdle(workbench, vi.fn())}
+    />
+  );
+  try {
+    const first = render(view);
+    expect(screen.queryByText("稍后更新")).toBeNull();
+    await act(() => vi.advanceTimersByTimeAsync(1000));
+    useSessionStore.setState({ isAgentRunning: false });
+    await act(() => vi.advanceTimersByTimeAsync(500));
+    expect(gate.isExiting()).toBe(false);
+    fireEvent.click(screen.getByText("稍后更新"));
+    expect(screen.queryByText("稍后更新")).toBeNull();
+    first.unmount();
+    render(view);
+    expect(screen.queryByText("稍后更新")).toBeNull();
+    act(() =>
+      publishUpdate({
+        ...ready,
+        ready: { version: "0.3.1", notes: "新的修复" },
+      }),
+    );
+    expect(screen.getByText("新的修复")).toBeVisible();
+  } finally {
+    focus.mockRestore();
+  }
+});
+
+it("关闭自动安装后凌晨也提醒，悬停、详情和模态弹窗暂停 30 秒计时，手动打开常驻", async () => {
+  vi.useFakeTimers();
+  const focus = vi.spyOn(document, "hasFocus").mockReturnValue(true);
+  const modal = document.createElement("div");
+  modal.dataset.modalLayer = "form";
+  const tick = (ms: number) => act(() => vi.advanceTimersByTimeAsync(ms));
+  try {
+    publishUpdate({
+      ...ready,
+      ready: { version: "4.1.0", notes: "新功能" },
+      preferences: { ...ready.preferences, autoInstall: false },
+    });
+    render(
+      <>
+        <UpdateButton updates={updates} />
+        <UpdateController updates={updates} workbench={workbench} />
+      </>,
+    );
+    const card = screen.getByRole("region", { name: "Desktop 更新" });
+    await tick(10000);
+    fireEvent.mouseEnter(card);
+    await tick(31000);
+    fireEvent.mouseLeave(card);
+    fireEvent.click(screen.getByText("查看更新详情"));
+    await tick(31000);
+    fireEvent.pointerDown(document.body);
+    expect(screen.getByText("查看更新详情")).toBeVisible();
+    document.body.append(modal);
+    await tick(0);
+    expect(card).not.toBeVisible();
+    await tick(31000);
+    modal.remove();
+    await tick(0);
+    await tick(19999);
+    expect(card).toBeVisible();
+    await tick(1);
+    expect(screen.queryByText("稍后更新")).toBeNull();
+    fireEvent.click(screen.getByRole("button", { name: "更新 Desktop" }));
+    await tick(31000);
+    expect(screen.getByText("稍后更新")).toBeVisible();
+    fireEvent.keyDown(document, { key: "Escape" });
+    expect(screen.queryByText("稍后更新")).toBeNull();
+  } finally {
+    modal.remove();
+    focus.mockRestore();
+  }
+});
+
+it("设置说明标明安装时段，设置弹窗中的查看更新仍可直接操作", () => {
+  const layer = document.createElement("div");
+  layer.dataset.modalLayer = "settings";
+  document.body.append(layer);
+  try {
+    render(<UpdateSettings updates={updates} />, { container: layer });
+    render(<UpdateController updates={updates} workbench={workbench} />);
+    expect(screen.getByText(/每天 00:00–09:30/)).toBeVisible();
+    fireEvent.click(screen.getByText("查看更新"));
+    expect(screen.getByText("立即重启")).toBeVisible();
+  } finally {
+    layer.remove();
+  }
+});
+
+it("09:29:59 已开始准备，跨过 09:30 仍完成交接", async () => {
+  vi.useFakeTimers();
+  vi.setSystemTime(new Date(2026, 11, 30, 9, 29, 59));
+  localStorage.removeItem("aaw-desktop/last-auto-install");
+  const release = workbench.registerExit({
+    id: "wait-for-save",
+    flushForUpdate: () =>
+      new Promise<void>((resolve) => setTimeout(resolve, 2000)),
+  });
+  const stop = updates.watchIdle(workbench, vi.fn());
+  try {
+    await vi.advanceTimersByTimeAsync(1000);
+    expect(gate.isExiting()).toBe(true);
+    expect(invoke).not.toHaveBeenCalledWith("update_install");
+    await vi.advanceTimersByTimeAsync(1000);
+    expect(invoke).toHaveBeenCalledWith("update_install");
+  } finally {
+    stop();
+    release();
+    localStorage.removeItem("aaw-desktop/last-auto-install");
+  }
 });
