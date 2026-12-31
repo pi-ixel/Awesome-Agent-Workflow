@@ -1703,6 +1703,7 @@ export function ChatInput({
             text && !/[\r\n]/.test(text) && isAbsolutePath(text);
           const hasFiles =
             files.length > 0 || event.clipboardData.types?.includes("Files");
+          if (text && hasFiles) return;
           if (!hasFiles && !(clipboard && (!text || couldBePath))) return;
           event.preventDefault();
           const scope = draftKeyRef.current;

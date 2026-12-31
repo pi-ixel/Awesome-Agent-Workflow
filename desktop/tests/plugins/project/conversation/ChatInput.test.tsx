@@ -1312,6 +1312,21 @@ describe("图片粘贴和拖入", () => {
     expect(reopened.onSend).not.toHaveBeenCalled();
   });
 
+  it("剪贴板同时有文字和图片时保留默认文字粘贴，不添加图片", async () => {
+    useSessionStore.setState({ supportsImages: true });
+    setup();
+    await act(async () => {});
+    const allowed = fireEvent.paste(getTextarea(), {
+      clipboardData: {
+        types: ["text/plain", "Files"],
+        getData: (type: string) => (type === "text/plain" ? "笔记正文" : ""),
+        files: [new File(["image"], "note.png", { type: "image/png" })],
+      },
+    });
+    expect(allowed).toBe(true);
+    expect(screen.queryByRole("button", { name: "预览 note.png" })).toBeNull();
+  });
+
   it("仅有图片时可以发送", async () => {
     useSessionStore.setState({ supportsImages: true });
     const { onSend } = setup();
