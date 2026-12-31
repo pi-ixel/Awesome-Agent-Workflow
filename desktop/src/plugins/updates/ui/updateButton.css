@@ -23,7 +23,8 @@
     box-shadow: 0 0 0 0 transparent;
   }
   50% {
-    box-shadow: 0 0 10px 3px color-mix(in srgb, var(--color-ok) 45%, transparent);
+    box-shadow: 0 0 10px 3px
+      color-mix(in srgb, var(--color-ok) 45%, transparent);
   }
 }
 
@@ -62,11 +63,74 @@
   background: color-mix(in srgb, var(--color-ok) 26%, transparent);
 }
 .update-ring {
-  mask: radial-gradient(closest-side, transparent 78%, black 82% 95%, transparent 100%);
+  mask: radial-gradient(
+    closest-side,
+    transparent 78%,
+    black 82% 95%,
+    transparent 100%
+  );
 }
 .update-meter > span {
   background: var(--color-ok);
 }
 @media (prefers-reduced-motion: reduce) {
-  .update-capsule { transition: none; }
+  .update-capsule {
+    transition: none;
+  }
+}
+
+.update-card {
+  top: 52px;
+  left: 50%;
+  translate: -50% 0;
+  width: min(36rem, calc(100% - 24px));
+  max-height: 45vh;
+  overflow: auto;
+  animation: update-card-in 180ms ease-out;
+}
+
+@supports (anchor-name: --update-workspace) {
+  .workspace-content {
+    anchor-name: --update-main;
+  }
+  [data-workbench-conversation] {
+    anchor-name: --update-workspace;
+  }
+  .update-card {
+    left: anchor(--update-workspace center, anchor(--update-main center, 50%));
+    top: calc(anchor(--update-workspace top, 44px) + 8px);
+    width: min(
+      36rem,
+      anchor-size(
+          --update-workspace width,
+          anchor-size(--update-main width, 100%)
+        ) -
+        24px
+    );
+    max-height: calc(anchor-size(--update-workspace height, 100vh) * 0.45);
+  }
+}
+
+.update-card [aria-label="更新说明正文"] {
+  max-height: none;
+  overflow: visible;
+}
+
+.update-card footer .update-restart {
+  background-color: var(--color-ok-ink);
+  color: var(--color-foreground-inverse);
+}
+
+@keyframes update-card-in {
+  from {
+    opacity: 0;
+    transform: translateY(-8px);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .update-card {
+    animation: none;
+    transition: none;
+  }
 }
