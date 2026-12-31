@@ -886,6 +886,8 @@ dependencies = [
  "tauri-plugin-global-shortcut",
  "tauri-plugin-notification",
  "tauri-plugin-opener",
+ "tauri-runtime",
+ "tauri-runtime-wry",
  "tempfile",
  "tokio",
  "tokio-util",
