@@ -163,6 +163,7 @@ fn offline_webview() {
         assert!(!profile.exists());
     }
     fs::create_dir(&data).unwrap();
+    let data = strip_verbatim_prefix(&data);
     let root = crate::panel_files::display_path(&project.canonicalize().unwrap());
     let w = serde_json::json!({"version":1,"recent":[{"path":root}],"favorites":[],"removedProjects":[]});
     write_record(
@@ -226,7 +227,7 @@ fn offline_webview() {
             crate::panel_file_search::panel_file_search_stop])
         .setup(move|app|{
             check_desktop();
-            assert_eq!(data_dir(app.handle()).unwrap(), strip_verbatim_prefix(&data));
+            assert_eq!(data_dir(app.handle()).unwrap(), data);
             let w=WebviewWindowBuilder::new(app,"main",WebviewUrl::App("index.html".into()))
                 .visible(false).focused(false).inner_size(1280.,800.)
                 .on_navigation(|url| matches!(url.host_str(),Some("tauri.localhost")) && matches!(url.scheme(),"http"|"https"))

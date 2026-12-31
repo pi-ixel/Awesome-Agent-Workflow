@@ -29,7 +29,7 @@ pub(super) async fn dispatch(view: tauri::Webview, input: Value) -> Result<Value
         if !cfg!(test) || input["action"] != "flags" {
             return Err(STALE.into());
         }
-        let data = isolated.0.clone();
+        let data = crate::storage_location::strip_verbatim_prefix(&isolated.0);
         let app = view.app_handle().clone();
         if crate::storage_location::data_dir(&app)? != data {
             return Err(STALE.into());
