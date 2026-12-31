@@ -628,18 +628,18 @@ html.theme-warm {
      内容区 #161616；侧栏比内容亮一档，靠 1px 白 10% 描边分隔） */
   --color-base: #161616; /* 内容区底：Zai dark background */
   /* 窗口、浮层和代码阅读区共享玻璃色板。 */
-  --color-glass-canvas: #111526;
-  --color-glass-sky: #23395c;
-  --color-glass-blush: #442349;
-  --color-glass-sidebar: #151d3587;
-  --color-glass-pane: #191e3482;
-  --color-glass-input: #171b32a1;
-  --color-glass-edge: #e6edff40;
+  --color-glass-canvas: #0c0f1c;
+  --color-glass-sky: #25355b;
+  --color-glass-blush: #42345e;
+  --color-glass-sidebar: #18223648;
+  --color-glass-pane: #21252b82;
+  --color-glass-input: #202b40ae;
+  --color-glass-edge: #dbe7ff38;
   --color-glass-light: #dfebff1d;
   --color-glass-shadow: #02031075;
   --color-glass-tint: #02071b26;
   --color-glass-active: #ced9ff29;
-  --color-glass-message: #45426288;
+  --color-glass-message: #74839e44;
   --color-glass-ink: #e9edfc;
   --color-glass-subtle: #c2cbe3;
   --color-glass-accent: #cabaff;
@@ -970,19 +970,19 @@ html.theme-warm {
   --color-base: #ffffff; /* 内容区底 */
   --glass-art: url("./glass-warm.png");
   --glass-frosted-art: url("./glass-warm-frosted.png");
-  --color-glass-canvas: #f6f8ff;
-  --color-glass-sky: #ccedff;
-  --color-glass-blush: #f8dcea;
-  --color-glass-sidebar: #f2f5ff70;
-  --color-glass-pane: #fbfaff70;
-  --color-glass-input: #ffffff80;
-  --color-glass-edge: #ffffffce;
-  --color-glass-light: #ffffff95;
+  --color-glass-canvas: #eae3d4;
+  --color-glass-sky: #ebd59f;
+  --color-glass-blush: #d8b87d;
+  --color-glass-sidebar: #eae3d459;
+  --color-glass-pane: #eae3d480;
+  --color-glass-input: #eae3d4ac;
+  --color-glass-edge: #fff9ec77;
+  --color-glass-light: #fff9ec2b;
   --color-glass-shadow: #30396721;
   --color-glass-tint: #454a840e;
   --color-glass-active: #ffffff94;
-  --color-glass-message: #ebeaf792;
-  --color-glass-ink: #262739;
+  --color-glass-message: #95703c26;
+  --color-glass-ink: #302d29;
   --color-glass-subtle: #424c65;
   --color-glass-accent: #6e50b1;
   --color-sidebar-start: #fbfaf8;

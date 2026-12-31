@@ -586,6 +586,9 @@
     "WrappedModal/stageVars/\"--wr-chrome\" · #F5F6F8",
     "WrappedModal/stageVars/\"--wr-chrome\" · 主题分支 look.dark"
   ],
+  "shared/styles/glass.css": [
+    "主题分支 · html.theme-warm.theme-glass"
+  ],
   "shared/styles/index.css": [
     ".annotation-rainbow-border::before mask · #fff",
     ".annotation-rainbow-border::before mask · #fff",
