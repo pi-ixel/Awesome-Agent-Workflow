@@ -70,7 +70,7 @@ html.theme-glass {
     }
   }
 
-  /* 浮层需要对下面的内容实时磨砂。常驻分区直接使用色带的磨砂视图。 */
+  /* 浮层需要对下面的内容实时磨砂。常驻分区直接使用壁纸的磨砂视图。 */
   html.theme-glass
     :is([data-glass-layer="chrome"], .composer-card):where(
       :not([data-workbench-shell] *)
@@ -135,7 +135,7 @@ html.theme-glass {
   }
 }
 
-/* 大面积的色带只随窗口尺寸变化，不在消息、代码行或拖动事件上重复采样。 */
+/* 大面积的壁纸只随窗口尺寸变化，不在消息、代码行或拖动事件上重复采样。 */
 @supports (backdrop-filter: blur(1px)) {
   @media (prefers-reduced-transparency: no-preference) and (forced-colors: none) {
     /* 保留普通模式的原有磨砂。在玻璃模式中由实际面板负责，不让整窗遮罩再采样一次。 */
@@ -149,6 +149,14 @@ html.theme-glass {
       .conversation-width-toggle {
         @apply backdrop-blur;
       }
+    }
+    html.theme-warm.theme-glass {
+      --color-base: var(--color-glass-canvas);
+      /* 象牙纸和面板明度接近，用内描边分开两侧栏和正文，不挤占布局。 */
+      --glass-frame:
+        inset 0 0 0 1px
+          color-mix(in srgb, var(--color-glass-ink) 16%, transparent),
+        inset 0 0 2px 1px var(--color-glass-light);
     }
     /* 弹窗和菜单通过 portal 挂到 body，独立窗口也使用同一组材质。 */
     html:is(.theme-glass, [data-glass-moving]) {
@@ -592,11 +600,11 @@ html.theme-glass {
       }
     }
 
-    /* 色带单独淡入淡出。普通模式下不加载色带，也不保留合成层。 */
+    /* 壁纸单独淡入淡出。普通模式下不加载壁纸，也不保留合成层。 */
     [data-workbench-shell] {
       position: relative;
       isolation: isolate;
-      /* 色带下始终是当前主题的底色，首尾帧不会短暂露出 body 的渐变。 */
+      /* 壁纸下始终是当前主题的底色，首尾帧不会短暂露出 body 的渐变。 */
       background-color: var(--color-base);
     }
     [data-workbench-shell]::before {
@@ -609,33 +617,8 @@ html.theme-glass {
     }
     html:is(.theme-glass, [data-glass-moving]) [data-workbench-shell] {
       /* 原图与磨砂视图共用窗口坐标。拖动分隔条时只改变可见区域。 */
-      --glass-art-position: center / 105% 105% no-repeat;
-      --glass-ambient:
-        radial-gradient(
-            ellipse 38% 74% at 96% 15%,
-            var(--color-glass-sky) 8%,
-            transparent
-          )
-          fixed,
-        radial-gradient(
-            ellipse 64% 71% at 64% 35%,
-            var(--color-base) 14%,
-            transparent 98%
-          )
-          fixed,
-        radial-gradient(
-            ellipse 42% 72% at 5% 23%,
-            var(--color-glass-sky),
-            transparent
-          )
-          fixed,
-        radial-gradient(
-            ellipse 50% 98% at 95% 95%,
-            var(--color-glass-blush),
-            transparent
-          )
-          fixed,
-        linear-gradient(var(--color-glass-canvas) 0 0);
+      --glass-art-position: center / 100% 100% no-repeat;
+      --glass-ambient: linear-gradient(var(--color-glass-canvas) 0 0);
       &::before {
         background:
           var(--glass-art) var(--glass-art-position),
@@ -1043,7 +1026,7 @@ html.theme-glass {
         background-color var(--glass-motion),
         border-radius var(--glass-motion);
     }
-    /* 渐变图像本身不能插值。只在切换期间将高光拆到背景层，与色带一起淡入淡出。 */
+    /* 渐变图像本身不能插值。只在切换期间将高光拆到背景层，与壁纸一起淡入淡出。 */
     [data-modal-layer="settings"] :is(.settings-group, .settings-navigation) {
       position: relative;
       isolation: isolate;
