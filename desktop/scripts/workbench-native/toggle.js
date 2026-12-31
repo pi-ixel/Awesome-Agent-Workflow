@@ -15,6 +15,16 @@ export async function openCodeSettings({ all, click, wait }) {
   await wait(() => tab("editor")?.getAttribute("aria-selected") === "true", "code settings selected");
 }
 
+// 同一文件可能停在实现处。先聚焦可见行，再用键盘回到声明。
+export async function focusSameStart({ click, lines, press }) {
+  await click(() => lines().find(el => {
+    const r = el.getBoundingClientRect();
+    const box = el.closest(".cm-scroller").getBoundingClientRect();
+    return r.top > box.top && r.bottom < box.bottom;
+  }), "focus Same", 10);
+  await press("Home", "Home", 36, 2);
+}
+
 export async function verifyToggle({ all, button, click, file, insert, lines, master, press, shot, wait, stage }) {
   await file("Same.java");
   const content = () => all('.cm-content[aria-label="文件源码"]')[0];
@@ -33,12 +43,7 @@ export async function verifyToggle({ all, button, click, file, insert, lines, ma
   };
   const top = async () => {
     await wait(() => content() && lines().length, "source mounted");
-    await click(() => lines().find(el => {
-      const r = el.getBoundingClientRect();
-      const box = el.closest(".cm-scroller").getBoundingClientRect();
-      return r.top > box.top && r.bottom < box.bottom;
-    }), "focus Same", 10);
-    await press("Home", "Home", 36, 2);
+    await focusSameStart({ click, lines, press });
     await wait(first, "top of Same");
   };
   await top();

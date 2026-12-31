@@ -3,7 +3,7 @@ import { dragQuote } from "./drag-quote.js";
 import { rebindCarets } from "./rebind.js";
 import { verifyConflict } from "./conflict.js";
 import { interceptSave, verifyInFlight } from "./save-flight.js";
-import { openCodeSettings, verifyToggle } from "./toggle.js";
+import { focusSameStart, openCodeSettings, verifyToggle } from "./toggle.js";
 import { doubleShift as pressDoubleShift, verifyTreeSearch } from "./tree-search.js";
 import { checkFix } from "./fix.js";
 import { checkArrowCenter } from "./center.js";
@@ -245,6 +245,15 @@ export async function run(mode, root, stage, sleep) {
       await move(await wait(() => text("fixture"), "restored project"));
       await button("浏览项目文件");
       await file("Same.java");
+      // 重启恢复阅读位置后，第 3 行有可能在 CodeMirror 的可视范围之外。
+      const source = await wait(() => {
+        const view = editor();
+        const doc = view?.state.doc;
+        return doc?.lines >= 3 && doc.line(2).text === "public interface Same {" && view;
+      }, "Same.java loaded after restart");
+      const restoredLine = source.state.doc.lineAt(source.state.selection.main.head).number;
+      await stage(mode + " restored Same.java line=" + restoredLine);
+      await focusSameStart({ click, lines, press });
       const arrow = () => all('[data-code-gutter-line="3"] button.code-relation')[0];
       await wait(() => lines().some(el => el.textContent.trim() === "void middle();"), "source after restart");
       await button("设置");
