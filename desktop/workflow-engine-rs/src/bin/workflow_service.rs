@@ -747,9 +747,27 @@ impl Service {
         Ok(())
     }
     fn session_tools(&self, project: &str, session_id: &str, args: &Value) -> Result<Value, String> {
+        let exe = std::env::current_exe()
+            .map_err(|_| "SERVICE_EXECUTABLE_UNAVAILABLE")?
+            .to_string_lossy()
+            .into_owned();
+        match self.session_channel(project, session_id, args)? {
+            Some(channel) => serde_json::to_value(channel.offer(&exe)).map_err(|e| e.to_string()),
+            None => Ok(Value::Null),
+        }
+    }
+    /// 这个会话此刻该用哪个结果通道：有角色正等着结果的优先；否则是唯一一次没结束的
+    /// 运行（停着时把手上那一步的通道重新开出来）。同一个会话先后发起过几次运行时，
+    /// 停着的旧运行不影响正在执行的这次。
+    fn session_channel(
+        &self,
+        project: &str,
+        session_id: &str,
+        args: &Value,
+    ) -> Result<Option<Arc<aaw_workflow_core::result_channel::ResultChannel>>, String> {
         let journal = self.open()?;
         let logical_project = args["desktopProject"].as_str();
-        let mut match_run = None;
+        let mut matches_run = Vec::new();
         let mut candidates = Vec::new();
         for stored in journal.project_spellings(project)? {
             for (run, actor) in journal.session_actors(&stored, session_id)? {
@@ -766,19 +784,22 @@ impl Service {
             }
             let (_, workflow) = journal.load(&run, &project)?;
             if workflow.stage == Stage::Completed { continue; }
-            if match_run.is_some() { return Ok(Value::Null); }
-            match_run = Some((run, actor, project, workflow));
+            matches_run.push((run, actor, project, workflow));
         }
-        let Some((run, actor, project, workflow)) = match_run else { return Ok(Value::Null); };
-        let exe = std::env::current_exe()
-            .map_err(|_| "SERVICE_EXECUTABLE_UNAVAILABLE")?
-            .to_string_lossy()
-            .into_owned();
+        for (run, actor, ..) in &matches_run {
+            if self.is_active(run)?
+                && let Some(channel) = self.channels.get(run, actor).filter(|channel| channel.accepting())
+            {
+                return Ok(Some(channel));
+            }
+        }
+        if matches_run.len() != 1 { return Ok(None); }
+        let Some((run, actor, project, workflow)) = matches_run.pop() else { return Ok(None); };
         if let Some(channel) = self.channels.get(&run, &actor) {
-            return serde_json::to_value(channel.offer(&exe)).map_err(|e| e.to_string());
+            return Ok(Some(channel));
         }
         if self.is_active(&run)? {
-            return Ok(Value::Null);
+            return Ok(None);
         }
         // 停着的运行：这个角色手上正在做的 Agent 动作。
         let Some(action) = workflow
@@ -787,7 +808,7 @@ impl Service {
             .find(|a| a.actor == actor && a.input["__node"]["kind"] == "agent")
             .cloned()
         else {
-            return Ok(Value::Null);
+            return Ok(None);
         };
         let request = aaw_workflow_core::prompt::agent_request(&action)?;
         let schema = request.schema.clone();
@@ -811,7 +832,21 @@ impl Service {
             })),
         )?;
         channel.set_step(step)?;
-        serde_json::to_value(channel.offer(&exe)).map_err(|e| e.to_string())
+        Ok(Some(channel))
+    }
+    /// 会话里的 Agent 调用了工作流工具（ADR 042）：找到它的结果通道，在单独的线程里
+    /// 执行并应答。问题池和固定产物要等宿主从标准输入回话，占着读请求的线程会等死。
+    fn session_tool_call(&self, id: Value, args: Value) {
+        let channel = string(&args, "cwd")
+            .and_then(|cwd| Ok((cwd, string(&args, "sessionId")?)))
+            .and_then(|(cwd, session)| self.session_channel(cwd, session, &args));
+        std::thread::spawn(move || {
+            let result = channel.map(|channel| match channel {
+                Some(channel) => channel.call_tool(args["name"].as_str().unwrap_or(""), &args["arguments"]),
+                None => json!({"isError":true,"content":[{"type":"text","text":NO_ACTIVE_STEP}]}),
+            });
+            let _ = respond(&id, result);
+        });
     }
     fn snapshot(&self, id: &str, project: &str) -> Result<Value, String> {
         let db = self.open()?;
@@ -1182,11 +1217,24 @@ impl Service {
     }
 }
 
+/// 会话里没有正在执行的步骤时，工作流工具的统一答复。
+const NO_ACTIVE_STEP: &str = "当前没有活动的工作流动作。这组工具只在执行工作流步骤时使用";
+
+/// 应答一条请求。
+fn respond(id: &Value, result: Result<Value, String>) -> std::io::Result<()> {
+    let response = match result {
+        Ok(result) => json!({"type":"response","id":id,"result":result}),
+        Err(error) => json!({"type":"response","id":id,"error":error}),
+    };
+    let mut out = std::io::stdout().lock();
+    writeln!(out, "{response}")?;
+    out.flush()
+}
+
 fn main() -> Result<(), Box<dyn std::error::Error>> {
     let args: Vec<_> = std::env::args().collect();
     match args.get(1).map(String::as_str) {
         Some("--probe-authoring-mcp") => return aaw_workflow_core::authoring_mcp::serve(None).map_err(Into::into),
-        Some("--probe-result-mcp") => return aaw_workflow_core::result_channel::serve_mcp_inspection().map_err(|e| std::io::Error::other(e).into()),
         _ => {}
     }
     if args.get(1).map(String::as_str) == Some("--result-mcp") {
@@ -1326,21 +1374,17 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             continue;
         }
         let method = message["method"].as_str().unwrap_or("");
+        if method == "session-tool-call" {
+            service.session_tool_call(id.clone(), message["params"].clone());
+            continue;
+        }
         let result = if method == "shutdown" {
             service.shutdown();
             Ok(Value::Null)
         } else {
             service.dispatch(method, &message["params"])
         };
-        let response = match result {
-            Ok(result) => json!({"type":"response","id":id,"result":result}),
-            Err(error) => json!({"type":"response","id":id,"error":error}),
-        };
-        {
-            let mut out = std::io::stdout().lock();
-            writeln!(out, "{response}")?;
-            out.flush()?;
-        }
+        respond(id, result)?;
         if method == "shutdown" {
             return Ok(());
         }

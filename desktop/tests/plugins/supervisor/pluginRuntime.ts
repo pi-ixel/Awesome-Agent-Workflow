@@ -147,6 +147,7 @@ export async function withRuntime(
       };
       return Promise.resolve(() => {});
     },
+    onListed: () => Promise.resolve(() => {}),
     reply: (callId, text, isError) => {
       replies.get(callId)?.(text, isError);
       return Promise.resolve();
@@ -193,7 +194,6 @@ export async function withRuntime(
       vi.spyOn(sessions, "openPluginSession").mockImplementation((request) =>
         from.openPluginSession(request),
       );
-      vi.spyOn(sessions, "pluginSessionReady").mockResolvedValue();
       vi.spyOn(sessions, "readLiveSession").mockImplementation((target) =>
         from.readLiveSession!(target),
       );

@@ -701,7 +701,7 @@ it("keeps plugin names and dependency relations aligned with their production ow
         [
           "aaw-remote-project",
           "aaw-workflow-authoring",
-          "aaw-workflow-result",
+          ...(context.host.agentTools ? ["aaw-workflow-result"] : []),
           ...(context.host.browser.isAvailable() ? ["aaw-browser"] : []),
           ...(context.host.visualGuide ? ["aaw-visual"] : []),
         ].sort(),

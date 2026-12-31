@@ -101,7 +101,6 @@ export type ProjectOperations = Pick<ProjectWorkspace, "registerProject"> &
     | "openSession"
     | "registerSessionTools"
     | "openPluginSession"
-    | "pluginSessionReady"
     | "watchTurns"
     | "watchEvents"
     | "recoverSession"
@@ -411,7 +410,6 @@ export class DesktopProject {
           Promise.resolve(false),
         closePluginSession: (target) =>
           this.operations.closePluginSession?.(target) ?? Promise.resolve(),
-        pluginSessionReady: (target) => this.operations.pluginSessionReady(target),
         watchTurns: (target, listener) => this.operations.watchTurns(target, listener),
         watchEvents: (target, listener) => this.operations.watchEvents(target, listener),
         markSessionRead: ({ workspacePath, agentKey, sessionId }) => {

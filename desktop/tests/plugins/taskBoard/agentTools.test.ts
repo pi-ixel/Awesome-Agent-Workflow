@@ -26,6 +26,7 @@ function setup(
     ),
     unbind,
     listen: vi.fn(() => Promise.resolve(() => {})),
+    onListed: vi.fn(() => Promise.resolve(() => {})),
     reply: vi.fn(() => Promise.resolve()),
   };
   const tools = createAgentTools(board, host, ownsSession);

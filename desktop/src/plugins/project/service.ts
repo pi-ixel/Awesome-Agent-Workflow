@@ -398,11 +398,6 @@ export interface ProjectSessions extends Pick<
   /** 释放由插件打开的临时会话（取消进行中的轮次并归还连接池租约）。 */
   closePluginSession?(target: SessionTarget): Promise<void>;
   /**
-   * 插件在这个会话里发消息前等它就绪：打开时要换的工具正排在会话当前这一轮后面
-   * （会话正忙时不打断、不失败），换好才兑现；没有排队的事立即兑现。
-   */
-  pluginSessionReady(target: SessionTarget): Promise<void>;
-  /**
    * 按项目、Agent 和会话 ID 订阅轮次事件。会话还没打开也可以先订阅：
    * 之后不管被谁打开、断线重连、重新打开，开始与结束都会送到。返回的函数取消订阅。
    */

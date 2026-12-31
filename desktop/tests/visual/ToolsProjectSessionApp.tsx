@@ -303,7 +303,6 @@ function buildWorkbenchHarness() {
     lendForeground: () => () => {},
     placeForeground: () => {},
       openPluginSession: () => Promise.reject(new Error("unused")),
-      pluginSessionReady: () => Promise.resolve(),
       watchTurns: () => () => {},
       watchEvents: () => () => {},
       recoverSession: () => Promise.resolve(),

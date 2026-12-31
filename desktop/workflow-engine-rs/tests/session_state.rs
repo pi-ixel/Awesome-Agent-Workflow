@@ -148,11 +148,11 @@ fn call(offer: &ResultChannelOffer, body: Value, expect: &str) {
 }
 
 fn running(seq: u64, ended: Option<EndedTurn>) -> SessionState {
-    SessionState { seq, running: Some(seq), ended }
+    SessionState { seq, running: Some(seq), ended, ..Default::default() }
 }
 
 fn idle(seq: u64, turn: u64, outcome: TurnOutcome) -> SessionState {
-    SessionState { seq, running: None, ended: Some(EndedTurn { turn, outcome, error: None }) }
+    SessionState { seq, running: None, ended: Some(EndedTurn { turn, outcome, error: None }), ..Default::default() }
 }
 
 /// 跑一个只有一个 Agent 步骤的工作流，直到完成或脚本用完。
@@ -222,6 +222,15 @@ fn a_turn_that_stops_without_a_result_waits_for_the_reply_in_the_session() {
     assert_eq!(script.prompts.len(), 1, "用户在会话里回复，引擎不再发说明");
 }
 
+/// ADR 042：宿主确知 Agent 没读过工具清单，它就交不了结果：明确失败，不干等用户。
+#[test]
+fn a_finished_turn_of_an_agent_without_the_tools_fails_the_step() {
+    let blind = SessionState { tools_listed: Some(false), ..idle(11, 10, TurnOutcome::Completed) };
+    let error = std::panic::catch_unwind(|| run(vec![Step::Prompt(Ok(10)), Step::State(Ok(blind), false)])).err().unwrap();
+    let error = error.downcast_ref::<String>().unwrap();
+    assert!(error.contains("RESULT_CHANNEL_UNREACHABLE"), "{error}");
+}
+
 #[test]
 fn an_interrupted_or_failed_turn_is_recorded_as_such_and_does_not_fail_the_step() {
     let (stage, script) = run(vec![
@@ -258,7 +267,7 @@ fn a_host_reset_while_the_agent_works_asks_it_to_carry_on_instead_of_resending_t
         Step::State(Ok(running(10, None)), false),
         Step::State(Err(HOST_RESET), false),
         // 新页面接回会话：那一轮随旧页面断了，会话空着、不知道它怎么结束的。
-        Step::State(Ok(SessionState { seq: 1_999, running: None, ended: None }), false),
+        Step::State(Ok(SessionState { seq: 1_999, ..Default::default() }), false),
         Step::Prompt(Ok(2_000)),
         Step::State(Ok(idle(2_001, 2_000, TurnOutcome::Completed)), true),
     ]);

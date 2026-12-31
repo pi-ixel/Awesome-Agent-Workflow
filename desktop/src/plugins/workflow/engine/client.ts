@@ -113,11 +113,20 @@ export class WorkflowClient {
     finally { this.pendingStarts--; }
   }
 
-  private async sendRequest<T>(method: string, params: Record<string, unknown>): Promise<T> {
+  /** 会话里的 Agent 调用了工作流工具（ADR 042）。固定网页内容等较慢，等得比普通请求久。 */
+  callSessionTool(params: Record<string, unknown>): Promise<unknown> {
+    return this.sendRequest("session-tool-call", params, 45_000);
+  }
+  /** 引擎服务是否已在运行（只问，不启动）。 */
+  isServiceRunning(): Promise<boolean> {
+    return this.platform.invoke<boolean>("workflow_service_running", {});
+  }
+
+  private async sendRequest<T>(method: string, params: Record<string, unknown>, timeoutMs = 30_000): Promise<T> {
     const { generation } = await this.connect();
     const id = ++this.serial;
     const response = new Promise<T>((resolve, reject) => {
-      const timer = setTimeout(() => { this.pending.delete(id); reject(new Error("工作流服务请求超时")); }, 30_000);
+      const timer = setTimeout(() => { this.pending.delete(id); reject(new Error("工作流服务请求超时")); }, timeoutMs);
       this.pending.set(id, { resolve: (value) => resolve(value as T), reject, timer });
     });
     try { await this.platform.invoke("workflow_service_write", { generation, message: { id, method, params } }); }

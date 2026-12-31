@@ -881,7 +881,6 @@ export function createWorkRunner(deps: RunnerDeps) {
           ),
         );
       await whenIdle(session);
-      await sessions.pluginSessionReady(session);
       const latest = matters.get(matterId);
       const ready = workOf(matterId, workId);
       if (!latest || !isOpen(latest) || ready?.status !== "running") return;
@@ -1042,7 +1041,6 @@ export function createWorkRunner(deps: RunnerDeps) {
         await link(matter.id, work.id, session);
       }
       await whenIdle(session);
-      await sessions.pluginSessionReady(session);
       const latest = matters.get(matter.id) ?? matter;
       // 刚审过设计的，步骤以现在的为准。
       const current = workOf(matter.id, work.id) ?? work;

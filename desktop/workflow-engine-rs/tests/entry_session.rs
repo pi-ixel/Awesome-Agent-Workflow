@@ -72,7 +72,7 @@ impl NodeSession for Session {
     }
     /// 说明那一轮正常结束、交了结果。
     fn wait_state(&mut self, _after: u64, _cancel: Arc<AtomicBool>) -> Result<SessionState, String> {
-        Ok(SessionState { seq: 2, running: None, ended: Some(EndedTurn { turn: 1, outcome: TurnOutcome::Completed, error: None }) })
+        Ok(SessionState { seq: 2, running: None, ended: Some(EndedTurn { turn: 1, outcome: TurnOutcome::Completed, error: None }), ..Default::default() })
     }
 }
 

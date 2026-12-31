@@ -8,19 +8,11 @@ import type { AcpSessionEvent } from "../../../src/plugins/acpRuntime/events.ts"
 import type { PluginSessionOptions, SessionTarget, SessionTurnEvent } from "../../../src/plugins/project/service.ts";
 import type { MessageDisplay } from "../../../src/shared/messageDisplay.ts";
 import type { WorkflowEvent } from "../../../src/plugins/workflow/engine/protocol.ts";
-import { attachNodeSessionHost, type NodeSessionPort, type SessionStateWire } from "../../../src/plugins/workflow/sessionHost/nodeSessionHost.ts";
-
-const offer = {
-  name: "aaw-workflow-result",
-  stdio: { command: "C:/aaw/workflow_service.exe", args: ["--result-mcp", "127.0.0.1:50123"], env: [{ name: "AAW_RESULT_TOKEN", value: "secret" }] },
-  http: { url: "http://127.0.0.1:50123/mcp", headers: [{ name: "Authorization", value: "Bearer secret" }] },
-};
-const stdioElement = { name: "aaw-workflow-result", command: "C:/aaw/workflow_service.exe", args: ["--result-mcp", "127.0.0.1:50123"], env: [{ name: "AAW_RESULT_TOKEN", value: "secret" }] };
-const httpElement = { type: "http", name: "aaw-workflow-result", url: "http://127.0.0.1:50123/mcp", headers: [{ name: "Authorization", value: "Bearer secret" }] };
+import { attachNodeSessionHost, type NodeHostDeps, type NodeSessionPort, type SessionStateWire } from "../../../src/plugins/workflow/sessionHost/nodeSessionHost.ts";
 
 const action = (site = "ask#1", ordinal = 1, input: unknown = { __node: { actor: "需求确认" } }) => ({ site, ordinal, actor: "ask#1", input });
 const requirement = (overrides: Record<string, unknown> = {}) => ({
-  action: action(), cwd: "D:/project", command: ["agent"], profile: null, mcp_servers: [], result_channel: offer, resume_session_id: null, ...overrides,
+  action: action(), cwd: "D:/project", command: ["agent"], profile: null, mcp_servers: [], resume_session_id: null, ...overrides,
 });
 
 /** 模拟应用的会话能力：可以手动开始、结束一轮。 */
@@ -44,7 +36,6 @@ function fakeSessions() {
       opened.push(options);
       return Promise.resolve({ workspacePath: options.workspacePath, agentKey: "key", sessionId: options.resumeSessionId ?? "s-1" });
     },
-    ready: () => Promise.resolve(),
     send: (_target, message) => {
       if (running) return false;
       sent.push(message);
@@ -68,7 +59,7 @@ function fakeSessions() {
   return { port, opened, sent, cancelled, start, end, emitEvent: (event: AcpSessionEvent) => eventWatchers.forEach((w) => w(event)) };
 }
 
-function harness(registered?: ReadonlySet<string>) {
+function harness(registered?: ReadonlySet<string>, tools?: NodeHostDeps["tools"]) {
   const sessions = fakeSessions();
   const observers = new Set<(event: WorkflowEvent) => void>();
   const responses: { id: number; response: Record<string, unknown> }[] = [];
@@ -90,6 +81,7 @@ function harness(registered?: ReadonlySet<string>) {
       },
     },
     sessions: sessions.port,
+    ...(tools ? { tools } : {}),
     ...(registered ? { registered: { sessions: () => [...registered].map((sessionId) => ({
       runId: "run-1", target: { workspacePath: "D:/project", agentKey: "key", sessionId },
     })), subscribe: () => () => {} } } : {}),
@@ -124,40 +116,48 @@ afterEach(() => {
 });
 
 describe("打开节点会话", () => {
-  it("打开普通会话：标题是角色名，带上调用方工具和交结果工具（按 Agent 能力选 stdio / HTTP）", async () => {
+  it("打开普通会话：标题是角色名，用这一步要的模型；工具不在这里装，会话新建时就有（ADR 042）", async () => {
     const h = (current = harness());
-    const caller = { name: "local", command: "tool.exe", args: [], env: [] };
-    const id = h.send({ kind: "spawn_node_session", requirement: requirement({ mcp_servers: [caller, { bogus: true }], model: "fast" }) });
+    const id = h.send({ kind: "spawn_node_session", requirement: requirement({ model: "fast" }) });
     expect(await h.responseOf(id)).toEqual({ result: { sessionId: "s-1" } });
-    const options = h.opened[0]!;
-    expect(options).toMatchObject({ workspacePath: "D:/project", title: "需求确认", model: "fast" });
-    expect(options.resumeSessionId).toBeUndefined();
-    expect(options.tools!(null)).toEqual([caller, stdioElement]);
-    expect(options.tools!({ agentCapabilities: { mcpCapabilities: { http: true } } } as never)).toEqual([caller, httpElement]);
+    expect(h.opened).toEqual([{ workspacePath: "D:/project", title: "需求确认", model: "fast" }]);
     expect(h.projected[0]).toMatchObject({ type: "acp-session-created", runId: "run-1", sessionId: "s-1", persona: "需求确认" });
   });
 
-  it("恢复会话按原 id 打开；结果通道提供不全时如实失败、不打开会话", async () => {
+  it("恢复会话按原 id 打开", async () => {
     const h = (current = harness());
     const resumed = h.send({ kind: "spawn_node_session", requirement: requirement({ resume_session_id: "s-9" }) });
     expect(await h.responseOf(resumed)).toEqual({ result: { sessionId: "s-9" } });
     expect(h.opened[0]?.resumeSessionId).toBe("s-9");
-    const invalid = h.send({ kind: "spawn_node_session", requirement: requirement({ result_channel: { name: "x" } }) });
-    expect(await h.responseOf(invalid)).toEqual({ code: "RESULT_CHANNEL_OFFER_INVALID" });
-    expect(h.opened).toHaveLength(1);
+  });
+
+  it("会话没带工作流工具：当场说清楚怎么办，不发任务说明", async () => {
+    const h = (current = harness(undefined, { isEquipped: () => false, hasListed: () => false }));
+    const { code } = await h.responseOf(h.send({ kind: "spawn_node_session", requirement: requirement() }));
+    expect(code).toContain("请新建会话后再发起");
+    expect(h.reports).toHaveLength(0);
+    expect(h.sent).toHaveLength(0);
+  });
+
+  it("状态里如实带上 Agent 读没读过工具清单", async () => {
+    let listed = false;
+    const h = (current = harness(undefined, { isEquipped: () => true, hasListed: () => listed }));
+    await h.responseOf(h.send({ kind: "spawn_node_session", requirement: requirement() }));
+    expect(h.lastReport().tools_listed).toBe(false);
+    h.start();
+    listed = true;
+    h.end();
+    expect(h.lastReport().tools_listed).toBe(true);
   });
 });
 
 describe("在会话里发起的运行（ADR 039）", () => {
-  it("发起的会话接不上时第一步改开新会话；原有角色的会话接不上照常失败", async () => {
+  it("发起的会话接不上就如实失败，不另开会话", async () => {
     const h = (current = harness());
-    const open = h.port.open.bind(h.port);
-    h.port.open = (options) => (options.resumeSessionId === "user-session" ? Promise.reject(new Error("Agent 不接受重新载入")) : open(options));
+    h.port.open = () => Promise.reject(new Error("会话打不开"));
     const entry = h.send({ kind: "spawn_node_session", requirement: requirement({ resume_session_id: "user-session", entry_session: true }) });
-    expect(await h.responseOf(entry)).toEqual({ result: { sessionId: "s-1" } });
-    expect(h.opened.map((options) => options.resumeSessionId)).toEqual([undefined]);
-    const actor = h.send({ kind: "spawn_node_session", requirement: requirement({ resume_session_id: "user-session" }) });
-    expect(Object.keys(await h.responseOf(actor))).toContain("code");
+    expect(await h.responseOf(entry)).toEqual({ code: "会话打不开" });
+    expect(h.opened).toHaveLength(0);
   });
 
   it("任务说明进到会话时告诉发起方：它可以收起「正在启动工作流」", async () => {

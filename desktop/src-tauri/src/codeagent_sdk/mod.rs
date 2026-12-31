@@ -695,6 +695,14 @@ impl Drop for StreamGuard {
     }
 }
 
+/// 经应用共用端点（agent_tools.rs）给会话的内置工具。新增一组时要加在这里，
+/// 否则 SDK 模式的会话打不开。
+fn shared_tools(name: &str) -> Option<&'static str> {
+    ["aaw-task-board", "aaw-supervisor", "aaw-workflow-result"]
+        .into_iter()
+        .find(|known| *known == name)
+}
+
 // 不使用前端提供的地址建立连接。每种工具必须先在本机宿主登记，且只复制核验过的凭据。
 async fn validated_builtin(
     app: &tauri::AppHandle,
@@ -709,20 +717,23 @@ async fn validated_builtin(
     if server["type"] != "http" || header["name"] != "Authorization" {
         return Err(denied());
     }
-    let (name, url) = match server["name"].as_str().ok_or_else(denied)? {
-        "aaw-visual" => ("aaw-visual", app.state::<crate::visual_guide::VisualGuideHost>()
-            .registered_url(token).await),
-        name @ ("aaw-task-board" | "aaw-supervisor") => (
-            if name == "aaw-supervisor" { "aaw-supervisor" } else { "aaw-task-board" },
-            app.state::<crate::agent_tools::AgentToolsHost>().registered_url(token).await),
-        name => {
-            let id = name.strip_prefix("aaw-browser-").ok_or_else(denied)?;
-            let browser = app.state::<crate::browser::host::BrowserHost>();
-            let registry = lock(&browser.mcp);
-            let url = registry.endpoints.get(id).filter(|e| {
-                !e.revoked && scope.allows_endpoint(e.session_id.as_deref()) && e.token == token
-            }).map(|e| e.url.clone());
-            ("browser", url)
+    let name = server["name"].as_str().ok_or_else(denied)?;
+    let (name, url) = if let Some(name) = shared_tools(name) {
+        let host = app.state::<crate::agent_tools::AgentToolsHost>();
+        (name, host.registered_url(token).await)
+    } else {
+        match name {
+            "aaw-visual" => ("aaw-visual", app.state::<crate::visual_guide::VisualGuideHost>()
+                .registered_url(token).await),
+            name => {
+                let id = name.strip_prefix("aaw-browser-").ok_or_else(denied)?;
+                let browser = app.state::<crate::browser::host::BrowserHost>();
+                let registry = lock(&browser.mcp);
+                let url = registry.endpoints.get(id).filter(|e| {
+                    !e.revoked && scope.allows_endpoint(e.session_id.as_deref()) && e.token == token
+                }).map(|e| e.url.clone());
+                ("browser", url)
+            }
         }
     };
     let url = url.filter(|u| server["url"] == *u).ok_or_else(denied)?;

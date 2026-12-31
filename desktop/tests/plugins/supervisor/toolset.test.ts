@@ -55,6 +55,7 @@ async function setup() {
         receive = listener;
         return Promise.resolve(() => {});
       },
+      onListed: () => Promise.resolve(() => {}),
       reply: (callId, text, isError) => {
         replies.push([callId, text, isError]);
         return Promise.resolve();

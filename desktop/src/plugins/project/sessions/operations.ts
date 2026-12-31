@@ -55,7 +55,6 @@ export function projectOperationsFrom(
     registerSessionTools: coordinator.registerSessionTools,
     openPluginSession: coordinator.openPluginSessionRuntime,
     closePluginSession: coordinator.closePluginSessionRuntime,
-    pluginSessionReady: coordinator.pluginSessionReady,
     watchTurns: coordinator.watchSessionTurns,
     watchEvents: coordinator.watchSessionEvents,
     closeProject: coordinator.closeProjectRuntime,

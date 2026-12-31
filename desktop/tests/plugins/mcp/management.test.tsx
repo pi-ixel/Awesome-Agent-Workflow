@@ -1232,7 +1232,15 @@ it("五项内置 MCP 无 ACP 会话也可以检测，浏览器检测不修改控
       },
     ],
     ["工作流编写", { type: "stdio", service: "workflow-authoring" }],
-    ["工作流结果提交", { type: "stdio", service: "workflow-result" }],
+    [
+      "工作流执行",
+      {
+        type: "http",
+        name: "aaw-workflow-result",
+        url: "http://127.0.0.1:4567/agent-tools",
+        headers: [],
+      },
+    ],
   ];
   const builtins: BuiltinMcp[] = [
     browserMcpContribution(browser, undefined),

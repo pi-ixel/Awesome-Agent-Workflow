@@ -641,6 +641,7 @@ mod tests {
             seq: 42,
             running: None,
             ended: Some(crate::session_host::EndedTurn { turn: 41, outcome: crate::session_host::TurnOutcome::Cancelled, error: None }),
+            ..Default::default()
         };
         let scope = crate::session_board::session_scope;
         board.report(&scope("run-b", "host-s2"), SessionState { seq: 100, ..ended.clone() });

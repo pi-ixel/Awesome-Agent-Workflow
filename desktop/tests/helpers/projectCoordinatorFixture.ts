@@ -84,7 +84,6 @@ export const {
   openPluginSessionRuntime,
   closePluginSessionRuntime,
   watchSessionTurns,
-  pluginSessionReady,
   watchSessionEvents,
   projectFactory,
   dispose,

@@ -96,7 +96,8 @@ realEngineTest.each([true, false])("real engine reconnects through the selected 
         onPermissionRequest: () => Promise.resolve({ outcome: "cancelled" }),
       } as never);
       await session.initialize();
-      const mcpServers = options.tools?.(session.agentInfo) ?? [];
+      // 工作流工具由会话层在新建、重连会话时带上（ADR 042），不经宿主。
+      const mcpServers: never[] = [];
       if (options.resumeSessionId) {
         if (session.agentInfo?.agentCapabilities.loadSession !== true) {
           await protocol.release(session);
@@ -109,7 +110,6 @@ realEngineTest.each([true, false])("real engine reconnects through the selected 
       appSessions.set(session.sessionId!, session);
       return { workspacePath: options.workspacePath, agentKey: key, sessionId: session.sessionId };
     },
-    ready: () => Promise.resolve(),
     send: (target, message) => {
       void appSessions.get(target.sessionId!)?.prompt(message.text).catch(() => undefined);
       return true;
@@ -170,7 +170,6 @@ realEngineTest.each([true, false])("real engine reconnects through the selected 
     if (supportsLoad) {
       for (const load of loads) {
         expect(load.params?.sessionId).toBe("same-session");
-        expect(load.params?.mcpServers).toEqual(expect.arrayContaining([expect.objectContaining({ name: "aaw-workflow-result" })]));
       }
     }
     expect(selected).toBe("agent-a");

@@ -49,8 +49,9 @@ export interface PluginSessionOptions {
   /** 新建时使用的模型；Agent 没有这个模型时打开失败。 */
   readonly model?: string;
   /**
-   * 这次打开额外装的 MCP 工具（按 Agent 握手声明的能力给）。之后重新打开或
-   * 重连时用 registerSessionTools 登记的提供方给。
+   * 新建会话时额外装的 MCP 工具（按 Agent 握手声明的能力给）。之后重新打开或
+   * 重连时用 registerSessionTools 登记的提供方给。已经开着的会话不会再换工具：
+   * 有的 Agent 重新载入时不理会新清单，要用的工具得在新建时就带上。
    */
   readonly tools?: (agent: SessionPort["agentInfo"]) => readonly McpServer[];
   /**

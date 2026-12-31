@@ -14,8 +14,8 @@
  * 报告跟着会话的登记走，不跟着运行有没有在执行：会话只要挂在没结束的运行上
  * （`registered`），它的每一轮都报——运行停着时你在会话里回复了，引擎也知道。
  *
- * - spawn_node_session：打开（或恢复）会话，装上交结果工具和需求单里的工具，
- *   报一份当前状态；
+ * - spawn_node_session：打开（或恢复）会话，确认它带着工作流工具（ADR 042，
+ *   会话新建时就有），报一份当前状态；
  * - prompt_turn：发出任务说明，这一轮开始就应答它的轮次编号；
  * - cancel_waiting：运行停止。停下这次运行会话里进行中的一轮、不再报告；会话
  *   留着，仍是用户可以继续对话的普通会话。引擎进程退出时它在执行的运行都停了，
@@ -35,19 +35,11 @@ import type {
   WorkflowActionWire,
   WorkflowEvent,
 } from "../engine/protocol.ts";
-import {
-  agentSupportsHttpMcp,
-  asResultChannelOffer,
-  resultChannelServer,
-  standardMcpServers,
-} from "./resultChannel.ts";
 import { TrackerRelay, type TrackerTransport } from "./trackerRelay.ts";
 
 /** 宿主用到的会话能力（生产由 project.sessions / project.conversation 提供）。 */
 export interface NodeSessionPort {
   open(options: PluginSessionOptions): Promise<SessionTarget>;
-  /** 会话就绪：打开时排队换的工具换好了（会话正忙时排在这一轮之后）。 */
-  ready(target: SessionTarget): Promise<void>;
   /** 以插件身份发一条消息；Agent 正忙等原因发不出时返回 false。 */
   send(target: SessionTarget, message: { readonly text: string; readonly display: MessageDisplay }): boolean;
   cancel(target: SessionTarget): void;
@@ -63,6 +55,8 @@ export interface SessionStateWire {
   readonly running: number | null;
   /** 最近结束的一轮；这个页面里还没见过时为 null。 */
   readonly ended: { readonly turn: number; readonly outcome: "completed" | "cancelled" | "failed"; readonly error: string | null } | null;
+  /** Agent 读没读过工作流工具的清单：没读过就交不了结果，引擎据此明确报错，不干等。 */
+  readonly tools_listed?: boolean;
 }
 
 export interface NodeHostDeps {
@@ -73,6 +67,11 @@ export interface NodeHostDeps {
     reportSession(sessionId: string, state: SessionStateWire, runId: string): Promise<void>;
   };
   readonly sessions: NodeSessionPort;
+  /** 会话自带的工作流工具（sessionTools.ts）。 */
+  readonly tools?: {
+    isEquipped(target: SessionTarget): boolean;
+    hasListed(target: SessionTarget): boolean;
+  };
   /** 登记在没结束的运行上的会话（来自引擎的会话关联）：一直听、一直报。 */
   readonly registered?: {
     sessions(): readonly NodeRegistration[];
@@ -100,6 +99,7 @@ interface NodeSession extends NodeRegistration {
   readonly stop: () => void;
 }
 
+const NO_TOOLS = "这个会话没有工作流工具，请新建会话后再发起。工作流需要支持 HTTP MCP 的 Agent";
 const FOLD_LABEL = "工作流给 Agent 的说明";
 
 export function attachNodeSessionHost(deps: NodeHostDeps): () => void {
@@ -113,7 +113,9 @@ export function attachNodeSessionHost(deps: NodeHostDeps): () => void {
   const nodeKey = (runId: string, sessionId: string) => JSON.stringify([runId, sessionId]);
 
   /** 报一份完整的会话状态；报丢了下一份会对齐，失败只记日志。 */
-  const report = (runId: string, sessionId: string, state: SessionStateWire): void => {
+  const report = (runId: string, target: NodeRegistration["target"], current: SessionStateWire): void => {
+    const { sessionId } = target;
+    const state = deps.tools ? { ...current, tools_listed: deps.tools.hasListed(target) } : current;
     states.set(nodeKey(runId, sessionId), state);
     void deps.workflow.reportSession(sessionId, state, runId).catch((error: unknown) =>
       logger.warn("会话状态报告失败", { sessionId, reason: error instanceof Error ? error.message : String(error) }),
@@ -135,18 +137,19 @@ export function attachNodeSessionHost(deps: NodeHostDeps): () => void {
     });
 
   /** 会话开始或结束一轮：报给引擎（ADR 040）。不管这次运行在不在执行。 */
-  const onTurn = (runId: string, sessionId: string, event: SessionTurnEvent) => {
+  const onTurn = (runId: string, target: NodeRegistration["target"], event: SessionTurnEvent) => {
+    const { sessionId } = target;
     const key = nodeKey(runId, sessionId);
     const previous = states.get(key);
     if (event.type === "started") {
       const turn = nextSeq();
-      report(runId, sessionId, { seq: turn, running: turn, ended: previous?.ended ?? null });
+      report(runId, target, { seq: turn, running: turn, ended: previous?.ended ?? null });
       sessions.get(key)?.started?.(turn);
       return;
     }
     // 开始的事件没赶上（这一轮一开始就结束了）：结束也说明开始过，给它补一个编号。
     const turn = previous?.running ?? nextSeq();
-    report(runId, sessionId, { seq: nextSeq(), running: null, ended: { turn, outcome: event.outcome, error: event.error } });
+    report(runId, target, { seq: nextSeq(), running: null, ended: { turn, outcome: event.outcome, error: event.error } });
   };
 
   /** 正在听的会话：登记过的，加上这个页面里接上的。 */
@@ -156,7 +159,7 @@ export function attachNodeSessionHost(deps: NodeHostDeps): () => void {
       [nodeKey(entry.runId, entry.target.sessionId), entry]));
     for (const [key, session] of sessions) keep.set(key, session);
     for (const [key, { runId, target }] of keep) {
-      if (!watched.has(key)) watched.set(key, deps.sessions.watchTurns(target, (event) => onTurn(runId, target.sessionId, event)));
+      if (!watched.has(key)) watched.set(key, deps.sessions.watchTurns(target, (event) => onTurn(runId, target, event)));
     }
     for (const [key, stop] of watched) {
       if (keep.has(key)) continue;
@@ -186,37 +189,18 @@ export function attachNodeSessionHost(deps: NodeHostDeps): () => void {
   async function spawn(runId: string, requirement: SpawnRequirementWire): Promise<unknown> {
     if (!requirement || typeof requirement.cwd !== "string" || requirement.cwd === "") throw new Error("ACP_PROCESS_CONFIGURATION_INVALID");
     if (requirement.question_tracker) await ensureTracker(runId, requirement.question_tracker);
-    const offer = requirement.result_channel == null ? null : asResultChannelOffer(requirement.result_channel);
-    if (requirement.result_channel != null && offer === null) throw new Error("RESULT_CHANNEL_OFFER_INVALID");
-    const callerTools = standardMcpServers(requirement.mcp_servers);
     const persona = personaOf(requirement.action);
-    const tools = (agent: Parameters<NonNullable<Parameters<NodeSessionPort["open"]>[0]["tools"]>>[0]) =>
-      [...callerTools, ...(offer ? [resultChannelServer(offer, agentSupportsHttpMcp(agent))] : [])];
-    const open = (resumeSessionId: string | undefined) => deps.sessions.open({
+    const resume = requirement.resume_session_id ?? undefined;
+    const target = await deps.sessions.open({
       workspacePath: requirement.desktop_owner?.project ?? requirement.cwd,
       ...(requirement.desktop_owner ? { agentId: requirement.desktop_owner.agentId, cwd: requirement.cwd } : {}),
       title: persona,
-      ...(resumeSessionId ? { resumeSessionId } : {}),
+      ...(resume ? { resumeSessionId: resume } : {}),
       ...(requirement.model ? { model: requirement.model } : {}),
-      tools,
     });
-    let resume = requirement.resume_session_id ?? undefined;
-    let target: Awaited<ReturnType<typeof open>>;
-    try {
-      target = await open(resume);
-    } catch (error) {
-      // 发起运行的会话接不上（ADR 039 兜底，例如 Agent 不接受同一连接上重新载入）：
-      // 第一步改开新会话执行，当前会话不受影响。宿主换代后的续跑不走这里。
-      if (!requirement.entry_session || !resume) throw error;
-      logger.warn("发起运行的会话接不上，第一步改开新会话", {
-        sessionId: resume,
-        reason: error instanceof Error ? error.message : String(error),
-      });
-      resume = undefined;
-      target = await open(undefined);
-    }
     const sessionId = target.sessionId;
     if (!sessionId) throw new Error("ACP_SESSION_ID_MISSING");
+    if (deps.tools && !deps.tools.isEquipped(target)) throw new Error(NO_TOOLS);
     const key = nodeKey(runId, sessionId);
     sessions.get(key)?.stop();
     const fixed = { ...target, sessionId };
@@ -234,7 +218,7 @@ export function attachNodeSessionHost(deps: NodeHostDeps): () => void {
     // 接上会话就报一份当前状态：在跑就带上这一轮（编号此刻才有），上一轮这个页面见过才有。
     const known = states.get(key);
     const running = deps.sessions.isRunning(fixed) ? known?.running ?? nextSeq() : null;
-    report(runId, sessionId, { seq: nextSeq(), running, ended: known?.ended ?? null });
+    report(runId, fixed, { seq: nextSeq(), running, ended: known?.ended ?? null });
     deps.onEvent?.({ type: resume ? "acp-session-restored" : "acp-session-created", runId, actor: `${requirement.action.actor}@1`, sessionId, persona });
     logger.info("工作流节点会话已打开", { sessionId, restored: resume !== undefined, site: `${requirement.action.site}#${requirement.action.ordinal}` });
     return { sessionId };
@@ -251,7 +235,6 @@ export function attachNodeSessionHost(deps: NodeHostDeps): () => void {
     const message = pluginMessage({ source: "workflow", foldLabel: FOLD_LABEL, folded: prompt, ...(requirement ? { visible: requirement } : {}) });
     for (let attempt = 0; ; attempt++) {
       if (deps.sessions.isRunning(session.target)) await nextEnd(session);
-      await deps.sessions.ready(session.target);
       const started = new Promise<number>((resolve) => {
         session.started = resolve;
       });

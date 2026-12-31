@@ -138,6 +138,21 @@ impl Service {
         assert!(response.get("error").is_none(), "{method}: {response}");
         response["result"].clone()
     }
+    /// 一次发出多条请求再收应答：Agent 并行调用工具时就是这样。
+    fn requests(&mut self, calls: Vec<(&str, Value)>) -> Vec<Value> {
+        let first = self.next_id + 1;
+        for (method, params) in &calls {
+            self.next_id += 1;
+            writeln!(self.input, "{}", json!({"id":self.next_id,"method":method,"params":params})).unwrap();
+        }
+        let mut answers = std::collections::BTreeMap::new();
+        while answers.len() < calls.len() {
+            let response = next(&self.rx, |v| v["id"].as_u64().is_some_and(|id| id >= first as u64));
+            assert!(response.get("error").is_none(), "{response}");
+            answers.insert(response["id"].as_u64(), response["result"].clone());
+        }
+        answers.into_values().collect()
+    }
     fn until(&self, until: impl Fn(&Value) -> bool) -> Value {
         next(&self.rx, until)
     }
@@ -191,6 +206,38 @@ fn a_result_submitted_while_the_run_is_stopped_is_kept_and_adopted_on_continue()
 }
 
 #[test]
+#[ignore = "requires Python; tools carried by the session itself reach the running step, including the question pool"]
+fn session_tool_calls_reach_the_running_step() {
+    let dir = std::env::temp_dir().join(format!("aaw-tool-call-{}", uuid::Uuid::new_v4()));
+    std::fs::create_dir(&dir).unwrap();
+    let cwd = dir.to_str().unwrap().to_owned();
+    let command = json!(["python", support::fake_agent().to_str().unwrap()]);
+    let mut service = Service::start(&dir, &[("AAW_FAKE_WAIT_FOR_USER", "1")]);
+    let host = service.child.host.clone();
+    let start = json!({"input":{"cwd":cwd,"requirement":"ask","command":command,"mcpServers":[],"definition":waiting_flow()}});
+    service.request("start-flow", start);
+    service.until(|v| v["event"]["event"]["type"] == "turn-ended" && v["event"]["event"]["awaiting"] == true);
+    let (session, _) = host.messages().wait_for(Duration::from_secs(5), |t| t.contains("选择 A 还是 B")).unwrap();
+    let call = |name: &str, arguments: Value| json!({"cwd":cwd,"sessionId":session,"name":name,"arguments":arguments});
+    let brief = service.request("session-tool-call", call("get_workflow_step", json!({})));
+    assert!(brief.get("isError").is_none(), "{brief}");
+    // 问题池要等宿主从标准输入回话：引擎一边等，一边还得接着读输入。
+    let pool = service.request("session-tool-call", call("aaw_pool_get_status", json!({})));
+    assert!(pool["content"].is_array() && pool["isError"] != true, "{pool}");
+    // Agent 会一次并行调好几个工具：前一个还在等宿主时，后面的照常应答，互不等死。
+    let names = ["aaw_pool_get_status", "get_workflow_step", "aaw_pool_get_status", "list_workflow_results"];
+    let answers = service.requests(names.iter().map(|name| ("session-tool-call", call(name, json!({})))).collect());
+    for (name, answer) in names.iter().zip(answers) {
+        assert!(answer["content"].is_array() && answer["isError"] != true, "{name}: {answer}");
+    }
+    let wrong = service.request("session-tool-call", call("submit_workflow_result", json!({"result":"做完了"})));
+    assert_eq!(wrong["isError"], true, "{wrong}");
+    assert!(wrong["content"][0]["text"].as_str().unwrap().contains("应为对象"), "{wrong}");
+    service.shutdown();
+    let _ = std::fs::remove_dir_all(dir);
+}
+
+#[test]
 #[ignore = "requires Python; after the engine restarts, reopening a stopped node session still offers a working result tool"]
 fn reopening_a_stopped_node_session_after_a_restart_still_takes_results() {
     let dir = std::env::temp_dir().join(format!("aaw-restart-tools-{}", uuid::Uuid::new_v4()));
@@ -220,6 +267,11 @@ fn reopening_a_stopped_node_session_after_a_restart_still_takes_results() {
     service.until(|v| v["event"]["event"]["status"] == "result_submitted");
     let snapshot = service.request("snapshot", json!({"cwd":cwd,"runId":run}));
     assert_eq!(snapshot["nodes"][0]["candidates"][0]["state"], "submitted");
+    // Desktop 的会话自带工具，调用按会话转来（ADR 042）：到的是同一个通道。
+    let again = service.request("session-tool-call", json!({"cwd":cwd,"sessionId":session,"name":"submit_workflow_result","arguments":{"result":{"evidence":"x"}}}));
+    assert!(again["content"][0]["text"].as_str().unwrap().contains("已经提交"), "{again}");
+    let stranger = service.request("session-tool-call", json!({"cwd":cwd,"sessionId":"someone-else","name":"submit_workflow_result","arguments":{"result":{}}}));
+    assert_eq!(stranger["isError"], true, "{stranger}");
     // 同一次运行再要，给的是同一个通道（地址不变）。
     let again = service.request("session-tools", json!({"cwd":cwd,"sessionId":session}));
     assert_eq!(serde_json::to_value(&offer).unwrap(), again);
