@@ -1,10 +1,12 @@
-/** 定时任务工具：替用户记下到点要做的事。和人在界面上建的是同一份，删除只能由人来。 */
+/** 定时任务工具：替用户记下到点要做的事，到点由记的那个来做。和人在界面上建的是同一份。 */
 import type {
   ScheduledTask,
   ScheduledTasksService,
   TaskSchedule,
   TaskTrigger,
 } from "../../scheduledTasks/service.ts";
+import { executorOf } from "../schedules/executor.ts";
+import type { Caller } from "./caller.ts";
 
 const text = (value: unknown) =>
   typeof value === "string" ? value.trim() : "";
@@ -80,21 +82,22 @@ export function createScheduleTools(deps: {
     ScheduledTasksService,
     "store" | "save" | "change" | "scheduleText" | "nextAt"
   >;
-  readonly executor: string;
+  /** 新记下一个：对话里看得到，也能撤回。 */
+  readonly onAdded?: (task: ScheduledTask, caller: Caller) => Promise<void>;
 }) {
   const { scheduledTasks } = deps;
-  const tasks = () =>
+  const tasksOf = (executor: string) =>
     scheduledTasks.store
       .getState()
-      .tasks.filter((task) => task.executor === deps.executor && !task.deleted);
+      .tasks.filter((task) => task.executor === executor && !task.deleted);
   const nextText = (task: ScheduledTask) => {
     const next = scheduledTasks.nextAt(task);
     return next === null ? "不再触发" : `下次 ${clock(next)}`;
   };
 
-  function list(): string {
+  function list(executor: string): string {
     const { runs } = scheduledTasks.store.getState();
-    const all = tasks();
+    const all = tasksOf(executor);
     if (!all.length) return "还没有定时任务。";
     return all
       .map((task) => {
@@ -114,9 +117,13 @@ export function createScheduleTools(deps: {
 
   async function save(
     args: Readonly<Record<string, unknown>>,
+    executor: string,
+    caller: Caller,
   ): Promise<string> {
     const id = text(args.id);
-    const current = id ? tasks().find((task) => task.id === id) : undefined;
+    const current = id
+      ? tasksOf(executor).find((task) => task.id === id)
+      : undefined;
     if (id && !current) throw new Error(`没有找到定时任务：${id}`);
     const name = text(args.name) || current?.name || "";
     const prompt = text(args.request) || current?.prompt || "";
@@ -129,7 +136,7 @@ export function createScheduleTools(deps: {
       {
         name,
         prompt,
-        executor: deps.executor,
+        executor,
         project: "",
         agent: "",
         schedule,
@@ -139,16 +146,18 @@ export function createScheduleTools(deps: {
     );
     if (typeof args.isEnabled === "boolean")
       await scheduledTasks.change(savedId, { enabled: args.isEnabled });
-    const saved = tasks().find((task) => task.id === savedId);
+    const saved = tasksOf(executor).find((task) => task.id === savedId);
     if (!saved) throw new Error("定时任务没有保存");
+    if (!current) await deps.onAdded?.(saved, caller);
     return `已保存：${saved.name}，${scheduledTasks.scheduleText(saved.schedule)}，${saved.enabled ? nextText(saved) : "已停用"}\nID：${saved.id}`;
   }
 
   async function remove(
     args: Readonly<Record<string, unknown>>,
+    executor: string,
   ): Promise<string> {
     const id = text(args.id);
-    const task = tasks().find((item) => item.id === id);
+    const task = tasksOf(executor).find((item) => item.id === id);
     if (!task) throw new Error(`没有找到定时任务：${id || "（没写 id）"}`);
     await scheduledTasks.change(task.id, { deleted: true });
     return `已经去掉「${task.name}」，以后不再到点做。`;
@@ -157,14 +166,16 @@ export function createScheduleTools(deps: {
   return (
     name: string,
     args: Readonly<Record<string, unknown>>,
+    caller: Caller,
   ): Promise<string> => {
+    const executor = executorOf(caller.bot?.id);
     switch (name) {
       case "schedule_list":
-        return Promise.resolve(list());
+        return Promise.resolve(list(executor));
       case "schedule_save":
-        return save(args);
+        return save(args, executor, caller);
       case "schedule_delete":
-        return remove(args);
+        return remove(args, executor);
       default:
         return Promise.reject(new Error(`未知工具：${name}`));
     }

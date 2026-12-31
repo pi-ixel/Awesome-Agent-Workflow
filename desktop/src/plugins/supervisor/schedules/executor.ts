@@ -1,4 +1,4 @@
-/** 到点后由 Supervisor 来做：另开一段对话，把人写好的要求交给它，收回最后的回复。 */
+/** 到点后由 Supervisor 或某个 Bot 来做：另开一段对话，把人写好的要求交给它，收回最后的回复。 */
 import type { ProjectService, SessionTarget } from "../../project/service.ts";
 import type {
   ScheduledTask,
@@ -7,6 +7,17 @@ import type {
 } from "../../scheduledTasks/service.ts";
 
 export const executorId = "supervisor";
+const botPrefix = `${executorId}:`;
+/** 每个 Bot 各登记一个执行者，定时任务插件照样只认编号；botId 为空是 Supervisor。 */
+export const executorOf = (botId?: string) =>
+  botId ? `${botPrefix}${botId}` : executorId;
+/** 交给谁的；不归这里管的为空。 */
+export const ownerOfExecutor = (executor: string): string | undefined =>
+  executor === executorId
+    ? "main"
+    : executor.startsWith(botPrefix)
+      ? executor.slice(botPrefix.length)
+      : undefined;
 
 const clock = (at: number) =>
   new Date(at).toLocaleString("zh-CN", {
@@ -38,6 +49,8 @@ export type RunConversation = (request: {
   readonly title: string;
   readonly text: string;
   readonly note: string;
+  /** 由哪个 Bot 来做；没写是 Supervisor。 */
+  readonly botId?: string;
   /** 会话已建立、还没发出内容；存下来才继续。 */
   readonly onOpened: (
     session: SessionTarget & {
@@ -53,10 +66,12 @@ export function createExecutor(deps: {
   readonly show: (run: TaskRun) => void;
   /** 停在等人授权的地方。 */
   readonly onWaiting: (task: ScheduledTask, run: TaskRun) => void;
+  /** 由哪个 Bot 来做；没写是 Supervisor。 */
+  readonly bot?: { readonly id: string; readonly name: string };
 }): TaskExecutor {
   return {
-    id: executorId,
-    label: "Supervisor",
+    id: executorOf(deps.bot?.id),
+    label: deps.bot?.name ?? "Supervisor",
     show: deps.show,
     async run(task, run, observe) {
       let stop: (() => void) | undefined;
@@ -67,6 +82,7 @@ export function createExecutor(deps: {
           title: task.name,
           text: task.prompt,
           note: runNote(task, run),
+          ...(deps.bot ? { botId: deps.bot.id } : {}),
           onOpened: async (session) => {
             const { workspacePath, agentKey, sessionId, agentId } = session;
             const saved = { workspacePath, agentKey, sessionId };

@@ -5,7 +5,7 @@
 //! - 拒绝 symlink，单文件上限 64MB，单行上限 8MB，扫描目录数上限 512，单次扫描 3s 熔断；
 //! - 容忍外部 CLI 实时追加产生的尾部半截 JSON 行，且不把残缺状态写入持久缓存；
 //! - 绝不反解 Claude 编码目录名，只认 JSONL 内部 `cwd` 字段并用 `path_key` 归一化；
-//! - 按 `(agent_id, path_key(project), session_id)` 三元组与 AAW 快照去重，并过 `deleted()` 墓碑。
+//! - 按 `(agent_id, path_key(project), session_id)` 三元组与 AAW 快照去重（AAW 里开在别的目录下的，也按工作目录认），并过 `deleted()` 墓碑。
 
 pub(crate) mod cache;
 pub(crate) mod claude;
@@ -633,6 +633,49 @@ mod tests {
         assert!(readings[1].found);
         assert_eq!(readings[1].total_turns, 1);
         assert!(readings[1].turns[0].assistant.contains("状态机已重构"));
+    }
+
+    #[test]
+    fn merges_a_session_whose_folder_is_not_its_project() {
+        let tmp = tempfile::tempdir().unwrap();
+        let data = tmp.path().join("data");
+        let codex_root = tmp.path().join(".codex/sessions");
+        let scope = serde_json::to_string(&["codex", "d:/repo#s-tree"]).unwrap();
+        let dir = SessionIdentity::from_scope(&scope)
+            .unwrap()
+            .ensure(&data)
+            .unwrap();
+        fs::write(
+            dir.join("metadata.json"),
+            json!({
+                "archive": null,
+                "unread": false,
+                "cwd": "D:\\trees\\repo-1",
+                "listing": { "title": "在工作树里做的", "updatedAt": "2026-12-19T09:00:00Z" }
+            })
+            .to_string(),
+        )
+        .unwrap();
+        let line = json!({
+            "type": "session_meta",
+            "timestamp": "2026-12-19T10:00:00Z",
+            "payload": { "id": "s-tree", "cwd": "D:\\trees\\repo-1" }
+        });
+        write_codex_sample(
+            &codex_root,
+            "2026/12/19/rollout-s-tree.jsonl",
+            &format!("{line}\n"),
+        );
+        let roots = ExternalRoots {
+            codex_sessions: Some(codex_root),
+            claude_projects: None,
+        };
+        let found =
+            search_in_dir_with_external(&data, None, &roots, &SessionSearchRequest::default())
+                .unwrap();
+        let hits = serde_json::to_value(&found).unwrap()["hits"].clone();
+        assert_eq!(hits.as_array().unwrap().len(), 1);
+        assert_eq!(hits[0]["title"], "在工作树里做的");
     }
 
     #[test]

@@ -42,6 +42,9 @@ it("一句话说清要做什么：命令去掉外壳，改文件写文件名，�
     }),
   ).toBe("修改 a.ts、b.ts");
   expect(textOf({ kind: "fetch", title: "打开网页" })).toBe("打开网页");
+  expect(textOf({ kind: "other", title: "D:\\docs\\公告" })).toBe(
+    "访问 D:\\docs\\公告",
+  );
 });
 
 it("关掉只是先不处理，选了才交给会话", async () => {

@@ -2,21 +2,32 @@
 import { useCallback, useMemo, type ReactNode } from "react";
 import { useStore } from "zustand";
 import { MarkdownReferences } from "../../../shared/ui/MarkdownView.tsx";
+import { ReferenceLink } from "../../../shared/ui/ReferenceLink.tsx";
 import { UiIcon } from "../../../shared/ui/UiIcon.tsx";
 import { hintTooltipProps } from "../../../shared/ui/controls/HintTooltip.tsx";
+import { FileDisplayIcon } from "../../../shared/ui/file-icons/fileDisplay.tsx";
+import { resolveIconName } from "../../../shared/ui/file-icons/fileDisplayHelpers.ts";
 import { FlagIcon, FolderGlyph } from "../../../shared/ui/icons.tsx";
 import { markdownPlainText } from "../../../shared/ui/markdown/plainText.ts";
+import { basenameOf } from "../../../shared/workspaceText.ts";
 import { needsUser } from "../matters/asks.ts";
 import { progressOf, statusText, type Matter } from "../matters/model.ts";
 import {
   useAsking,
   useIsThinking,
   useProjects,
+  useRun,
   useSupervisor,
 } from "./supervisorHooks.ts";
 
 export const iconClass =
   "rounded-control text-ink-soft hover:bg-surface-hover hover:text-ink";
+
+/** 名字夹在一句话里：英文名前后留空格，中文名不留。 */
+export const withName = (before: string, name: string, after: string) =>
+  [before, name, after]
+    .filter(Boolean)
+    .join(/^[\w(]/.test(name) || /[\w)]$/.test(name) ? " " : "");
 
 /** Agent 写的内容在一两行的预览里去掉标记，点开再按格式显示。 */
 export const MarkdownLine = ({ text }: { readonly text: string }) =>
@@ -75,6 +86,27 @@ export function MatterReferences({
     [items, about, currentId, openMatter],
   );
   return <MarkdownReferences value={resolve}>{children}</MarkdownReferences>;
+}
+
+/** 单独列出来的文件，样子和话里提到的一样，点了在右边看。 */
+export function FileReference({ path }: { readonly path: string }) {
+  const { fileActions } = useSupervisor();
+  const run = useRun();
+  const name = basenameOf(path);
+  return (
+    <ReferenceLink
+      icon={
+        <FileDisplayIcon
+          name={resolveIconName(name)}
+          className="ui-icon-14 shrink-0 self-center"
+        />
+      }
+      hint={path}
+      onClick={() => void run(Promise.resolve(fileActions.open(path)))}
+    >
+      {name}
+    </ReferenceLink>
+  );
 }
 
 const ringLength = 2 * Math.PI * 6;

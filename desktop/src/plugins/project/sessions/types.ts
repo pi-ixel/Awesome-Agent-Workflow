@@ -115,6 +115,8 @@ export interface BackgroundPrompt {
   readonly text: string;
   readonly model?: string;
   readonly effort?: string;
+  /** 有人在等结果：没指定思考强度时用最低的一档，Agent 没有这一项就照旧。 */
+  readonly isQuick?: boolean;
   /** 这次运行要授权时怎么办；不填跟随会话设置。 */
   readonly approval?: ApprovalMode;
   /** 中止时停下 Agent，并以给出的原因结束。 */

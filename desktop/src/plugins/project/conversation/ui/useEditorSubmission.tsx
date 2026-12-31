@@ -18,6 +18,8 @@ import type { ConversationDocumentView } from "./documentView.ts";
 interface Input {
   readonly documents?: ConversationDocumentView["fileReferences"];
   readonly project: string | null;
+  /** 正在编辑的文件属于哪个项目；不给时就是会话所在的。 */
+  readonly editedProject?: string;
   readonly agentKey?: string;
   readonly sessionId: string | null;
   readonly scope: string | null;
@@ -65,7 +67,8 @@ interface Decision {
 
 export function useEditorSubmission(input: Input) {
   const { documents, project, agentKey, sessionId, scope, extension } = input;
-  const preferences = useEditorPreferences(project);
+  const editedProject = input.editedProject ?? project;
+  const preferences = useEditorPreferences(editedProject);
   const enabled = !input.hideDetails;
   const source = documents?.editorContext;
   const workspace = useWorkspaceService();
@@ -136,7 +139,7 @@ export function useEditorSubmission(input: Input) {
     try {
       const result = prepareEditorSubmission({
         editor: documents?.editor,
-        source, focus, project, agentKey, current,
+        source, focus, project: editedProject ?? project, agentKey, current,
         autoSave: preferences.autoSave,
         confirm: (count) => new Promise<boolean>((choose) => {
           attempt.cancel = () => choose(false);

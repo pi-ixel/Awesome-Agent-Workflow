@@ -50,6 +50,7 @@ export function projectOperationsFrom(
     forkSession: coordinator.forkSession,
     forkPluginSession: coordinator.forkPluginSession,
     askSessionCopy: coordinator.askSessionCopy,
+    setSessionReadOnly: coordinator.setSessionReadOnly,
     reviewFork: coordinator.reviewFork,
     registerSessionTools: coordinator.registerSessionTools,
     openPluginSession: coordinator.openPluginSessionRuntime,

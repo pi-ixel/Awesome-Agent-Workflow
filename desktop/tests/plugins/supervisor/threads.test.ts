@@ -1,4 +1,5 @@
 import { afterEach, expect, test, vi } from "vitest";
+import type { SessionEvent } from "../../../src/plugins/agentRuntime/events.ts";
 import {
   createMemoryDocs,
   type DocStore,
@@ -66,6 +67,7 @@ async function setup(
     agentName: (id) => id,
     contextPercent: () => Promise.resolve(control.percent),
     preamble: (threadId, handover) => `说明 ${threadId}\n${handover}`,
+    reminder: (threadId) => `提醒 ${threadId}`,
     rulesVersion: () => control.rules,
     news: (threadId, since) => {
       news.push([threadId, since]);
@@ -235,6 +237,21 @@ test("选了模型还没说话，对话放着被关掉，再打开还是选好�
   expect(fake.models.get(session)).toBe("强一点的");
 });
 
+test("接着的对话随时可用；放着被关掉、换了 Agent 就要重新接", async () => {
+  const { threads, control, fake, talk } = await setup({ restMs: 30 });
+  expect(threads.ready(mainThread)).toBeUndefined();
+  await talk("你好");
+  expect(threads.ready(mainThread)).toMatchObject({ sessionId: "s-1" });
+  control.agent = "claude";
+  expect(threads.ready(mainThread)).toBeUndefined();
+  control.agent = "agent";
+  await threads.ensure("m-1", "满减");
+  const session = await talk("做到哪了", "m-1");
+  expect(threads.ready("m-1")).toMatchObject({ sessionId: session });
+  await vi.waitFor(() => expect(fake.closed).toContain(session), 5_000);
+  expect(threads.ready("m-1")).toBeUndefined();
+});
+
 test("还没说过话的一段打不开时直接换掉，用户看不到换段", async () => {
   const { threads, fake } = await setup();
   await threads.open(mainThread);
@@ -258,7 +275,7 @@ test("第一句话带工作说明，之后每句带上这期间的变化；变�
   const told = threads.get(mainThread)!.toldAt;
   expect(threads.preamble(target, false)).toMatchObject({
     foldLabel: "",
-    folded: `变化 ${told}`,
+    folded: `变化 ${told}\n\n提醒 main`,
   });
   // 别的会话不归它管。
   expect(
@@ -338,9 +355,9 @@ test("程序叫它来看的显示成提示，这一轮的起因也记成程序",
   ]);
 });
 
-test("问一句等它答完；太久没做完就让它停下", async () => {
+test("问一句等它答完；停住了、做得太久就让它停下", async () => {
   const { threads, fake } = await setup();
-  await expect(
+  const ask = (quietMs: number, totalMs: number) =>
     threads.ask(
       mainThread,
       {
@@ -348,9 +365,44 @@ test("问一句等它答完；太久没做完就让它停下", async () => {
         folded: "",
         trigger: { kind: "program", text: "看一下" },
       },
-      30,
-    ),
-  ).rejects.toThrow("没有做完");
+      { quietMs, totalMs },
+    );
+  await expect(ask(30, 5000)).rejects.toThrow("没有动静");
+  await expect(ask(5000, 30)).rejects.toThrow("还没有做完");
+  expect(fake.cancelled).toEqual(["s-1", "s-1"]);
+});
+
+test("一直有动静的、停在等用户允许的地方的，不当成停住了", async () => {
+  const { threads, fake } = await setup();
+  let report = () => {};
+  vi.spyOn(fake.service.sessions, "watchEvents").mockImplementation(
+    (_, listener) => {
+      report = () => listener({} as SessionEvent);
+      return () => {};
+    },
+  );
+  const outcome = threads
+    .ask(
+      mainThread,
+      {
+        visible: "跑一遍回归",
+        folded: "",
+        trigger: { kind: "work", text: "跑一遍回归" },
+      },
+      { quietMs: 120, totalMs: 5000 },
+    )
+    .catch((cause: Error) => cause.message);
+  for (let step = 0; step < 6; step += 1) {
+    await settle(40);
+    report();
+  }
+  expect(fake.cancelled).toEqual([]);
+
+  fake.setActivity("s-1", "waiting", home);
+  await settle(300);
+  expect(fake.cancelled).toEqual([]);
+  fake.setActivity("s-1", "running", home);
+  expect(await outcome).toContain("没有动静");
   expect(fake.cancelled).toEqual(["s-1"]);
 });
 
@@ -415,4 +467,18 @@ test("用户点出来的一句话：它还在回复时排着，不用等它停�
   await threads.tell(mainThread, "接着做");
   expect(fake.sent).toHaveLength(1);
   expect(fake.queued).toEqual([{ sessionId, text: "接着做" }]);
+});
+
+test("约束的提醒每轮都附在最末尾：用户说的、程序叫它的都有", async () => {
+  const { fake, threads, talk } = await setup();
+  await talk("你好");
+  const target = await threads.open(mainThread);
+  for (const isFirst of [true, false])
+    expect(threads.preamble(target, isFirst)!.folded).toMatch(/提醒 main$/);
+  await threads.say(mainThread, {
+    visible: "会话停下了",
+    folded: "记录",
+    trigger: { kind: "work" } as never,
+  });
+  expect(fake.sent.at(-1)!.text.trimEnd()).toMatch(/提醒 main\S*$/);
 });

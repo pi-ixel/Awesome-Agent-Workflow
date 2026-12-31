@@ -50,6 +50,9 @@ export const emptyWorkbenchUi: WorkbenchUiState = {
   openFileTreeSettings: noop,
   openView: noop,
   restoreContextView: noop,
+  borrowed: null,
+  borrowContext: noop,
+  returnContext: noop,
   toggleDock: noop,
   closeDock: noop,
   toggleOverlay: noop,
@@ -105,6 +108,7 @@ export function createWorkbenchNavigation(
         set({
           viewId: id,
           contextPath: path,
+          borrowed: null,
           overlay: null,
           settingsFocus: null,
           sidebarId: null,
@@ -114,6 +118,11 @@ export function createWorkbenchNavigation(
       },
 
       restoreContextView: (view) => {
+        // 正借用着：改的是还回去之后停在哪。
+        if (get().borrowed) {
+          set({ borrowed: { viewId: view.viewId, contextPath: view.contextPath } });
+          return;
+        }
         if (
           pathKey(get().contextPath ?? "") !==
             pathKey(view.contextPath ?? "") &&
@@ -128,6 +137,29 @@ export function createWorkbenchNavigation(
           id: view.viewId,
           path: view.contextPath,
         });
+      },
+
+      borrowContext: (path) => {
+        const { borrowed, viewId, contextPath } = get();
+        if (borrowed && contextPath === path) return;
+        if (
+          pathKey(contextPath ?? "") !== pathKey(path ?? "") &&
+          !guard.guard(() => {
+            // 等确认时可能已经离开那个页面。
+            if (get().borrowed === borrowed) get().borrowContext(path);
+          })
+        )
+          return;
+        // 借用期间哪个项目页面都没有显示。
+        set({
+          viewId: null,
+          contextPath: path,
+          borrowed: borrowed ?? { viewId, contextPath },
+        });
+      },
+      returnContext: () => {
+        const { borrowed } = get();
+        if (borrowed) set({ ...borrowed, borrowed: null });
       },
 
       toggleDock: (id) => {
@@ -159,6 +191,13 @@ export function createWorkbenchNavigation(
       },
 
       clearContextIf: (path, isCurrent = () => true) => {
+        const { borrowed } = get();
+        if (
+          isCurrent() &&
+          borrowed?.contextPath &&
+          pathKey(borrowed.contextPath) === pathKey(path)
+        )
+          set({ borrowed: { viewId: null, contextPath: null } });
         const current = get().contextPath;
         if (!isCurrent() || current === null || pathKey(current) !== pathKey(path)) return;
         if (!guard.guard(() => get().clearContextIf(path, isCurrent), path)) return;

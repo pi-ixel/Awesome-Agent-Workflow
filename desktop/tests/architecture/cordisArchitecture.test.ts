@@ -765,6 +765,8 @@ it("keeps plugin names and dependency relations aligned with their production ow
       "file",
       "files",
       "git",
+      "supervisor-progress",
+      "supervisor-run",
       // 工具预览是独立标签：能和工具列表、文件、终端并排存在。
       "tool-preview",
       "tool-runtime",

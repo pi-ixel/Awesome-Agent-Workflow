@@ -1,5 +1,5 @@
 /** 存在本机的对话内容，只读：会话还没接上时先看它，换过一段的也用它接在前面。 */
-import { Fragment, useEffect, useRef, useState, type ReactNode } from "react";
+import { Fragment, useEffect, useState, type ReactNode } from "react";
 import { MarkdownView } from "../../../shared/ui/MarkdownView.tsx";
 import { TextLink } from "../../../shared/ui/TextLink.tsx";
 import { Spinner } from "../../../shared/ui/controls.tsx";
@@ -61,7 +61,7 @@ function SegmentLine({ segment }: { readonly segment: Segment }) {
   ) : null;
 }
 
-/** 说过的几轮，只会在后面增加，用位置区分。 */
+/** 说过的几轮，只会在后面增加，用位置区分。气泡和会话里的同一个样子，接上时不变样。 */
 function Turns({ turns }: { readonly turns: readonly SeedTurn[] }) {
   return turns.map((turn, index) => (
     <div key={index} className="flex flex-col gap-3">
@@ -69,7 +69,7 @@ function Turns({ turns }: { readonly turns: readonly SeedTurn[] }) {
         <p className="text-ui-base text-ink-mute">{turn.user}</p>
       )}
       {turn.user && !turn.isNotice && (
-        <p className="ml-auto max-w-[85%] rounded-popover bg-raised px-3.5 py-2 text-ui-base whitespace-pre-wrap text-ink [overflow-wrap:anywhere]">
+        <p className="ml-auto max-w-[min(100%,var(--container-xl))] rounded-panel bg-conversation-user px-4 py-3 text-ui-base leading-relaxed whitespace-pre-wrap text-ink [overflow-wrap:anywhere]">
           {turn.user}
         </p>
       )}
@@ -147,37 +147,34 @@ export function MatterOrigin({
   );
 }
 
+/** 会话还没接上时的内容：存下的几轮，和刚发、等着送到的几句。 */
 export function Transcript({
   lead,
   segments,
-  footer,
+  waiting,
 }: {
   readonly lead?: ReactNode;
   readonly segments: readonly Segment[];
-  readonly footer?: ReactNode;
+  readonly waiting: readonly string[];
 }) {
   const { read, isReading } = useTranscripts(segments);
-  const scrollRef = useRef<HTMLDivElement>(null);
-  // 从最近说的看起。
-  useEffect(() => {
-    const box = scrollRef.current;
-    if (!isReading && box) box.scrollTop = box.scrollHeight;
-  }, [isReading]);
   return (
-    <div ref={scrollRef} className="min-h-0 flex-1 overflow-y-auto">
-      <div className="mx-auto flex w-full max-w-3xl flex-col gap-5 px-6 py-5">
-        {lead}
-        {segments.map((segment) => (
-          <section key={segment.sessionId} className="flex flex-col gap-5">
-            <SegmentLine segment={segment} />
-            <Turns turns={read[segment.sessionId] ?? []} />
-          </section>
-        ))}
-        {isReading && (
-          <Spinner className="ui-icon-14 self-center text-ink-mute" />
-        )}
-        {footer}
-      </div>
-    </div>
+    <>
+      {lead}
+      {segments.map((segment) => (
+        <section key={segment.sessionId} className="flex flex-col gap-5">
+          <SegmentLine segment={segment} />
+          <Turns turns={read[segment.sessionId] ?? []} />
+        </section>
+      ))}
+      {isReading && (
+        <Spinner className="ui-icon-14 self-center text-ink-mute" />
+      )}
+      {waiting.length > 0 && (
+        <section aria-label="等着送到" className="flex flex-col gap-5">
+          <Turns turns={waiting.map((user) => ({ user, assistant: "" }))} />
+        </section>
+      )}
+    </>
   );
 }

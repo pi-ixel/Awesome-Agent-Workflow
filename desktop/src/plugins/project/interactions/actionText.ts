@@ -1,4 +1,5 @@
 /** 一次工具调用要做什么，用一句话说清：命令写内容，改文件写文件名。 */
+import { isAbsolutePath } from "../../../shared/panelPaths.ts";
 import { toolKindName } from "./toolInputText.ts";
 
 export interface ToolAction {
@@ -56,5 +57,9 @@ export function actionText(item: ToolAction): string {
   const files = filesOf(item);
   if (files.length && item.toolKind !== "read" && item.toolKind !== "search")
     return `${item.toolKind === "delete" ? "删除" : "修改"} ${files.slice(0, 3).join("、")}${files.length > 3 ? ` 等 ${files.length} 个文件` : ""}`;
-  return item.title.trim() || toolKindName(item.toolKind ?? "other");
+  const title = item.title.trim();
+  // 标题只写了一个位置的，是要用到工作目录以外的文件。
+  if (item.toolKind !== "execute" && isAbsolutePath(title))
+    return `访问 ${title}`;
+  return title || toolKindName(item.toolKind ?? "other");
 }

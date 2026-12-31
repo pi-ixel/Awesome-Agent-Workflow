@@ -28,7 +28,12 @@ import { registerProjectExit } from "../lifecycle/lifecycle.ts";
 import { ProjectViewContext, withProjectView } from "./bindings/projectView.tsx";
 import { withProjectPreferences } from "./preferencesView.tsx";
 import { createSnapshotView } from "../../../shared/state/readonlySnapshot.ts";
-import type { ProjectConversationViewProps } from "../service.ts";
+import type {
+  PendingConversationProps,
+  ProjectConversationViewProps,
+} from "../service.ts";
+import { PendingConversation } from "../conversation/ui/PendingConversation.tsx";
+import { SessionReconnect } from "../conversation/ui/ReconnectButton.tsx";
 import { createProjectViewNavigation } from "./bindings/workbenchNavigation.ts";
 import { createProjectSidebarState } from "./sidebarState.ts";
 import { openAnnotation } from "../conversation/ui/openAnnotation.ts";
@@ -327,6 +332,7 @@ export function apply(ctx: Context): void {
     lead,
     tail,
     isPlain,
+    files,
     draftOwner,
     placeholder,
     composerDecoration,
@@ -342,8 +348,20 @@ export function apply(ctx: Context): void {
     );
     useEffect(() => () => page.dispose(), [page]);
     const binding = useMemo(
-      () => ({ ...projectView, navigation: { ...projectView.navigation, page: page.snapshot } }),
-      [page],
+      () => ({
+        ...projectView,
+        navigation: {
+          ...projectView.navigation,
+          page: page.snapshot,
+          ...(files
+            ? {
+                openFiles: (path: string) =>
+                  projectView.navigation.openFiles(files.projectFor(path)),
+              }
+            : {}),
+        },
+      }),
+      [page, files],
     );
     const props: ConversationPageProps = {
       ...(override === undefined ? {} : { extension: override }),
@@ -351,6 +369,7 @@ export function apply(ctx: Context): void {
       ...(lead ? { lead } : {}),
       ...(tail ? { tail } : {}),
       ...(isPlain ? { isPlain } : {}),
+      ...(files ? { files } : {}),
       ...(draftOwner === undefined ? {} : { draftOwner }),
       ...(placeholder === undefined ? {} : { placeholder }),
       ...(composerDecoration === undefined ? {} : { composerDecoration }),
@@ -362,7 +381,21 @@ export function apply(ctx: Context): void {
       createElement(ConversationPage, props),
     );
   }
-  ctx.provide("projectViews", { ConversationView });
+  const pendingDeps = {
+    composer: project.drafts.composer,
+    annotationDrafts: project.drafts.annotationDrafts,
+  };
+  const PendingPage = withProjectPreferences(
+    PendingConversation,
+    project.preferences,
+  );
+  const PendingView = (props: PendingConversationProps) =>
+    createElement(PendingPage, { ...props, ...pendingDeps });
+  ctx.provide("projectViews", {
+    ConversationView,
+    PendingConversation: PendingView,
+    Reconnect: withProjectView(SessionReconnect, projectView),
+  });
   for (const page of createProjectPages(pageDeps))
     ctx.effect(() =>
       workbench.register("pages", {

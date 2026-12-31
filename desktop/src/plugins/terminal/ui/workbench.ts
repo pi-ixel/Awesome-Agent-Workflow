@@ -79,7 +79,12 @@ export function apply(ctx: Context): void {
           project.projects.workspace,
           ctx.host.storage,
           (owner, ref) => {
-            const active = project.projects.workspace.getState().activePath;
+            // 插件页面上的会话不在用户的项目里，按右侧边栏看的项目打开。
+            const readActive = () =>
+              workbench.navigation.getState().borrowed
+                ? workbench.navigation.getState().contextPath
+                : project.projects.workspace.getState().activePath;
+            const active = readActive();
             const grant = ctx.host.files.navigationScope?.getSnapshot();
             if (
               !active ||
@@ -93,8 +98,7 @@ export function apply(ctx: Context): void {
             if (!file?.line || !insidePath(projectFolderPath(owner), file.path))
               return;
             const current = () =>
-              grant.current() &&
-              project.projects.workspace.getState().activePath === active;
+              grant.current() && readActive() === active;
             return () => {
               if (current())
                 void grant.location(file.path).then((target) => {

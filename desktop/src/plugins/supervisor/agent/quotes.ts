@@ -39,13 +39,33 @@ export function isQuoteOf(message: string, quote: string): boolean {
   return false;
 }
 
-/** 原文里有这一段；用来核对命令输出和文件内容。 */
+/** 每次跑都不一样、也说明不了什么的部分：写在括号里的耗时。 */
+const timing = /[([]\s*\d+(?:\.\d+)?\s*(?:ms|µs|s|m)\s*[)\]]/g;
+const bare = (value: string) =>
+  squash(value.replace(timing, "")).replaceAll("。", "");
+
+/**
+ * 原文里有这一段；用来核对命令输出和文件内容。
+ * 抄的几行中间隔着别的行、或漏了耗时的也算：每一行都要真的在同一份原文里。
+ */
 export const includesQuote = (text: string, quote: string) => {
-  const wanted = squash(quote).replaceAll("。", "");
+  const wanted = bare(quote);
+  if (!wanted) return false;
+  const whole = bare(text);
+  if (whole.includes(wanted)) return true;
+  const lines = quote
+    .split("\n")
+    .map(bare)
+    // 只有省略号、分隔线的不算一行。
+    .filter((line) => /[\p{L}\p{N}]/u.test(line));
   return (
-    wanted.length > 0 && squash(text).replaceAll("。", "").includes(wanted)
+    lines.length > 1 &&
+    lines.some((line) => line.length >= minLine) &&
+    lines.every((line) => whole.includes(line))
   );
 };
+/** 至少有一行说得明白，不能全是“ok”这样的。 */
+const minLine = 6;
 
 /** 取出任意结构里的全部文字：各 Agent 放工具输出的位置不同。 */
 export function textsOf(value: unknown, depth = 0): string {

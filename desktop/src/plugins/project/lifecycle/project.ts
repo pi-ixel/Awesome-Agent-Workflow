@@ -117,6 +117,7 @@ export type ProjectOperations = Pick<ProjectWorkspace, "registerProject"> &
     closePluginSession?: ProjectSessions["closePluginSession"];
     forkPluginSession?: ProjectSessions["forkPluginSession"];
     askSessionCopy?: ProjectSessions["askSessionCopy"];
+    setSessionReadOnly?: ProjectSessions["setSessionReadOnly"];
   } & Partial<Pick<ProjectSessions, "runBackgroundPrompt" | "backgroundPromptOptions">> & {
     attachPreloading(): () => void;
     beginDraft(path: string): SessionDraft;
@@ -333,6 +334,7 @@ export class DesktopProject {
         unarchiveSession,
         startNewSession: this.startNewSession.bind(this),
         lendForeground: this.lendForeground.bind(this),
+        placeForeground: this.annotationEditing.place,
         showConversation: this.showConversation.bind(this),
         runBackgroundPrompt: (request, observe) => {
           if (this.stopping || this.isExiting() || !this.operations.runBackgroundPrompt)
@@ -403,6 +405,9 @@ export class DesktopProject {
             Promise.reject(new Error("当前会话无法分支"))
           );
         },
+        setSessionReadOnly: (target, isReadOnly) =>
+          this.operations.setSessionReadOnly?.(target, isReadOnly) ??
+          Promise.resolve(false),
         closePluginSession: (target) =>
           this.operations.closePluginSession?.(target) ?? Promise.resolve(),
         watchTurns: (target, listener) => this.operations.watchTurns(target, listener),
@@ -690,6 +695,7 @@ export class DesktopProject {
       ? { path, sessionId: before.activeSessionId, agentKey: before.agentKey }
       : null;
     return () => {
+      this.annotationEditing.place(null);
       const layout = this.getLayout();
       const workspace = this.workspace.getState();
       // 用户已经去开别的会话（正在打开的也算）时不动。

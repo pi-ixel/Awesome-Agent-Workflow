@@ -301,6 +301,7 @@ function buildWorkbenchHarness() {
       registerSessionTools: () => () => {},
       registerPreamble: () => () => {},
     lendForeground: () => () => {},
+    placeForeground: () => {},
       openPluginSession: () => Promise.reject(new Error("unused")),
       watchTurns: () => () => {},
       watchEvents: () => () => {},

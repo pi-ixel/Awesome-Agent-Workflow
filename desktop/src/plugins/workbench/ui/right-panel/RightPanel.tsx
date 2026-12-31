@@ -13,6 +13,7 @@ import {
   useMemo,
   useRef,
   useState,
+  type ComponentType,
   type ReactNode,
 } from "react";
 import { emptyPanel } from "../../layout/rightPanelStore.ts";
@@ -46,10 +47,13 @@ export function PanelWorkspace({
   children,
   project,
   enabled,
+  Lead,
 }: {
   children: ReactNode;
   project: string | null;
   enabled: boolean;
+  /** 标签上面的一行。 */
+  Lead?: ComponentType;
 }) {
   const workbenchLayout = useWorkbenchLayout();
   const resizingLeft = useContext(ColumnResizeContext);
@@ -289,9 +293,10 @@ export function PanelWorkspace({
             )}
             <div className="workspace-panel-body flex min-h-0 w-full justify-end overflow-hidden border-l border-line">
               <div
-                className="flex h-full min-w-0 shrink-0"
+                className="flex h-full min-w-0 shrink-0 flex-col"
                 style={{ width: widthMotion && !open && !overlay ? panelWidth : "100%" }}
               >
+                {Lead && <Lead />}
                 <ScopedErrorBoundary scope="项目工具栏" resetKey={project}>
                   <ProjectPanel key={panelScope || pathKey(project)} project={project} visible={visible} />
                 </ScopedErrorBoundary>

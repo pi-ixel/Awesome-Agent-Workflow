@@ -189,6 +189,11 @@ export interface DockViewProps extends ProjectViewProps {
   readonly restoreLauncherFocus?: () => void;
 }
 
+export interface WorkAreaFrame {
+  /** 中间是一段对话：完整视图里收成浮窗。 */
+  readonly isConversation: boolean;
+}
+
 export interface WorkbenchContributions {
   pages: {
     id: string;
@@ -215,6 +220,14 @@ export interface WorkbenchContributions {
       readonly subscribe: (listener: () => void) => () => void;
     };
     WorkArea?: ComponentType<{ readonly project: string | null }>;
+    /**
+     * WorkArea 和项目页面用同一套外框：标题写进顶栏（shared/ui/TitleBar），
+     * 右侧边栏、底部面板和完整视图照常可用。看哪个项目由 navigation.borrowContext 决定。
+     * 不给时只占中间，这些都不显示。
+     */
+    frame?: ReadonlySnapshot<WorkAreaFrame>;
+    /** 右侧边栏标签上面的一行，如正在看的项目。 */
+    PanelLead?: ComponentType;
     Icon: ComponentType<{ className?: string }>;
     hoverIconSrc?: string;
     View: ComponentType<{ readonly project: string | null }>;

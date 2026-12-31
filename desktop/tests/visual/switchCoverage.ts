@@ -32,13 +32,22 @@ export const switchCoverage = {
   "plugins/scheduledTasks/index.ts": [["关闭窗口时留在托盘"]],
   "plugins/scheduledTasks/ui/TaskViews.tsx": [["启用任务"]],
   "plugins/experiments/ui/ExperimentsSettings.tsx": [["Supervisor"]],
+  "plugins/supervisor/ui/create/steps.tsx": [["撰写本周周报"]],
+  "plugins/supervisor/ui/settings/SwitchRow.tsx": [
+    ["新建会话", "历史会话", "写入文件", "运行命令", "任务看板"],
+  ],
+  "plugins/supervisor/ui/settings/PositionSettings.tsx": [
+    ["接受 Supervisor 分派"],
+  ],
+  "plugins/supervisor/ui/settings/AutoSettings.tsx": [
+    ["会话停止后自动继续"],
+    ["启用 写日报"],
+  ],
   "plugins/supervisor/ui/settings/GeneralSettings.tsx": [
     ["需要你决定时通知"],
     ["完成时通知"],
-    ["会话停下后继续推进"],
-    ["需求讨论"],
   ],
-  "plugins/supervisor/ui/settings/ScheduleSettings.tsx": [["启用 写日报"]],
+  "plugins/supervisor/ui/settings/TeamSettings.tsx": [["测试 接受分派"]],
   "plugins/browser/ui/settings.tsx": [["重启后恢复标签"], ["Agent 浏览器控制"]],
   "plugins/project/ui/settings.tsx": [
     ["在消息流中显示任务步骤"],

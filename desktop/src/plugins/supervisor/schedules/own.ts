@@ -1,19 +1,26 @@
-/** 定时任务插件里交给 Supervisor 的那些任务和运行；别人的不看也不动。 */
+/** 定时任务插件里交给 Supervisor 和各个 Bot 的那些任务和运行；别人的不看也不动。 */
 import type {
   ScheduledTask,
   ScheduledTasksService,
   TaskRun,
 } from "../../scheduledTasks/service.ts";
-import { executorId } from "./executor.ts";
+import { ownerOfExecutor } from "./executor.ts";
 
-export function ownSchedules({
-  tasks,
-  runs,
-}: {
-  readonly tasks: readonly ScheduledTask[];
-  readonly runs: readonly TaskRun[];
-}) {
-  const own = tasks.filter((task) => task.executor === executorId);
+export function ownSchedules(
+  {
+    tasks,
+    runs,
+  }: {
+    readonly tasks: readonly ScheduledTask[];
+    readonly runs: readonly TaskRun[];
+  },
+  /** 只看交给它的。 */
+  owner?: string,
+) {
+  const own = tasks.filter((task) => {
+    const id = task.executor && ownerOfExecutor(task.executor);
+    return Boolean(id) && (owner === undefined || id === owner);
+  });
   const ids = new Set(own.map(({ id }) => id));
   return { tasks: own, runs: runs.filter((run) => ids.has(run.taskId)) };
 }

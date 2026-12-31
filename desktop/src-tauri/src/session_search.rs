@@ -15,6 +15,7 @@ use crate::{
     session_inspect::{
         RawTurn, TimeRange, is_supervisor_chat, parse_turns, single_line_preview, truncate_chars,
     },
+    session_layout::project_key,
     session_metadata::{SessionRecord, read_session_records},
     session_snapshots::{read_snapshot_raw, snapshot_path},
     storage_location::data_dir,
@@ -302,6 +303,18 @@ struct SessionText {
     is_supervisor: bool,
 }
 
+/// Supervisor 和 Bot 的对话都放在应用数据目录的 `supervisor` 下；派出去干活的会话在各自的项目里。
+/// 正式版和测试版各有一份数据，外部历史里混在一起，都认得出来。
+fn is_supervisor_home(data: &Path, folder: &str) -> bool {
+    let folder = project_key(folder);
+    let own = project_key(&data.join("supervisor").to_string_lossy());
+    folder == own
+        || folder.starts_with(&format!("{own}/"))
+        || folder.split('/').collect::<Vec<_>>().windows(3).any(|at| {
+            at[0].starts_with("com.aaw.desktop") && at[1] == "supervisor" && at[2] == "threads"
+        })
+}
+
 /// 会话记录没变时用索引里的，变了才重新读。
 fn session_text(data: &Path, index: &SessionIndex, scope: &str) -> SessionText {
     let stamped = snapshot_path(data, scope)
@@ -488,14 +501,19 @@ pub(crate) fn search_in_dir_with_external(
             .rev()
             .find_map(|turn| turn.span.as_ref())
             .map(|(_, end)| end.clone());
-        known.insert(
-            (
-                record.owner.agent_id.clone(),
-                record.owner.project.clone(),
-                session_id.clone(),
-            ),
-            candidates.len(),
-        );
+        // 外部历史按工作目录记项目：开在别的目录里的，两种都认。
+        let cwd = record.metadata.cwd.as_deref().map(project_key);
+        for project in [Some(record.owner.project.clone()), cwd.clone()]
+            .into_iter()
+            .flatten()
+        {
+            known.insert(
+                (record.owner.agent_id.clone(), project, session_id.clone()),
+                candidates.len(),
+            );
+        }
+        let is_supervisor = is_supervisor
+            || is_supervisor_home(data, cwd.as_deref().unwrap_or(&record.owner.project));
         candidates.push(Candidate {
             hit: SessionSearchHit {
                 title: title_of(&record, &turns),
@@ -560,6 +578,7 @@ pub(crate) fn search_in_dir_with_external(
         }
         candidates.push(Candidate {
             hit: SessionSearchHit {
+                is_supervisor: is_supervisor_home(data, &ext.cwd),
                 source_name: crate::external_sessions::source_name(&ext.agent_id),
                 agent_id: ext.agent_id,
                 project: ext.project,
@@ -574,7 +593,6 @@ pub(crate) fn search_in_dir_with_external(
                 matched: Vec::new(),
                 edited_files: ext.edited_files,
                 span: None,
-                is_supervisor: false,
                 context_percent: ext.context_percent,
             },
             last_spoken: (!turns.is_empty()).then(String::new),
@@ -802,6 +820,45 @@ mod tests {
         assert_eq!(hits[0].session_id, "chat");
         assert!(hits[0].is_supervisor);
         assert_eq!(hits[0].snippet.as_deref(), Some("token 又过期了"));
+    }
+
+    #[test]
+    fn own_chats_are_told_apart_by_folder_and_workers_stay_usable() {
+        let dir = tempfile::tempdir().unwrap();
+        let data = dir.path();
+        let home = data.join("supervisor");
+        let own = project_key(&home.to_string_lossy());
+        let chat = format!("{own}/threads/m-1");
+        // 由它自己叫醒开头的对话，第一条没有折叠说明。
+        save(
+            data,
+            &own,
+            "matter",
+            json!({"archive": null, "unread": false, "cwd": chat, "listing": {"title": "满减", "updatedAt": "2026-12-09T10:00:00Z"}}),
+            Some(json!([
+                {"kind": "user", "text": "「下单满减」停下了，来核对", "display": {"source": "supervisor", "visible": "「下单满减」停下了，来核对", "foldLabel": ""}}
+            ])),
+        );
+        save(
+            data,
+            "d:/shop",
+            "worker",
+            listed("下单满减", "2026-12-09T10:00:00Z"),
+            Some(json!([
+                {"kind": "user", "text": "下单满减", "display": {"source": "supervisor", "visible": "下单满减", "foldLabel": "Supervisor 交办，附目标和标准"}}
+            ])),
+        );
+        let hits = search(data, "满减", &[&own, "d:/shop"]);
+        let is_own = |id: &str| {
+            hits.iter()
+                .find(|hit| hit.session_id == id)
+                .map(|hit| hit.is_supervisor)
+        };
+        assert_eq!(is_own("matter"), Some(true));
+        assert_eq!(is_own("worker"), Some(false));
+        let other = "D:\\Roaming\\com.aaw.desktop.flowtest\\supervisor\\threads\\main";
+        assert!(is_supervisor_home(data, other));
+        assert!(!is_supervisor_home(data, "D:\\work\\supervisor"));
     }
 
     #[test]

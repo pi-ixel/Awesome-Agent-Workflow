@@ -42,6 +42,12 @@ describe("引用原话", () => {
     ).toBe(true);
     expect(includesQuote("3 failed", "3 passed")).toBe(false);
     expect(includesQuote("任何内容", " ")).toBe(false);
+    // 漏抄耗时、几行中间隔着别的行都算；有一行对不上就不算。
+    const output =
+      "✔ 满 300 减 50 (0.13ms)\n✔ 每单只减一次 (0.2ms)\n✔ 退款按实付 (1.1ms)\nℹ fail 0";
+    expect(includesQuote(output, "✔ 满 300 减 50\n✔ 退款按实付")).toBe(true);
+    expect(includesQuote(output, "✔ 满 300 减 50\n…\nℹ fail 0")).toBe(true);
+    expect(includesQuote(output, "✔ 满 300 减 50\nℹ fail 1")).toBe(false);
     expect(textsOf({ a: [{ text: "一" }, { b: { text: "二" } }] })).toBe(
       "一\n二",
     );

@@ -54,7 +54,19 @@ function setup() {
     return Promise.resolve();
   });
   const giveBack = vi.fn();
-  const prefill = vi.fn();
+  const prefill = vi.fn(() => true);
+  /** 已经接上的对话；连 Agent 要等多久、送不送得到由用例定。 */
+  const link = {
+    ready: new Set<string>(),
+    connected: Promise.resolve(),
+    told: [] as string[],
+    tellError: "",
+  };
+  const targetOf = (id: string) => ({
+    workspacePath: home,
+    agentKey: "agent",
+    sessionId: state.getState().threads[id]!.segments.at(-1)!.sessionId,
+  });
   const view = createView(null);
   const saved = new Map<string, string>();
   const chat = createChat({
@@ -74,19 +86,32 @@ function setup() {
     threads: {
       store: state,
       get: (id: string) => state.getState().threads[id],
-      open: (id: string) =>
-        Promise.resolve({
-          workspacePath: home,
-          agentKey: "agent",
-          sessionId: state.getState().threads[id]!.segments.at(-1)!.sessionId,
-        }),
+      ready: (id: string) => (link.ready.has(id) ? targetOf(id) : undefined),
+      open: async (id: string) => {
+        await link.connected;
+        return targetOf(id);
+      },
+      tell: async (id: string, text: string) => {
+        await link.connected;
+        if (link.tellError) throw new Error(link.tellError);
+        link.told.push(`${id}：${text}`);
+      },
     } as unknown as Threads,
     view,
     home: () => home,
     persist: () => {},
   });
   closing.push(() => chat.dispose());
-  return { chat, view, state, setForeground, openFromEntry, giveBack };
+  return {
+    chat,
+    view,
+    state,
+    setForeground,
+    openFromEntry,
+    giveBack,
+    prefill,
+    link,
+  };
 }
 
 it("进来时显示停在的那段对话，切换时跟着换，离开时还给项目", async () => {
@@ -129,4 +154,52 @@ it("当前会话被别处换走时换回来；离开以后不再管", async () =
   setForeground(web, "mine");
   await settle(400);
   expect(openFromEntry).toHaveBeenCalledTimes(2);
+});
+
+/** 连接 Agent 一直等着，直到调用返回的函数。 */
+function hold(link: { connected: Promise<void> }) {
+  let connect = () => {};
+  link.connected = new Promise((resolve) => {
+    connect = resolve;
+  });
+  return () => connect();
+}
+
+it("已经接上的对话直接换过去，不等 Agent 再连一次", async () => {
+  const { chat, view, link } = setup();
+  chat.enter();
+  await settle(0);
+  link.ready.add("m-1");
+  hold(link);
+  view.setState({ threadId: "m-1" });
+  await settle(0);
+  expect(chat.store.getState().shown?.sessionId).toBe("s-2");
+});
+
+it("没接上时发的先收着，接上后按先后送到", async () => {
+  const { chat, link } = setup();
+  const connect = hold(link);
+  chat.enter();
+  const sent = [chat.sendSoon("main", "一"), chat.sendSoon("main", "二")];
+  await settle(0);
+  expect(chat.store.getState()).toMatchObject({
+    shown: null,
+    outbox: { main: ["一", "二"] },
+  });
+  connect();
+  expect(await Promise.all(sent)).toEqual([true, true]);
+  expect(link.told).toEqual(["main：一", "main：二"]);
+  expect(chat.store.getState().outbox.main).toEqual([]);
+});
+
+it("没送到的字不丢：会话视图换上了就放回它的输入框，没换上由发的那边放回", async () => {
+  const { chat, link, prefill } = setup();
+  link.tellError = "连不上";
+  expect(await chat.sendSoon("main", "还没进来")).toBe(false);
+  expect(prefill).not.toHaveBeenCalled();
+  chat.enter();
+  await settle(0);
+  expect(await chat.sendSoon("main", "已经换上")).toBe(true);
+  expect(prefill).toHaveBeenCalledWith("已经换上");
+  expect(chat.store.getState().outbox.main).toEqual([]);
 });

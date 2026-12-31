@@ -71,6 +71,7 @@ export const {
   forkSession,
   forkPluginSession,
   askSessionCopy,
+  setSessionReadOnly,
   reviewFork,
   closeProjectRuntime,
   findSessionRuntime,

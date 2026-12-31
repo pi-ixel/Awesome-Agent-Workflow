@@ -30,6 +30,8 @@ export const ConversationDocumentContext = createContext<
         "assetUrl" | "openAnnotation" | "fileReferences"
       >
     > & {
+      /** 右侧边栏看的项目；和会话所在的工作区不是一个时才给。 */
+      readonly project?: string;
       readonly showToast?: WorkbenchService["showToast"];
       readonly openPath?: WorkbenchService["openPath"];
       readonly createReferenceInspector?: WorkbenchService["createReferenceInspector"];

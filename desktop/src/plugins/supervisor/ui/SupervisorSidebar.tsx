@@ -1,4 +1,4 @@
-/** Supervisor 侧栏：最上面是它自己，下面按项目列出在推进的事项，做完的收在最后。 */
+/** Supervisor 侧栏：最上面是它自己和汇报箱，接着是手下的 Bot，下面是它管的事项。 */
 import { useEffect, useRef, useState, type ReactNode } from "react";
 import { createPortal } from "react-dom";
 import { useStore } from "zustand";
@@ -16,17 +16,26 @@ import {
   ChevronRightIcon,
   ChevronUpIcon,
   CornerDownRightIcon,
+  InboxIcon,
+  PlusIcon,
   SettingsIcon,
 } from "../../../shared/ui/icons.tsx";
+import { mainBot, type Bot } from "../bots/model.ts";
+import type { Permission } from "../ledger/ledger.ts";
 import { needsUser } from "../matters/asks.ts";
-import { isOpen, projectOf, type Matter } from "../matters/model.ts";
+import { isOpen, isOwnedBy, projectOf, type Matter } from "../matters/model.ts";
 import { mainThread } from "../threads/threads.ts";
-import { SupervisorPortrait } from "./fox/SupervisorPortrait.tsx";
+import { BotMenu } from "./bots/BotMenu.tsx";
+import { BotBadge } from "./bots/BotStanding.tsx";
+import { BotFace } from "./fox/BotFace.tsx";
 import { isUnread } from "./notice.ts";
-import { ProgressRing, useMatterStatus } from "./parts.tsx";
+import { iconClass, ProgressRing, useMatterStatus } from "./parts.tsx";
 import {
   timeText,
   useAsking,
+  useBot,
+  useGo,
+  useInboxSummary,
   useProjects,
   useSupervisor,
 } from "./supervisorHooks.ts";
@@ -37,6 +46,8 @@ const shownRows = 5;
 const loose = { key: "", name: "其他" } as const;
 /** 收没收起和项目记在一起；默认收着。 */
 const endedKey = "#ended";
+/** 默认展开。 */
+const teamKey = "#bots";
 
 export function SupervisorSidebar() {
   return (
@@ -44,16 +55,23 @@ export function SupervisorSidebar() {
       aria-label="Supervisor"
       className="flex min-h-0 flex-1 flex-col gap-2 px-2 pt-2.5 pb-2"
     >
-      <Self />
+      <div className="flex shrink-0 flex-col gap-1">
+        <Self />
+        <InboxEntry />
+      </div>
+      <Team />
       <Matters />
     </section>
   );
 }
 
 function Self() {
-  const { view, threads, openThread } = useSupervisor();
+  const { view, threads } = useSupervisor();
+  const go = useGo();
+  const main = useBot(mainBot);
   const page = useStore(view, (state) => state.page);
   const threadId = useStore(view, (state) => state.threadId);
+  const botId = useStore(view, (state) => state.botId);
   const isAsking = useStore(threads.store, ({ asking }) =>
     asking.includes(mainThread),
   );
@@ -62,6 +80,10 @@ function Self() {
   );
   const isCurrent = page === "chat" && threadId === mainThread;
   const news = isAsking ? "待授权" : hasReply ? "有新回复" : "";
+  const isSettings =
+    page === "records" ||
+    page === "create" ||
+    (page === "settings" && botId === mainBot);
   return (
     <div
       className={`flex shrink-0 items-center rounded-control pr-1 ${isCurrent ? "bg-linear-to-r from-skill-reference-lilac/15 to-(--color-selected) to-60%" : "hover:bg-surface-hover"}`}
@@ -70,10 +92,10 @@ function Self() {
         layout="compound"
         aria-current={isCurrent || undefined}
         className="min-h-12 items-center gap-2.5 px-2 text-ui-base font-semibold text-ink"
-        onClick={() => openThread(mainThread)}
+        onClick={() => go.thread(mainThread)}
       >
         <span className="relative shrink-0">
-          <SupervisorPortrait pose="ready" size="avatar" />
+          <BotFace look={main.look} size="avatar" />
           {news && (
             <span
               role="status"
@@ -85,21 +107,155 @@ function Self() {
             </span>
           )}
         </span>
-        <span className="min-w-0 truncate">Supervisor</span>
+        <span className="min-w-0 truncate">{main.name}</span>
       </NavigationRow>
       <IconButton
         iconSize="compact"
         aria-label="设置"
         data-hint="设置"
-        aria-current={(page !== "chat" && "page") || undefined}
-        className={`rounded-control text-ink-mute hover:bg-surface-hover hover:text-ink ${page === "chat" ? "" : "bg-(--color-selected) text-ink"}`}
-        onClick={() =>
-          view.setState({ page: "settings", error: "", recordsOf: null })
-        }
+        aria-current={(isSettings && "page") || undefined}
+        className={`rounded-control text-ink-mute hover:bg-surface-hover hover:text-ink ${isSettings ? "bg-(--color-selected) text-ink" : ""}`}
+        onClick={() => go.settings(mainBot)}
       >
         <SettingsIcon className="ui-icon-16" />
       </IconButton>
     </div>
+  );
+}
+
+/** 独立汇报箱入口：待拍板和定时汇报集中在这里，不挤占主对话。 */
+function InboxEntry() {
+  const { view } = useSupervisor();
+  const go = useGo();
+  const page = useStore(view, (state) => state.page);
+  const { total, actionCount } = useInboxSummary();
+  const isCurrent = page === "inbox";
+  return (
+    <NavigationRow
+      aria-current={isCurrent ? "page" : undefined}
+      className="gap-2.5 px-2.5 text-ui-base font-medium text-ink"
+      onClick={go.inbox}
+    >
+      <InboxIcon className="ui-icon-16 shrink-0 text-ink-soft" />
+      <span className="min-w-0 flex-1 truncate">汇报箱</span>
+      {total > 0 && (
+        <span
+          aria-label={`${total} 项待处理`}
+          className={`shrink-0 rounded-pill border px-1.5 py-0.5 text-2xs leading-none font-medium tabular-nums ${
+            actionCount > 0
+              ? "border-warn-line bg-warn-bg/60 text-warn-ink"
+              : "border-line-strong bg-raised text-ink-soft"
+          }`}
+        >
+          {total}
+        </span>
+      )}
+    </NavigationRow>
+  );
+}
+
+/** 手下的 Bot：能收起；悬停才有新建。一个都没有时不出现，去设置里建。 */
+function Team() {
+  const { view, bots, matters, ledger } = useSupervisor();
+  const go = useGo();
+  const all = useStore(bots.store, (state) => state.bots);
+  const isFolded = useStore(view, ({ folded }) => folded[teamKey] === true);
+  const asking = useAsking();
+  const items = useStore(matters.store, (state) => state.items);
+  const permissions = useStore(ledger.store, (state) => state.permissions);
+  const others = all.filter(({ id }) => id !== mainBot);
+  if (!others.length) return null;
+  const isLit = others.some(({ id }) =>
+    isBotWaiting(id, items, permissions, asking),
+  );
+  return (
+    <div className="max-h-2/5 shrink-0 overflow-y-auto border-b border-line pb-2">
+      <Group
+        name="Bot"
+        isOpen={!isFolded}
+        isLit={isLit}
+        onToggle={() =>
+          view.setState((state) => ({
+            folded: { ...state.folded, [teamKey]: !isFolded },
+          }))
+        }
+        action={
+          <IconButton
+            iconSize="compact"
+            aria-label="新建 Bot"
+            data-hint="新建 Bot"
+            className={iconClass}
+            onClick={go.create}
+          >
+            <PlusIcon className="ui-icon-14" />
+          </IconButton>
+        }
+      >
+        {others.map((bot) => (
+          <TeamRow key={bot.id} bot={bot} />
+        ))}
+      </Group>
+    </div>
+  );
+}
+
+/** 它手上有事在等用户：要授权、要回答、要定。 */
+const isBotWaiting = (
+  botId: string,
+  items: readonly Matter[],
+  permissions: readonly Permission[],
+  asking: readonly string[],
+): boolean =>
+  asking.includes(botId) ||
+  permissions.some(
+    ({ status, bot }) => status === "pending" && bot === botId,
+  ) ||
+  items.some((matter) => isOwnedBy(matter, botId) && needsUser(matter, asking));
+
+function TeamRow({ bot }: { readonly bot: Bot }) {
+  const { view, matters, threads, ledger } = useSupervisor();
+  const go = useGo();
+  const asking = useAsking();
+  const items = useStore(matters.store, (state) => state.items);
+  const own = items.filter((matter) => isOwnedBy(matter, bot.id));
+  const permissions = useStore(ledger.store, (state) => state.permissions);
+  const hasReply = useStore(
+    threads.store,
+    (state) =>
+      isUnread(state, bot.id) || own.some(({ id }) => isUnread(state, id)),
+  );
+  const isCurrent = useStore(view, ({ page, threadId, botId }) =>
+    page === "chat"
+      ? threadId === bot.id || own.some(({ id }) => id === threadId)
+      : (page === "works" || page === "settings") && botId === bot.id,
+  );
+  const isLit = isBotWaiting(bot.id, items, permissions, asking);
+  const news = isLit ? "有事等你" : hasReply ? "有新回复" : "";
+  return (
+    <li
+      className={`group/bot relative flex items-center rounded-control ${isCurrent ? "bg-(--color-selected)" : "hover:bg-surface-hover"}`}
+    >
+      <NavigationRow
+        aria-current={isCurrent || undefined}
+        data-hint={[bot.duty, news].filter(Boolean).join("\n")}
+        className="min-w-0 flex-1 gap-2.5 bg-transparent! px-2 [@media(hover:none)]:pr-9"
+        onClick={() => go.thread(bot.id)}
+      >
+        <BotFace look={bot.look} size="tiny" isLit={isLit} />
+        <SidebarItemTitle>
+          <span className={hasReply ? "font-semibold" : ""}>{bot.name}</span>
+        </SidebarItemTitle>
+        {/* 和上面的数量右对齐；悬停时让出位置给更多操作。 */}
+        <span className="flex shrink-0 [@media(hover:hover)]:group-focus-within/bot:opacity-0 [@media(hover:hover)]:group-hover/bot:opacity-0">
+          <BotBadge bot={bot} />
+        </span>
+        {news && <span className="sr-only">{news}</span>}
+      </NavigationRow>
+      <BotMenu
+        bot={bot}
+        className="absolute right-1 opacity-0 transition-opacity group-hover/bot:opacity-100 focus-within:opacity-100 has-[[aria-expanded=true]]:opacity-100 [@media(hover:none)]:opacity-100"
+      />
+    </li>
   );
 }
 
@@ -141,7 +297,10 @@ function useProjectGroups(items: readonly Matter[]): readonly ProjectGroup[] {
 
 function Matters() {
   const { view, matters } = useSupervisor();
-  const items = useStore(matters.store, (state) => state.items);
+  // 交给 Bot 的那几份在它们自己那边看。
+  const items = useStore(matters.store, (state) => state.items).filter(
+    (matter) => isOwnedBy(matter, mainBot),
+  );
   const isLoaded = useStore(matters.store, (state) => state.isLoaded);
   const endedTotal = useStore(matters.store, (state) => state.endedTotal);
   const page = useStore(view, (state) => state.page);
@@ -239,12 +398,15 @@ function Group({
   name,
   isOpen: isExpanded,
   isLit = false,
+  action,
   onToggle,
   children,
 }: {
   readonly name: string;
   readonly isOpen: boolean;
   readonly isLit?: boolean;
+  /** 悬停到这一组才出来的操作，放在名字那一行的最右。 */
+  readonly action?: ReactNode;
   readonly onToggle: () => void;
   readonly children: ReactNode;
 }) {
@@ -253,17 +415,24 @@ function Group({
     isLit && !isExpanded ? "text-warn-ink" : "text-ink-mute hover:text-ink";
   return (
     <section aria-label={name} className="group/section min-w-0">
-      <NavigationRow
-        layout="tree"
-        aria-expanded={isExpanded}
-        className={`gap-1 pl-2.5 text-ui-sm font-medium ${tone}`}
-        onClick={onToggle}
-      >
-        <span className="min-w-0 truncate">{name}</span>
-        <ChevronRightIcon
-          className={`ui-icon-14 shrink-0 text-ink-ghost ${treeChevronClass} ${isExpanded ? "rotate-90 opacity-0 group-focus-within/section:opacity-100 group-hover/section:opacity-100 [@media(hover:none)]:opacity-100" : ""}`}
-        />
-      </NavigationRow>
+      <div className="flex items-center pr-1">
+        <NavigationRow
+          layout="tree"
+          aria-expanded={isExpanded}
+          className={`min-w-0 flex-1 gap-1 pl-2.5 text-ui-sm font-medium ${tone}`}
+          onClick={onToggle}
+        >
+          <span className="min-w-0 truncate">{name}</span>
+          <ChevronRightIcon
+            className={`ui-icon-14 shrink-0 text-ink-ghost ${treeChevronClass} ${isExpanded ? "rotate-90 opacity-0 group-focus-within/section:opacity-100 group-hover/section:opacity-100 [@media(hover:none)]:opacity-100" : ""}`}
+          />
+        </NavigationRow>
+        {action && (
+          <span className="flex shrink-0 opacity-0 transition-opacity group-hover/section:opacity-100 focus-within:opacity-100 [@media(hover:none)]:opacity-100">
+            {action}
+          </span>
+        )}
+      </div>
       <TreeBranch open={isExpanded}>
         <ul className="flex flex-col">{children}</ul>
       </TreeBranch>

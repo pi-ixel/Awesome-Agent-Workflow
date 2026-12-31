@@ -6,6 +6,7 @@ import { insidePath, workspaceTargetPath } from "../../../../shared/panelPaths.t
 import { useWorkspaceValue } from "../../ui/bindings/workspaceView.ts";
 import { useConversation, useSessionValue } from "../../ui/bindings/conversationView.ts";
 import { useProject } from "../../ui/bindings/projectView.tsx";
+import { isPrivateWorkspace } from "../../workspace/knownPaths.ts";
 import { ConversationDocumentContext } from "./documentView.ts";
 import { MessageAttachments } from "./MessageAttachments.tsx";
 import { memo, useCallback, useContext, useMemo, useState } from "react";
@@ -36,8 +37,12 @@ function ReplyForkAction({
   readonly target: SessionForkSelection["target"];
 }) {
   const session = useConversation()?.session;
+  // 私有工作区不在项目列表里，分出去的会话没有地方能找到。
+  const isPrivate = useWorkspaceValue((state) =>
+    isPrivateWorkspace(state, target.workspacePath),
+  );
   const status = useSessionValue((state) => {
-    if (!state.isBound || !state.supportsFork) return null;
+    if (isPrivate || !state.isBound || !state.supportsFork) return null;
     const canFork = replyForkPoint(state, item) !== undefined;
     if (!canFork && !(state.supportsForkCursor && state.requiresReplyCursor))
       return null;

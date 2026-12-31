@@ -6,14 +6,20 @@ import {
   type ToolRunner,
 } from "../../../src/plugins/supervisor/agent/toolset.ts";
 import { toolServer } from "../../../src/plugins/supervisor/agent/definitions.ts";
+import { mainFrom } from "../../../src/plugins/supervisor/bots/store.ts";
 import type { Recorder } from "../../../src/plugins/supervisor/ledger/recorder.ts";
+import { defaultSettings } from "../../../src/plugins/supervisor/settings/settings.ts";
 import type { TurnTrigger } from "../../../src/plugins/supervisor/threads/threads.ts";
 import type { SessionEvent } from "../../../src/plugins/agentRuntime/events.ts";
 import type { AgentToolCall } from "../../../src/plugins/host/types.ts";
 import type { SessionToolProvider } from "../../../src/plugins/project/service.ts";
+import { insidePath } from "../../../src/shared/panelPaths.ts";
 import { home, settle, web } from "./harness.ts";
 
 type Context = Parameters<SessionToolProvider>[0];
+const supervisor = mainFrom(defaultSettings);
+/** 「m-1」这段对话的存放位置。 */
+const drafts = "D:/docs/公告";
 
 async function setup() {
   let receive: (call: AgentToolCall) => void = () => {};
@@ -23,6 +29,8 @@ async function setup() {
   const callers: Caller[] = [];
   const steps: (readonly [string, { name: string; isFailed?: true }])[] = [];
   const triggers = new Map<string, TurnTrigger>();
+  /** 会话在干的那件事，用户说过什么。 */
+  const saidIn = new Map<string, string>();
   /** 各段对话存下的当前一段。 */
   const saved = new Map<string, string>();
   const observed = vi.fn<Recorder["observe"]>();
@@ -55,7 +63,8 @@ async function setup() {
     },
     home: () => home,
     threads: {
-      threadOf: (sessionId) => (sessionId === "s-main" ? "main" : undefined),
+      threadOf: (sessionId) =>
+        ({ "s-main": "main", "s-draft": "m-1" })[sessionId],
       threadOfDirectory: (cwd) => cwd?.split("/threads/")[1],
       currentTurn: (sessionId) => {
         const trigger = triggers.get(sessionId);
@@ -69,7 +78,14 @@ async function setup() {
       },
     },
     isMatter: (threadId) => threadId.startsWith("m-"),
+    ownerOf: (threadId) => ({
+      bot: threadId === "m-1" ? { ...supervisor, folder: drafts } : supervisor,
+      isLead: true,
+    }),
+    saidFor: ({ sessionId }) => saidIn.get(sessionId),
+    canLook: (path) => insidePath(web, path),
     extras: () => [],
+    reminder: (threadId) => `提醒 ${threadId}`,
     run,
     recorder: {
       record: (_call, _caller, work) => work(undefined),
@@ -113,6 +129,7 @@ async function setup() {
     return replies.find(([id]) => id === callId);
   };
   return {
+    saidIn,
     toolset,
     open,
     call,
@@ -269,6 +286,61 @@ it("自己的工具不用逐次批准：认各 Agent 的写法，改文件、跑
   );
 });
 
+it("看用户的项目、往自己的位置写稿不用逐次批准；改项目、跑命令、看别处和密钥照常问", async () => {
+  const { provider } = (await setup()).toolset;
+  /** OpenCode 只说要进哪个目录，是看还是改看对应的那次调用。 */
+  const enters = (
+    path: string,
+    toolKind: string | null,
+    { sessionId = "s-main", at = home, input = {} } = {},
+  ) =>
+    provider.isTrustedCall?.(
+      at,
+      {
+        title: path,
+        kind: "other",
+        rawInput: { filepath: path, parentDir: path },
+        locations: [{ path }],
+      },
+      {
+        sessionId,
+        ...(toolKind
+          ? { call: { toolKind, rawInput: { filePath: path, ...input } } }
+          : {}),
+      },
+    );
+  const code = `${web}\\src\\cart.ts`;
+  expect(enters(code, "read")).toBe(true);
+  expect(enters(web, "search", { input: { pattern: "/合计/" } })).toBe(true);
+  expect(enters(`${web}/.env.example`, "read")).toBe(true);
+  // 自己的目录和存放位置，看和写都行；别人的存放位置不行。
+  const mine = { sessionId: "s-draft" };
+  expect(enters(`${drafts}/满减.md`, "edit", mine)).toBe(true);
+  expect(enters(`${home}/threads/m-1/稿子.md`, "edit", mine)).toBe(true);
+  expect(enters(`${drafts}/满减.md`, "edit")).toBe(false);
+  expect(enters(`${home}/threads/m-1/稿子.md`, "edit")).toBe(false);
+
+  for (const kind of ["edit", "delete", "move", "execute", null])
+    expect(enters(code, kind), String(kind)).toBe(false);
+  expect(enters(`${drafts}/满减.md`, "delete", mine)).toBe(false);
+  for (const path of [
+    "D:/private/账单.xlsx",
+    `${web}/../private/账单.xlsx`,
+    `${web}-old/cart.ts`,
+    `${web}/.env`,
+    `${web}/config/.env.local`,
+    `${web}/certs/server.pem`,
+  ])
+    expect(enters(path, "read"), path).toBe(false);
+  // 看的同时还碰了别处；不知道是哪段对话的；执行会话里的。
+  expect(enters(code, "read", { input: { path: "D:/private" } })).toBe(false);
+  expect(enters(code, "read", { sessionId: "s-unknown" })).toBe(false);
+  expect(enters(code, "read", { at: web })).toBe(false);
+  expect(provider.isTrustedCall?.(home, { title: code, kind: "read" })).toBe(
+    false,
+  );
+});
+
 it("它自带的工具做完时记一条，自己的工具不重复记", async () => {
   const test = await setup();
   const target = {
@@ -330,4 +402,48 @@ it("它自带的工具做完时记一条，自己的工具不重复记", async (
     { toolCallId: "1" },
     { toolCallId: "4" },
   ]);
+});
+
+it("自动放行时，它开的会话要推送、丢掉改动，用户没说过就停下来问；别人的会话不管", async () => {
+  const { toolset, saidIn } = await setup();
+  saidIn.set("s-work", "做个满减，先不推送");
+  const stops = (command: string, sessionId = "s-work") =>
+    toolset.provider.mustAskCall?.(
+      web,
+      { title: "bash", kind: "execute", rawInput: { command } },
+      { sessionId },
+    );
+  for (const command of [
+    "git push",
+    "git -C D:/dev/web push origin main",
+    "npm test && git push",
+    "git reset --hard HEAD~1",
+    "git clean -fd",
+    "gh pr merge 3",
+    "npm publish",
+  ])
+    expect(stops(command), command).toBe(true);
+  for (const command of [
+    "git status",
+    "git push --dry-run",
+    "git log --grep push",
+    "npm test",
+    "git reset HEAD a.ts",
+  ])
+    expect(stops(command), command).toBe(false);
+  expect(stops("git push", "s-other")).toBe(false);
+  saidIn.set("s-work", "改好直接推送到远端");
+  expect(stops("git push")).toBe(false);
+  expect(stops("git reset --hard")).toBe(true);
+});
+
+it("一轮里工具用得多，每 8 次在结果末尾再提醒一次约束", async () => {
+  const sv = await setup();
+  await sv.open({ sessionId: "s-main" });
+  const seen: string[] = [];
+  for (let index = 0; index < 16; index += 1)
+    seen.push((await sv.call("t-1", "matter_list"))![1]);
+  expect(
+    seen.flatMap((text, index) => (text.endsWith("提醒 main") ? [index] : [])),
+  ).toEqual([7, 15]);
 });

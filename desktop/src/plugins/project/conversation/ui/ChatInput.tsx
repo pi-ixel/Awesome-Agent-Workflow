@@ -560,6 +560,7 @@ export function ChatInput({
   const editorSubmission = useEditorSubmission({
     documents: fileContext?.fileReferences,
     project: activePath,
+    editedProject: fileContext?.project,
     agentKey,
     sessionId: activeSessionId,
     scope: draftKey,
