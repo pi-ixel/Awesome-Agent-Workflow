@@ -64,4 +64,5 @@ export const switchCoverage = {
   ],
   "plugins/mcp/ui/McpServiceDetails.tsx": [["browser_open 启用"]],
   "plugins/deskpilot/ui/Settings.tsx": [["启用 DeskPilot 桌面自动化"]],
+  "plugins/diagnostics/ui/StorageSettings.tsx": [["采集 Debug 日志"]],
 } satisfies Record<string, readonly (readonly [string, ...string[]])[]>;

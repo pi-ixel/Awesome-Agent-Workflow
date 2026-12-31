@@ -99,3 +99,21 @@ it("生产代码中所有 PowerShell -File 调用点都必须经过 verbatim 路
   }
   expect(offenders).toEqual([]);
 });
+
+it("#899 安装目录与存储位置均支持手动编辑、合法性校验与自动创建目录", () => {
+  const installerApp = read("src-tauri/installer/ui/app.js");
+  expect(installerApp).toMatch(/<input\s+id="path"/);
+  expect(installerApp).toMatch(/<button\s+id="browse"/);
+
+  const installerRs = productionPart(read("src-tauri/src/installer_ui.rs"));
+  expect(installerRs).toContain("fn validate_destination_filesystem");
+  expect(installerRs).toContain("ParentDir");
+
+  const nsi = read("src-tauri/installer/installer.nsi");
+  expect(nsi).toContain('CreateDirectory "$INSTDIR"');
+  expect(nsi).toContain("file-error:mkdir:-:$INSTDIR");
+
+  const storageRs = productionPart(read("src-tauri/src/storage_location.rs"));
+  expect(storageRs).toContain("fn normalize_user_directory");
+  expect(storageRs).toMatch(/plan_scheduled_target[\s\S]*?fs::create_dir_all\(&parent\)/);
+});

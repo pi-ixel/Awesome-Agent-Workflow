@@ -76,10 +76,12 @@
       .titlebar button:hover { background: #ffffff12; color: white; }
       .titlebar #close:hover:not(:disabled) { background: #bf4151; }
       .titlebar button:disabled { opacity: .3; cursor: not-allowed; }
-      .path-picker { display: flex; align-items: center; text-align: left; gap: 12px; width: 100%; }
-      .path-picker span { flex: 1; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-      .path-picker svg { flex-shrink: 0; color: var(--muted); }
-      .path-picker:hover:not(:disabled) { border-color: #808080; background: #222222; }
+      .path-row { display: flex; align-items: stretch; gap: 8px; width: 100%; }
+      .path-input { flex: 1; min-width: 0; }
+      .path-input:hover:not(:disabled), .path-input:focus { border-color: #808080; background: #222222; }
+      .path-input:disabled { opacity: 0.6; cursor: default; }
+      .path-browse { display: grid; place-items: center; width: 42px; flex-shrink: 0; padding: 0; color: var(--muted); }
+      .path-browse:hover:not(:disabled) { border-color: #808080; background: #222222; color: var(--text); }
       .primary:disabled {
         opacity: 0.55;
       }

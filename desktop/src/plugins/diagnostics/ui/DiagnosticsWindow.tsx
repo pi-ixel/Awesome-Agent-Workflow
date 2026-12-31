@@ -60,6 +60,7 @@ export function DiagnosticsWindow({
   const [snapshot, setSnapshot] = useState<DiagnosticsSnapshot | null>(null);
   const [resources, setResources] = useState<ResourceSnapshot | null>(null);
   const [readError, setReadError] = useState("");
+  const [togglingDebug, setTogglingDebug] = useState(false);
   const [exporting, setExporting] = useState(false);
   const [exportFeedback, setExportFeedback] = useState<{
     text: string;
@@ -386,6 +387,21 @@ export function DiagnosticsWindow({
       update(false, `无法提交测速：${String(e)}`);
     }
   }
+  async function toggleDebugLogging(next: boolean) {
+    if (!reader.isNative() || !reader.setDebugLogging || togglingDebug) return;
+    setTogglingDebug(true);
+    try {
+      const enabled = await reader.setDebugLogging(next);
+      setStatus((current) =>
+        current ? { ...current, debugLogging: enabled } : current,
+      );
+      setReadError("");
+    } catch (e) {
+      setReadError(`无法切换 Debug 日志开关：${String(e)}`);
+    } finally {
+      setTogglingDebug(false);
+    }
+  }
   const globalError = !reader.isNative()
     ? "诊断历史需要 Desktop 原生服务，请在桌面客户端打开。"
     : readError;
@@ -400,7 +416,7 @@ export function DiagnosticsWindow({
         description={
           tab === "storage"
             ? "本地数据占用、保存状态与分类清理"
-            : "关闭此窗口不影响采集 · ACP 原文包含消息、工具参数及图片数据"
+            : "默认采集 info 及以上 · 关闭此窗口不影响采集 · ACP 原文包含消息、工具参数及图片数据"
         }
         actions={
           tab === "logs" && (
@@ -412,6 +428,16 @@ export function DiagnosticsWindow({
                 >
                   {exportFeedback.text}
                 </span>
+              )}
+              {reader.setDebugLogging && (
+                <Checkbox
+                  label="采集 Debug 日志"
+                  checked={Boolean(status?.debugLogging)}
+                  disabled={!reader.isNative() || togglingDebug}
+                  onChange={(next) => {
+                    void toggleDebugLogging(next);
+                  }}
+                />
               )}
               <ActionButton
                 tone="secondary"

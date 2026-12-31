@@ -489,6 +489,7 @@ export type DiagnosticsCommand =
   | "update_cache_remove"
   | "diagnostics_open"
   | "diagnostics_status"
+  | "diagnostics_set_debug"
   | "diagnostics_snapshot"
   | "diagnostics_storage_list"
   | "diagnostics_storage_remove"

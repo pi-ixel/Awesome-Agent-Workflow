@@ -309,6 +309,7 @@
         "createStorageSettings/Monitor"
       ],
       "布局与操纵": [
+        "DebugLoggingSetting",
         "createStorageSettings/Settings",
         "createStorageSettings/Settings/render"
       ]

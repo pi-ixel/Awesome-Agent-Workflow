@@ -76,6 +76,11 @@ export class DesktopDiagnostics {
     );
     this.reader = {
       ...reader,
+      setDebugLogging: async (enabled) => {
+        const next = await reader.setDebugLogging!(enabled);
+        this.collector?.setDebugLogging(next);
+        return next;
+      },
       ...(host.isNative() && !ownsStorage && typeof BroadcastChannel === "function"
         ? { subscribeCaptureHealth }
         : {}),
@@ -133,9 +138,6 @@ export class DesktopDiagnostics {
     }
     this.opening = this.host
       .request<void>("diagnostics_open")
-      .then(() => {
-        if (!this.disposed) this.collector?.setObserving(true);
-      })
       .catch((error: unknown) => {
         if (this.disposed) return;
         this.createLogger("diagnostics").error("打开诊断窗口失败", { error: String(error) });

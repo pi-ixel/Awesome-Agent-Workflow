@@ -1029,10 +1029,18 @@ describe("TD-021 全局浮层与原生页面遮挡", () => {
     }
   });
 
-  it("全局模态出现时隐藏原生页面并展示柔和占位层，删除后恢复", async () => {
+  it("全局模态出现时先截取当前页帧铺底再隐藏原生页面，删除后恢复", async () => {
     const fake = host();
     const setVisible = vi.fn().mockResolvedValue(undefined);
+    let resolvePreview!: (value: string) => void;
+    const capturePreview = vi.fn(
+      () =>
+        new Promise<string>((resolve) => {
+          resolvePreview = resolve;
+        }),
+    );
     fake.setVisible = setVisible;
+    fake.capturePreview = capturePreview;
     fake.createSpace = vi.fn().mockResolvedValue(spaceWithTab());
     fake.snapshot = vi.fn().mockResolvedValue(spaceWithTab());
     const view = render(<BrowserPanel host={fake} sessionId="session-a" visible />);
@@ -1044,11 +1052,22 @@ describe("TD-021 全局浮层与原生页面遮挡", () => {
     document.body.append(modal);
     try {
       await waitFor(() =>
+        expect(capturePreview).toHaveBeenCalledWith("session-a", "tab-1"),
+      );
+      // 截图帧未返回前不提前隐藏原生页面，避免先闪白屏
+      expect(setVisible).not.toHaveBeenCalledWith("session-a", "tab-1", false);
+      resolvePreview("data:image/jpeg;base64,AAAA");
+      await waitFor(() =>
         expect(setVisible).toHaveBeenCalledWith("session-a", "tab-1", false),
       );
-      expect(
-        view.container.querySelector('[data-browser-occluded="true"]'),
-      ).toBeInTheDocument();
+      const occluded = view.container.querySelector(
+        '[data-browser-occluded="true"]',
+      );
+      expect(occluded).toBeInTheDocument();
+      expect(occluded?.getAttribute("data-browser-occluded-snapshot")).toBe("true");
+      expect(occluded?.querySelector("img")?.getAttribute("src")).toBe(
+        "data:image/jpeg;base64,AAAA",
+      );
       modal.remove();
       await waitFor(() =>
         expect(setVisible).toHaveBeenLastCalledWith("session-a", "tab-1", true),

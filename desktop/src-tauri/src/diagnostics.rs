@@ -62,7 +62,7 @@ struct Service {
     store: Arc<Mutex<Store>>,
     dropped: AtomicU64,
     raw_pending_bytes: AtomicU64,
-    observing_debug: AtomicBool,
+    debug_logging: AtomicBool,
     error: Arc<Mutex<Option<String>>>,
     snapshot: Mutex<Value>,
     probes: Mutex<VecDeque<String>>,
@@ -559,7 +559,7 @@ pub(crate) fn start_writer(root: PathBuf, capacity: usize) -> Result<(), String>
             store,
             dropped: AtomicU64::new(0),
             raw_pending_bytes: AtomicU64::new(0),
-            observing_debug: AtomicBool::new(false),
+            debug_logging: AtomicBool::new(false),
             error,
             snapshot: Mutex::new(Value::Null),
             probes: Mutex::new(VecDeque::new()),
@@ -677,7 +677,7 @@ pub async fn diagnostics_flush() -> Result<(), String> {
 }
 pub fn log(level: &str, channel: &str, message: &str, context: Value) {
     if level == "debug"
-        && service().is_ok_and(|svc| !svc.observing_debug.load(Ordering::Relaxed))
+        && service().is_ok_and(|svc| !svc.debug_logging.load(Ordering::Relaxed))
     {
         return;
     }
@@ -1039,10 +1039,32 @@ pub fn diagnostics_storage_remove(
 pub fn diagnostics_status(app: tauri::AppHandle) -> Result<Value, String> {
     let service = service()?;
     let observing = app.get_webview_window("diagnostics").is_some();
-    service.observing_debug.store(observing, Ordering::Relaxed);
+    let debug_logging = service.debug_logging.load(Ordering::Relaxed);
     Ok(json!({"now": now(),
         "droppedBatches": service.dropped.load(Ordering::Relaxed), "error": *service.error.lock().unwrap(),
-        "observing": observing, "latestId": service.store.lock().unwrap().last}))
+        "observing": observing, "debugLogging": debug_logging, "latestId": service.store.lock().unwrap().last}))
+}
+
+#[tauri::command]
+pub fn diagnostics_set_debug(webview: tauri::Webview, enabled: bool) -> Result<bool, String> {
+    if !is_diagnostics_view(webview.label()) {
+        return Err("无权修改 Debug 日志开关".into());
+    }
+    let service = service()?;
+    let previous = service.debug_logging.swap(enabled, Ordering::Relaxed);
+    if previous != enabled {
+        log(
+            "info",
+            "diagnostics",
+            if enabled {
+                "已开启 Debug 日志采集"
+            } else {
+                "已关闭 Debug 日志采集"
+            },
+            json!({ "debugLogging": enabled }),
+        );
+    }
+    Ok(enabled)
 }
 #[tauri::command]
 pub fn diagnostics_snapshot(
@@ -1136,9 +1158,6 @@ pub async fn diagnostics_export(path: String, query: Query) -> Result<usize, Str
 }
 #[tauri::command]
 pub async fn diagnostics_open(app: tauri::AppHandle) -> Result<(), String> {
-    if let Ok(svc) = service() {
-        svc.observing_debug.store(true, Ordering::Relaxed);
-    }
     if let Some(window) = app.get_webview_window("diagnostics") {
         window.show().map_err(|e| e.to_string())?;
         window.unminimize().map_err(|e| e.to_string())?;
@@ -1609,9 +1628,9 @@ mod tests {
         start_writer(root.clone(), 4).unwrap();
         let svc = service().unwrap();
 
-        // 默认未打开诊断窗口时，原生 debug 日志静默跳过；打开后放开。
+        // 默认关闭 Debug 日志开关时，原生 debug 日志静默跳过；显式开启后记录。
         log("debug", "browser", "skipped-when-closed", json!({}));
-        svc.observing_debug.store(true, Ordering::Relaxed);
+        svc.debug_logging.store(true, Ordering::Relaxed);
         log("debug", "browser", "kept-when-open", json!({}));
         flush_service(svc, Duration::from_secs(5)).unwrap();
 

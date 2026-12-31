@@ -3,6 +3,9 @@ import { createOwnedSession } from "../../helpers/ownedSession.ts";
 import { EchoAgent } from "../../helpers/echo-agent.ts";
 import { createTransportPair } from "../../../src/plugins/acpConnection/protocol/transport/inMemoryTransport.ts";
 import { createChrysDialect } from "../../../src/plugins/agents/enhancements/icode/chrysDialect.ts";
+import { AcpSessionPool } from "../../../src/plugins/acpRuntime/sessions/AcpSessionPool.ts";
+import { AcpConnection } from "../../../src/plugins/acpConnection/channels/AcpConnection.ts";
+import { AcpConnectionPool } from "../../../src/plugins/acpConnection/pool/AcpConnectionPool.ts";
 
 describe("TD-04-I01 ACP MCP 注册", () => {
   it("session/new 携带每会话 HTTP MCP，并在真实 ID 返回后绑定", async () => {
@@ -277,5 +280,46 @@ describe("TD-04-I02 同会话主子不再建立身份登记", () => {
       ).toBe(true),
     );
     expect(onParticipantEvent).not.toHaveBeenCalled();
+  });
+});
+
+describe("Issue #1089 ACP 重连同步释放旧会话浏览器端点", () => {
+  it("AcpSessionPool.recover 在返回前必须等待 onSessionDisposed 完成", async () => {
+    const events: string[] = [];
+    let finishRevoke!: () => void;
+    const revokeGate = new Promise<void>((resolve) => {
+      finishRevoke = resolve;
+    });
+    const connectionPool = new AcpConnectionPool(() => {
+      const { client, peer } = createTransportPair();
+      const agent = new EchoAgent();
+      agent.attach(peer);
+      return Promise.resolve(new AcpConnection(client, 2));
+    }, undefined, undefined, 1);
+    await connectionPool.warm();
+    const sessionPool = new AcpSessionPool(connectionPool);
+    const session = sessionPool.createSession({
+      onSessionDisposed: async () => {
+        events.push("revoke:start");
+        await revokeGate;
+        events.push("revoke:end");
+      },
+    });
+    await session.initialize();
+    await session.newSession("D:/work");
+
+    let recoverResolved = false;
+    const recovering = sessionPool.recover(session).then(() => {
+      recoverResolved = true;
+      events.push("recover:done");
+    });
+
+    await vi.waitFor(() => expect(events).toContain("revoke:start"));
+    expect(recoverResolved).toBe(false);
+
+    finishRevoke();
+    await recovering;
+    expect(events).toEqual(["revoke:start", "revoke:end", "recover:done"]);
+    await connectionPool.shutdown({ force: true });
   });
 });

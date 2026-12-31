@@ -37,11 +37,37 @@ it("#1092 原生接管胶囊不得使用全局 TOPMOST 且必须跟随主窗最�
   expect(code).toContain("EVENT_OBJECT_HIDE");
 });
 
-it("#1085 非模态浮层在普通分栏模式同样走区域裁剪，模态遮挡有柔和占位层", () => {
+it("#1085 非模态浮层在普通分栏模式同样走区域裁剪，模态遮挡截取当前页帧铺底避免白屏", () => {
   const panel = read("src/plugins/browser/ui/BrowserPanel.tsx");
   expect(panel).toContain("const canClip = host.setOcclusion !== undefined;");
   expect(panel).not.toMatch(
     /const canClip = host\.setOcclusion\s*&&\s*floating/,
   );
   expect(panel).toContain('data-browser-occluded="true"');
+  expect(panel).toContain("host.capturePreview");
+  expect(panel).toContain("occlusionSnapshot");
+
+  const hostRs = read("src-tauri/src/browser/host.rs");
+  expect(hostRs).toContain("pub async fn browser_capture_preview");
+  expect(hostRs).toContain("CapturePreview");
+
+  const libRs = read("src-tauri/src/lib.rs");
+  expect(libRs).toContain("browser::host::browser_capture_preview");
+});
+
+it("#1089 重连须同步释放旧会话浏览器端点，吊销旧端点不得误伤已绑定的新会话", () => {
+  const pool = read("src/plugins/acpRuntime/sessions/AcpSessionPool.ts");
+  expect(pool).toMatch(
+    /async\s+recover\([\s\S]*?await\s+this\.disposers\.get\(session\)\?\.\(\)/,
+  );
+
+  const connections = read("src/plugins/acpRuntime/sessions/connections.ts");
+  expect(connections).toMatch(
+    /async\s+recover\([\s\S]*?this\.sessions\.delete\(session\)/,
+  );
+
+  const mcp = read("src-tauri/src/browser/mcp.rs");
+  expect(mcp).toMatch(
+    /pub fn browser_mcp_revoke[\s\S]*?if !still_active_for_session[\s\S]*?invalidate_session/,
+  );
 });

@@ -116,55 +116,67 @@ it("routes early Host logs, ACP logs and raw lines to the capture Fiber of their
   }
 });
 
-it("增量批量写入；debug 仅在诊断窗口打开或显式切换时临时放开", async () => {
+it("增量批量写入；打开诊断窗口不自动放开 debug，仅在显式开启 Debug 日志开关时记录 debug", async () => {
   vi.useFakeTimers();
   vi.setSystemTime(1000);
   let observing = true;
-  vi.mocked(invoke).mockImplementation((command) =>
-    Promise.resolve(
-      command === "diagnostics_status"
-        ? {
-            now: Date.now(),
-            debugUntil: 1801000,
-            observing,
-          }
-        : undefined,
-    ),
-  );
+  let debugLogging = false;
+  vi.mocked(invoke).mockImplementation((command, args) => {
+    if (command === "diagnostics_status") {
+      return Promise.resolve({
+        now: Date.now(),
+        debugUntil: 1801000,
+        observing,
+        debugLogging,
+      });
+    }
+    if (command === "diagnostics_set_debug") {
+      debugLogging = Boolean((args as { enabled?: boolean } | undefined)?.enabled);
+      return Promise.resolve(debugLogging);
+    }
+    return Promise.resolve(undefined);
+  });
   const context = new Context();
   try {
     const snapshot = vi.fn(() => ({ runtime: [] }));
     await installDesktopFoundation(context, undefined, snapshot);
     await vi.advanceTimersByTimeAsync(300);
     expect(snapshot).toHaveBeenCalledOnce();
-    expect(diagnosticsOwner(context.diagnostics).logs.getState().level).toBe("debug");
+    // 诊断窗口打开但未开启 Debug 开关时，仍保持 info 级别
+    expect(diagnosticsOwner(context.diagnostics).logs.getState().level).toBe("info");
+    context.diagnostics.createLogger("test").debug("未开开关时静默跳过");
     context.diagnostics.createLogger("test").info("只新增这一条", { operationId: "op-test" });
     await vi.advanceTimersByTimeAsync(250);
     const batches = vi
       .mocked(invoke)
       .mock.calls.filter(([name]) => name === "diagnostics_append");
     expect(JSON.stringify(batches.at(-1))).toContain("只新增这一条");
+    expect(JSON.stringify(batches.at(-1))).not.toContain("未开开关时静默跳过");
     expect(JSON.stringify(batches.at(-1))).not.toContain("主窗口启动");
+
+    // 显式开启 Debug 开关后，即使诊断窗口关闭也会记录 debug
     observing = false;
     const snapshots = snapshot.mock.calls.length;
+    await context.diagnostics.reader.setDebugLogging?.(true);
+    expect(diagnosticsOwner(context.diagnostics).logs.getState().level).toBe("debug");
     vi.setSystemTime(1802000);
     await vi.advanceTimersByTimeAsync(2000);
-    expect(diagnosticsOwner(context.diagnostics).logs.getState().level).toBe("info");
     expect(snapshot).toHaveBeenCalledTimes(snapshots);
-    context.diagnostics.createLogger("test").debug("诊断关闭后静默跳过");
-    await vi.advanceTimersByTimeAsync(250);
-    expect(JSON.stringify(vi.mocked(invoke).mock.calls)).not.toContain(
-      "诊断关闭后静默跳过",
-    );
-    diagnosticsOwner(context.diagnostics).setLogLevel("debug");
     expect(diagnosticsOwner(context.diagnostics).logs.getState().level).toBe("debug");
-    context.diagnostics.createLogger("test").debug("显式切换 debug 后记录");
+    context.diagnostics.createLogger("test").debug("显式开启 debug 后记录");
     await vi.advanceTimersByTimeAsync(250);
     expect(JSON.stringify(vi.mocked(invoke).mock.calls.at(-1))).toContain(
-      "显式切换 debug 后记录",
+      "显式开启 debug 后记录",
     );
-    diagnosticsOwner(context.diagnostics).setLogLevel("info");
+
+    // 显式关闭 Debug 开关后恢复 info
+    await context.diagnostics.reader.setDebugLogging?.(false);
     expect(diagnosticsOwner(context.diagnostics).logs.getState().level).toBe("info");
+    context.diagnostics.createLogger("test").debug("关闭开关后静默跳过");
+    await vi.advanceTimersByTimeAsync(250);
+    expect(JSON.stringify(vi.mocked(invoke).mock.calls)).not.toContain(
+      "关闭开关后静默跳过",
+    );
     createRuntimeStatusStore(context.diagnostics.createLogger("usage")).getState().handleSessionEvent({
       type: "usage_update",
       sessionId: "usage-session",

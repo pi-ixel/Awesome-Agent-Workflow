@@ -199,6 +199,12 @@ export class AcpSession implements AcpSessionPort {
     ));
   }
 
+  /** 主动失效并等待会话附属资源（如浏览器 MCP 端点）完成释放，供重连前同步收尾。 */
+  async disposeSessionResources(): Promise<void> {
+    this.invalidateConnection();
+    await this.disposeResources();
+  }
+
   invalidateConnection(): void {
     if (this.invalidated) return;
     this.invalidated = true;
@@ -475,6 +481,14 @@ export class AcpSession implements AcpSessionPort {
       replayForkHistory &&
       this.sessionId === sessionId &&
       this.dialect?.reusesToolsOnForkReplay;
+    const mergedMcpServers = reuseTools ? [] : this.mergeMcpServers(mcpServers);
+    this.logger.info("ACP session/load 下发工具配置", {
+      sessionId,
+      reuseTools: Boolean(reuseTools),
+      scopeReload: Boolean(options.scopeReload),
+      mcpServerCount: mergedMcpServers.length,
+      mcpServerNames: mergedMcpServers.map((server) => server.name),
+    });
     let didDispatch = false;
     const raw = await this.connection
       .request(
@@ -482,7 +496,7 @@ export class AcpSession implements AcpSessionPort {
         {
           sessionId,
           cwd,
-          mcpServers: reuseTools ? [] : this.mergeMcpServers(mcpServers),
+          mcpServers: mergedMcpServers,
           ...this.sessionDirectories(
             reuseTools ? undefined : additionalDirectories,
           ),
@@ -512,6 +526,11 @@ export class AcpSession implements AcpSessionPort {
       );
     }
     await this.bindSessionResult(sessionId, cwd, raw, result, !reuseTools);
+    this.logger.info("ACP session/load 完成", {
+      sessionId,
+      notifyReady: !reuseTools,
+      mcpServerNames: mergedMcpServers.map((server) => server.name),
+    });
     return { ...result, models: this.models, modes: this.modes };
   }
 

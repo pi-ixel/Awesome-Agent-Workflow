@@ -993,6 +993,10 @@ for (const deviceScaleFactor of [1, 1.25]) {
       await applyAppearance();
       for (const name of switchCoverage["plugins/project/ui/settings.tsx"].flat()) await expectSameInk(name);
       await expectSameInk("启用 DeskPilot 桌面自动化");
+      await expect(
+        page.getByRole("switch", { name: "采集 Debug 日志", exact: true }),
+      ).toBeChecked();
+      await expectSameInk("采集 Debug 日志");
       await expectSameInk("排序键名");
       await page.getByRole("button", { name: "添加自定义 Agent", exact: true }).click();
       const customAnswers = page.getByRole("switch", { name: "支持自定义回答", exact: true });

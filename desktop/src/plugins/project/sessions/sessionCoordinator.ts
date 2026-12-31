@@ -1380,6 +1380,13 @@ export function createSessionCoordinator({
       restore: async (session, options) => {
         const resolved = await toolsFor(runtime, options.sessionId, session);
         const setup = restoreSetup(options.sessionId, resolved, options.isCurrent);
+        sessionLogger.info("会话重连恢复 MCP 清单", {
+          sessionId: options.sessionId,
+          agentKey: runtime.agentKey,
+          runtimeId: session.runtimeId ?? "acp",
+          graceful,
+          extraMcpServers: resolved.servers.map((server) => server.name),
+        });
         try {
           await resourceDomains(getProtocol()).session.restore(session, {
             ...options,
@@ -3014,6 +3021,7 @@ export function createSessionCoordinator({
       const expectedParentId = historyId ? indexes.forks.parent({ workspacePath, agentKey, sessionId: historyId }) : undefined;
       const storedSource = historyId
         ? indexes.runtimeOf(workspacePath, agentKey, historyId) ??
+          retained?.session.runtimeId ??
           (expectedParentId ? getProtocol().selectedRuntime?.(adapter.id) : undefined) ?? "acp"
         : undefined;
       const runtimeId = handoff?.runtimeId ??
@@ -3024,10 +3032,12 @@ export function createSessionCoordinator({
           : await prepareProtocol(adapter, agentKey);
       if (retained && !isCurrent()) return null;
       const browser = getBrowser();
+      const acceptsTools =
+        protocol.acceptsSessionTools?.(adapter.id, runtimeId, handoff?.revision) !== false;
       const browserEndpoint =
         browser.isAvailable() &&
         !plugin?.onRefused &&
-        protocol.acceptsSessionTools?.(adapter.id, runtimeId, handoff?.revision) !== false
+        acceptsTools
           ? await browserOperation(
               "注册浏览器工具",
               () => browser.createMcpEndpoint(),
@@ -3035,6 +3045,20 @@ export function createSessionCoordinator({
               ["AGENT_CONTROL_DISABLED"],
             )
           : null;
+      if (retained || browserEndpoint) {
+        sessionLogger.info("会话浏览器 MCP 准备完成", {
+          workspacePath,
+          agentKey,
+          agentId: adapter.id,
+          runtimeId: runtimeId ?? "acp",
+          retained: Boolean(retained),
+          historyId: historyId ?? null,
+          browserAvailable: browser.isAvailable(),
+          acceptsSessionTools: acceptsTools,
+          endpointName: browserEndpoint?.name ?? null,
+          endpointId: browserEndpoint?.endpointId ?? null,
+        });
+      }
       const approval = approvalStore.getState();
       const acceptsRequests = () => {
         const target = retained ?? candidate;
@@ -3092,6 +3116,12 @@ export function createSessionCoordinator({
                   sessionId,
                 );
                 if (!endpoint || isBrowserEndpointDisposed) return;
+                sessionLogger.info("会话浏览器 MCP 已绑定", {
+                  sessionId,
+                  endpointName: browserEndpoint.name,
+                  endpointId: browserEndpoint.endpointId,
+                  retained: Boolean(retained),
+                });
                 releaseBrowserApprovals();
                 releaseBrowserApprovals = attachBrowserApprovals({
                   browser,
@@ -3136,6 +3166,12 @@ export function createSessionCoordinator({
             );
           }
           if (browserEndpoint) {
+            sessionLogger.info("会话浏览器 MCP 正在吊销", {
+              sessionId: session?.sessionId ?? null,
+              endpointName: browserEndpoint.name,
+              endpointId: browserEndpoint.endpointId,
+              retained: Boolean(retained),
+            });
             await browser.revokeMcpEndpoint(browserEndpoint.endpointId);
           }
         },

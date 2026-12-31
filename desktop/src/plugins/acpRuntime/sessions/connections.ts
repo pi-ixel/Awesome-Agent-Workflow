@@ -429,7 +429,12 @@ export class RuntimeConnections implements AcpProtocolResources {
   async recover(session: AcpSessionPort): Promise<void> {
     const pool = this.sessions.get(session);
     if (!pool) throw new Error("会话不属于当前连接池");
-    await pool.recover(session);
+    try {
+      await pool.recover(session);
+    } finally {
+      this.sessions.delete(session);
+      this.ordinary.delete(session);
+    }
   }
 
   async restore(
