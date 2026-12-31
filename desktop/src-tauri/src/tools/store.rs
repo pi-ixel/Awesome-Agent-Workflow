@@ -95,12 +95,14 @@ impl ToolStore {
             if let Ok(value) = serde_json::from_str::<serde_json::Value>(&text) {
                 if let Some(active) = value.get("active").and_then(|item| item.as_str()) {
                     if !active.trim().is_empty() {
-                        return PathBuf::from(active);
+                        return crate::storage_location::strip_verbatim_prefix(
+                            std::path::Path::new(active),
+                        );
                     }
                 }
             }
         }
-        self.data_root.clone()
+        crate::storage_location::strip_verbatim_prefix(&self.data_root)
     }
 
     /// 当前设备工具库的目录标识。旧记录尚未迁移时读原账号分区。
@@ -411,5 +413,21 @@ mod tests {
         assert!(real.join("tools/storage/u1/pilot.json").exists());
         let _ = std::fs::remove_dir_all(&root);
         let _ = std::fs::remove_dir_all(&real);
+    }
+
+    #[test]
+    fn strips_verbatim_prefix_from_storage_location_pointer() {
+        let root = temp_root("verbatim-pointer");
+        std::fs::write(
+            root.join("storage-location.json"),
+            serde_json::json!({ "active": r"\\?\D:\Custom\com.aaw.desktop" }).to_string(),
+        )
+        .unwrap();
+        let store = ToolStore::new(&root);
+        assert_eq!(
+            store.storage_root(),
+            PathBuf::from(r"D:\Custom\com.aaw.desktop")
+        );
+        let _ = std::fs::remove_dir_all(&root);
     }
 }

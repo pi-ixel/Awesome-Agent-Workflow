@@ -226,7 +226,7 @@ fn offline_webview() {
             crate::panel_file_search::panel_file_search_stop])
         .setup(move|app|{
             check_desktop();
-            assert_eq!(data_dir(app.handle()).unwrap(),data);
+            assert_eq!(data_dir(app.handle()).unwrap(), strip_verbatim_prefix(&data));
             let w=WebviewWindowBuilder::new(app,"main",WebviewUrl::App("index.html".into()))
                 .visible(false).focused(false).inner_size(1280.,800.)
                 .on_navigation(|url| matches!(url.host_str(),Some("tauri.localhost")) && matches!(url.scheme(),"http"|"https"))
