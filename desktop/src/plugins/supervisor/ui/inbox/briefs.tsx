@@ -171,6 +171,18 @@ export function StartPlanBlock({ matter }: { readonly matter: Matter }) {
   );
 }
 
+/** 另外挑过错的怎么处理的，或先给他看的还差哪些；平时的活没有这一块。 */
+export function CheckedBlock({ text }: { readonly text: string }) {
+  return (
+    <div className="flex flex-col gap-1">
+      <span className="text-ui-sm text-ink-mute">检查情况</span>
+      <p className="text-ui-sm leading-relaxed whitespace-pre-line text-ink [overflow-wrap:anywhere]">
+        {text}
+      </p>
+    </div>
+  );
+}
+
 /** 需要用户留意、默认取舍或体验确认的提示块。 */
 export function AttentionBlock({
   notes,

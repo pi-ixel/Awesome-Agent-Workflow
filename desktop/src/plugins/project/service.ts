@@ -366,6 +366,11 @@ export interface ProjectSessions extends Pick<
   forkPluginSession?(options: PluginForkOptions): Promise<SessionTarget>;
   /** 向会话的临时只读副本提问，返回它的回答；原会话不变。 */
   askSessionCopy?(question: SessionCopyQuestion): Promise<string>;
+  /** 开上或关掉 Agent 自己的只读模式，关掉时换回原来的；它没有这种模式时返回 false。 */
+  setSessionReadOnly?(
+    target: SessionTarget,
+    isReadOnly: boolean,
+  ): Promise<boolean>;
   /** 释放由插件打开的临时会话（取消进行中的轮次并归还连接池租约）。 */
   closePluginSession?(target: SessionTarget): Promise<void>;
   /**

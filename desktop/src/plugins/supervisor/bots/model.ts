@@ -69,6 +69,19 @@ export interface BotSkill {
   readonly own?: SkillText;
 }
 
+/** 哪类活做得不好、差在哪；改好并接连做对几件后自动去掉。 */
+export interface BotWeakness {
+  readonly what: string;
+  readonly why: string;
+  readonly at: number;
+}
+/** 只有用户能补上的一件事，和补上之后它能多做到什么；一次只提一件。 */
+export interface BotWish {
+  readonly text: string;
+  readonly why: string;
+  readonly at: number;
+}
+
 export interface Bot {
   readonly id: string;
   readonly name: string;
@@ -97,6 +110,12 @@ export interface Bot {
   /** 会话停下后自己去看、自己接着推进。 */
   readonly isAuto: boolean;
   readonly dailyLimit: number;
+
+  // ---- 靠不靠得住：由程序按真实的活来定，见 standing.ts ----
+  /** 实习：刚建，还没有连续几件真实的活通过复查。 */
+  readonly isTrial?: boolean;
+  readonly weak?: readonly BotWeakness[];
+  readonly wish?: BotWish | undefined;
 
   readonly createdAt: number;
   readonly updatedAt: number;
@@ -167,6 +186,29 @@ function parseRule(value: unknown): readonly BotRule[] {
 export const parseRules = (value: unknown): readonly BotRule[] =>
   Array.isArray(value) ? value.flatMap(parseRule) : [];
 
+function parseNote(value: unknown) {
+  if (!isRecord(value)) return undefined;
+  const at = typeof value.at === "number" ? value.at : 0;
+  return {
+    why: text(value.why),
+    what: text(value.what),
+    text: text(value.text),
+    at,
+  };
+}
+function parseWeak(value: unknown): readonly BotWeakness[] {
+  return (Array.isArray(value) ? value : []).flatMap((item) => {
+    const note = parseNote(item);
+    return note?.what ? [{ what: note.what, why: note.why, at: note.at }] : [];
+  });
+}
+function parseWish(value: unknown): BotWish | undefined {
+  const note = parseNote(value);
+  return note?.text
+    ? { text: note.text, why: note.why, at: note.at }
+    : undefined;
+}
+
 function parseLook(value: unknown): BotLook {
   const look = isRecord(value) ? value : {};
   return {
@@ -213,6 +255,9 @@ export function parseBot(value: unknown): Bot | null {
       typeof value.dailyLimit === "number" && value.dailyLimit >= 0
         ? value.dailyLimit
         : 60,
+    isTrial: value.isTrial === true,
+    weak: parseWeak(value.weak),
+    wish: parseWish(value.wish),
     createdAt: at,
     updatedAt: typeof value.updatedAt === "number" ? value.updatedAt : at,
   };

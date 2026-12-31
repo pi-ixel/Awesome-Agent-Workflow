@@ -2,6 +2,7 @@
 import type { WorkflowOption } from "../../workflow/types.ts";
 import { readGuide } from "../bots/prompt.ts";
 import { workflowsText, type createAskTools } from "./askTools.ts";
+import type { BotTools } from "./botTools.ts";
 import type { Caller } from "./caller.ts";
 import type { ConfigTools } from "./configTools.ts";
 import { isLedgerTool, type createLedgerTools } from "./ledgerTools.ts";
@@ -18,6 +19,7 @@ export function createToolRunner(owners: {
   readonly ledger: ReturnType<typeof createLedgerTools>;
   readonly schedules: ReturnType<typeof createScheduleTools>;
   readonly config: ConfigTools;
+  readonly bots: BotTools;
   readonly board: (
     name: string,
     args: Parameters<ToolRunner>[1],
@@ -32,6 +34,7 @@ export function createToolRunner(owners: {
     if (isScheduleTool(name)) return owners.schedules(name, args, caller);
     if (name.startsWith("matter_") || name.startsWith("work_"))
       return owners.matters(name, args, caller, started?.id);
+    if (name.startsWith("bot_")) return owners.bots(name, args, caller);
     if (name.startsWith("board_")) return owners.board(name, args);
     switch (name) {
       case "session_find":

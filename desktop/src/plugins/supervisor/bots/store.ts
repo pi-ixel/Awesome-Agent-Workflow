@@ -7,7 +7,7 @@ import { createStore } from "zustand/vanilla";
 import { describeUnknownError } from "../../../shared/errors.ts";
 import type { DocStore } from "../storage/docs.ts";
 import type { SupervisorSettings } from "../settings/settings.ts";
-import { mainSkills } from "./library.ts";
+import { currentSkills, mainSkills } from "./library.ts";
 import {
   botName,
   mainBot,
@@ -74,6 +74,14 @@ export function mainFrom(legacy: Legacy): Bot {
   };
 }
 
+/** 应用后来加的、换了编号的技能，存着的配置里也跟上。 */
+function skillsNow({ id, skills }: Bot): Bot["skills"] {
+  const current = currentSkills(skills);
+  return id === mainBot && !current.some((skill) => skill.id === "coach")
+    ? [...current, { id: "coach", isOn: true }]
+    : current;
+}
+
 export function createBots(deps: {
   readonly docs: DocStore;
   readonly legacy: () => Legacy;
@@ -118,7 +126,7 @@ export function createBots(deps: {
           .flatMap(({ data }) => {
             const bot = parseBot(data);
             if (!bot) isBroken = true;
-            return bot ? [bot] : [];
+            return bot ? [{ ...bot, skills: skillsNow(bot) }] : [];
           });
         store.setState({
           bots: [

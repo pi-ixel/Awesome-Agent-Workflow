@@ -3222,13 +3222,24 @@ export function createSessionCoordinator({
             .getState()
             .items.filter((item) => item.kind === "tool")
             .find(({ toolCallId }) => toolCallId === asked["toolCallId"]);
+          if (
+            sessionTools.mustRefuseCall(workspacePath, asked, {
+              sessionId,
+              call,
+            })
+          )
+            return Promise.resolve(rejectPermission(options));
           const isTrusted = sessionTools.isTrustedCall(workspacePath, asked, {
             sessionId,
             call,
           });
-          const auto =
-            resolveAutoPermission(mode, options, toolCall) ??
-            (isTrusted ? allowPermissionOnce(options) : null);
+          const auto = sessionTools.mustAskCall(workspacePath, asked, {
+            sessionId,
+            call,
+          })
+            ? null
+            : (resolveAutoPermission(mode, options, toolCall) ??
+              (isTrusted ? allowPermissionOnce(options) : null));
           if (auto !== null) {
             logger.info("已自动应答权限请求", {
               mode,
@@ -4326,6 +4337,36 @@ export function createSessionCoordinator({
   /** Agent 自己守得住的只读模式；没有就不分副本去问，免得改到项目里的文件。 */
   const readOnlyModes: readonly string[] = ["plan", "read-only"];
 
+  /** 开了只读的会话，和开之前用的模式。有的 Agent 换了模式不回报，自己记着。 */
+  const modesBefore = new WeakMap<SessionPort, string | undefined>();
+  /** 开上或关掉 Agent 自己的只读模式；它没有这种模式、会话没开着时返回 false。 */
+  async function setSessionReadOnly(
+    { workspacePath, agentKey, sessionId }: SessionTarget,
+    isReadOnly: boolean,
+  ): Promise<boolean> {
+    const session = findSessionRuntime(
+      workspacePath,
+      agentKey,
+      sessionId,
+    )?.session;
+    const { availableModes = [], currentModeId } = session?.modes ?? {};
+    const readOnly = readOnlyModes.find((mode) =>
+      availableModes.some(({ id }) => id === mode),
+    );
+    if (!session || !readOnly) return false;
+    const isOn = modesBefore.has(session) || currentModeId === readOnly;
+    if (isReadOnly === isOn) return true;
+    const next = isReadOnly
+      ? readOnly
+      : (modesBefore.get(session) ??
+        availableModes.find(({ id }) => !readOnlyModes.includes(id))?.id);
+    if (!next) return false;
+    await sessionDomains(session).model.setMode(next, { timeoutMs: 10_000 });
+    if (isReadOnly) modesBefore.set(session, currentModeId);
+    else modesBefore.delete(session);
+    return true;
+  }
+
   /** 副本里只放行读取类的工具；种类不明的也不放行。 */
   const copyToolKinds: ReadonlySet<string> = new Set([
     "read",
@@ -4860,6 +4901,7 @@ export function createSessionCoordinator({
     forkSession,
     forkPluginSession,
     askSessionCopy,
+    setSessionReadOnly,
     reviewFork,
     closeProjectRuntime,
     findSessionRuntime,

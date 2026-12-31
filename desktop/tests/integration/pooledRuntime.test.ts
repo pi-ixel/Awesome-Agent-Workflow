@@ -28,6 +28,7 @@ import {
   openPluginSessionRuntime,
   forkPluginSession,
   askSessionCopy,
+  setSessionReadOnly,
 } from "../helpers/projectCoordinatorFixture.ts";
 import { SessionFactory } from "../../src/plugins/project/conversation/SessionFactory.ts";
 import type { AgentsService } from "../../src/plugins/agents/service.ts";
@@ -1294,6 +1295,42 @@ async function openNodeSession(cwd = "/project"): Promise<string> {
   const target = await openPluginSessionRuntime({ workspacePath: "/project", cwd });
   return target.sessionId!;
 }
+
+it("插件让会话只能看：开上 Agent 自己的只读模式，之后换回原来的；没有这种模式时如实说", async () => {
+  await openRealWorkspace("/project", { forceNew: true });
+  const create = vi.mocked(createAgentTransport).getMockImplementation()!;
+  const agent: { modes?: object } = {};
+  const prepare = (peer: (typeof peers)[number]) => {
+    peer.handlers.set("session/new", () => ({ sessionId: `m-${++sequence}`, ...agent }));
+    peer.handlers.set("session/set_mode", () => ({}));
+  };
+  vi.mocked(createAgentTransport).mockImplementation(async (...args) => {
+    const client = await create(...args);
+    prepare(peers.find((item) => item.client === client)!);
+    return client;
+  });
+  peers.forEach(prepare);
+  const plain = await openPluginSessionRuntime({ workspacePath: "/project" });
+  expect(await setSessionReadOnly(plain, true)).toBe(false);
+
+  agent.modes = {
+    currentModeId: "build",
+    availableModes: ["ask", "build", "plan"].map((id) => ({ id, name: id })),
+  };
+  const target = await openPluginSessionRuntime({ workspacePath: "/project" });
+  expect(await setSessionReadOnly(target, true)).toBe(true);
+  expect(await setSessionReadOnly(target, true)).toBe(true);
+  expect(await setSessionReadOnly(target, false)).toBe(true);
+  expect(
+    peers
+      .flatMap((peer) => peer.received)
+      .filter(({ method }) => method === "session/set_mode")
+      .map(({ params }) => params),
+  ).toMatchObject([
+    { sessionId: target.sessionId, modeId: "plan" },
+    { sessionId: target.sessionId, modeId: "build" },
+  ]);
+});
 
 it("插件打开的几个会话落在同一条连接上时同时跑，不会一个等一个", async () => {
   await openRealWorkspace("/project", { forceNew: true });

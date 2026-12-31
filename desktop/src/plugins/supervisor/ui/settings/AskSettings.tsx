@@ -49,11 +49,11 @@ const icons: Readonly<Record<string, ComponentType<IconProps>>> = {
 export const askIcon = (action: string) => icons[action] ?? HandIcon;
 export const fixedAskTag = {
   text: fixedAsks.join("、"),
-  hint: "始终先问你",
+  hint: "固定事项，始终需要你确认",
 } as const;
 /** 分派来的默认不逐份请用户看，免得整件事还没好先来问几遍。 */
 export const acceptanceHint = (main: string) =>
-  `每一份都先给你看过再交回。不选时，${withName("", main, "分派的由它核对")}，你直接交代的做完给你看`;
+  `每项结果先由你确认，再交回。未选择时，${withName("", main, "分派的由它核对")}，你直接交代的由你确认`;
 
 /** 不开会话也不跑命令的 Bot 碰不到代码，那几类不列给它。 */
 export function askPresets(bot: Bot): readonly string[] {
@@ -64,6 +64,11 @@ export function askPresets(bot: Bot): readonly string[] {
     ...botAsks,
   ];
 }
+
+const dayText = (at: number) => {
+  const day = new Date(at);
+  return `${day.getMonth() + 1}-${day.getDate()}`;
+};
 
 export function AskSettings({ bot, onEdit }: SectionProps) {
   const { ledger } = useSupervisor();
@@ -96,6 +101,11 @@ export function AskSettings({ bot, onEdit }: SectionProps) {
           }
           onRemove={(before) => void onEdit({ kind: "ask", before })}
         />
+        <p className="mt-2 text-ui-sm leading-relaxed text-ink-mute">
+          {isMain
+            ? `未列出的事项由 ${bot.name} 自行决定；超出目标且无法判断时，再向你确认。`
+            : `未列出的事项由${withName("", bot.name, "自行决定")}；无法判断且影响结果时，先请示 ${main}。`}
+        </p>
       </Block>
       {allowed.length > 0 && (
         <Block title="已允许的操作">
@@ -108,9 +118,14 @@ export function AskSettings({ bot, onEdit }: SectionProps) {
                 <span className="flex min-w-0 flex-1 flex-wrap items-center gap-x-3">
                   <span className="min-w-0 [overflow-wrap:anywhere]">
                     {item.action}
-                    {item.isOnce ? "（只这一次）" : ""}
+                    {item.isOnce ? "（仅限一次）" : ""}
                   </span>
                   {item.project !== null && <ProjectTag path={item.project} />}
+                  {item.decidedAt !== undefined && (
+                    <span className="text-ui-sm text-ink-mute tabular-nums">
+                      {dayText(item.decidedAt)} 允许
+                    </span>
+                  )}
                 </span>
                 <span className={rowActionsClass}>
                   <RemoveAction

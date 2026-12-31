@@ -7,6 +7,7 @@ import { PlusIcon } from "../../../../shared/ui/icons.tsx";
 import { inSettings } from "../../bots/config.ts";
 import { mainBot, type Bot } from "../../bots/model.ts";
 import { BotMenu } from "../bots/BotMenu.tsx";
+import { BotBadge } from "../bots/BotStanding.tsx";
 import { BotFace } from "../fox/BotFace.tsx";
 import { iconClass } from "../parts.tsx";
 import { useGo, useRun, useSupervisor } from "../supervisorHooks.ts";
@@ -52,7 +53,7 @@ export function TeamSettings() {
           leadingIcon={<PlusIcon className="ui-icon-16" />}
           onClick={go.create}
         >
-          新建一个 Bot，让它长期负责一类工作
+          新建 Bot，长期负责一类工作
         </ActionButton>
       )}
     </Block>
@@ -73,11 +74,12 @@ function BotRow({ bot }: { readonly bot: Bot }) {
         <span className="flex min-w-0 flex-1 flex-col">
           <span className="flex min-w-0 items-baseline gap-2 text-ui-base">
             <span className="shrink-0 font-medium text-ink">{bot.name}</span>
+            <BotBadge bot={bot} />
             <span className="min-w-0 truncate text-ink-soft">{bot.duty}</span>
           </span>
           {bot.takes.length > 0 && (
             <span className="mt-0.5 text-ui-sm leading-relaxed text-ink-mute">
-              负责 {bot.takes.join("、")}
+              负责：{bot.takes.join("、")}
             </span>
           )}
         </span>

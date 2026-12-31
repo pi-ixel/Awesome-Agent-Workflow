@@ -6,6 +6,7 @@ import { IconButton } from "../../../../shared/ui/IconButton.tsx";
 import { IntegerSettingInput } from "../../../../shared/ui/SettingsPageParts.tsx";
 import { ActionButton, ToggleSwitch } from "../../../../shared/ui/controls.tsx";
 import {
+  HandIcon,
   PlayIcon,
   PlusIcon,
   RefreshIcon,
@@ -16,6 +17,8 @@ import type {
 } from "../../../scheduledTasks/service.ts";
 import { hasTool, mainBot } from "../../bots/model.ts";
 import { executorOf } from "../../schedules/executor.ts";
+import { maxPushes } from "../../works/runner.ts";
+import { limit } from "../../works/wake.ts";
 import { iconClass } from "../parts.tsx";
 import { useRun, useSchedules, useSupervisor } from "../supervisorHooks.ts";
 import {
@@ -29,7 +32,7 @@ import {
 const icon = "ui-icon-16";
 
 export function AutoSettings({ bot, onEdit }: SectionProps) {
-  // 不开会话的，活都是自己做完的，没有停下来要不要接着推进的事。
+  // 不开会话的，工作都由自己做完，没有停下来要不要继续的事。
   const hasSessions = bot.id === mainBot || hasTool(bot, "works");
   const value = <Field extends "isAuto" | "dailyLimit">(
     field: Field,
@@ -40,15 +43,27 @@ export function AutoSettings({ bot, onEdit }: SectionProps) {
       <Timers botId={bot.id} />
       {hasSessions && (
         <Block title="自动推进">
-          <Row icon={<PlayIcon className={icon} />} label="会话停下后继续推进">
+          <Row
+            icon={<PlayIcon className={icon} />}
+            label="会话停止后自动继续"
+            about={
+              bot.isAuto
+                ? "会话停止后，核对结果并安排后续工作"
+                : "会话停止后仅通知你，由你决定是否继续"
+            }
+          >
             <ToggleSwitch
-              label="会话停下后继续推进"
+              label="会话停止后自动继续"
               checked={bot.isAuto}
               onChange={(isAuto) => value("isAuto", isAuto)}
             />
           </Row>
           {bot.isAuto && (
-            <Row icon={<RefreshIcon className={icon} />} label="每日次数上限">
+            <Row
+              icon={<RefreshIcon className={icon} />}
+              label="每日次数上限"
+              about="达到上限后暂停，并询问你是否继续"
+            >
               <IntegerSettingInput
                 key={bot.dailyLimit}
                 label="每日自动推进次数上限"
@@ -62,6 +77,11 @@ export function AutoSettings({ bot, onEdit }: SectionProps) {
               />
             </Row>
           )}
+          <Row
+            icon={<HandIcon className={icon} />}
+            label="自动停止条件"
+            about={`连续 ${limit.quietMs / 60_000} 分钟无响应、单次运行满 ${limit.totalMs / 60_000} 分钟，或连续 ${maxPushes} 次推进没有新进展时停止，并通知你`}
+          />
         </Block>
       )}
     </>

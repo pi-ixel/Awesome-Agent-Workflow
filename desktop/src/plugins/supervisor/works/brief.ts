@@ -9,6 +9,7 @@ import {
   type Reference,
   type Work,
 } from "../matters/model.ts";
+import { critiqueGuide, tryRules } from "./critique.ts";
 
 /** 应用替 Supervisor 和 Bot 发的话都用这个来源，不算用户说的。 */
 export const supervisorSource = "supervisor";
@@ -118,6 +119,7 @@ export function briefMessage(
       work.isReadOnly
         ? "这一项只查看和分析，不要修改任何文件，也不要运行会改变东西的命令。"
         : "",
+      tryRules(matter.risk),
       reportGuide,
     ]
       .filter(Boolean)
@@ -125,6 +127,26 @@ export function briefMessage(
     `${voice.speaker} 交办，附目标和标准`,
   );
 }
+
+/** 找来挑错的：不附标准和怎么配合，免得照着清单看。 */
+export const critiqueMessage = (work: Work, { speaker }: Voice): Outgoing =>
+  message(
+    "事情做好了，准备交付。先想清楚哪里会出事、该怎么查，写成一份审视设计，先不动手查。",
+    work.task,
+    `${speaker} 请你挑错，附背景`,
+  );
+
+/** 之后对它说的：也不附标准，附上这一步怎么做。 */
+export const critiqueSay = (
+  work: Work,
+  text: string,
+  { speaker }: Voice,
+): Outgoing =>
+  message(
+    text,
+    `这条是 ${speaker} 说的，不是用户本人。\n\n${critiqueGuide(work.critiqueStep ?? "look")}`,
+    `${speaker} 说，附这一步怎么做`,
+  );
 
 /** 工作流收到的内容没有收起的部分，写成一整段。 */
 export const workflowBrief = (matter: Matter, work: Work, voice: Voice) =>

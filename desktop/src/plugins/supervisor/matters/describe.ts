@@ -50,7 +50,7 @@ const workStatusOf = ({ status, bot }: Work) =>
 
 export function describeWork(work: Work, isBrief = false): string {
   return [
-    `- [${work.id}] ${work.title}｜${workStatusOf(work)}｜${howText(work)}${work.project ? `｜${work.project}` : ""}${work.isReadOnly ? "｜只查看" : ""}${work.criteria?.length ? `｜负责 ${work.criteria.join("、")}` : ""}${work.after.length ? `｜等 ${work.after.join("、")} 做完` : ""}`,
+    `- [${work.id}] ${work.title}｜${workStatusOf(work)}｜${howText(work)}${work.project ? `｜${work.project}` : ""}${work.isCritique ? "｜交付前来挑错的，不负责做" : work.isReadOnly ? "｜只查看" : ""}${work.rework ? `｜打回过 ${work.rework.count} 次` : ""}${work.criteria?.length ? `｜负责 ${work.criteria.join("、")}` : ""}${work.after.length ? `｜等 ${work.after.join("、")} 做完` : ""}`,
     ...(work.session ? [`  会话 ID：${work.session.sessionId}`] : []),
     ...(work.note ? [`  情况：${work.note}`] : []),
     ...(work.outbox
@@ -161,6 +161,11 @@ export function describeMatter(
     ...(self === "你" ? [] : [`归 ${self} 管`]),
     ...(matter.parent ? [`Supervisor 交代的：${matter.origin.text}`] : []),
     `目标：${matter.goal || "（还没谈清）"}`,
+    ...(matter.risk
+      ? [
+          `出了错很难收回，交付前要另外挑错${matter.isDirect ? "；用户说直接交，不挑了" : ""}`,
+        ]
+      : []),
     matter.criteria.length
       ? `完成标准（做到 ${metCount(matter)}/${matter.criteria.length}）：\n${matter.criteria.map((item) => criterionLine(item, loose.includes(item))).join("\n")}`
       : "完成标准：（还没谈清）",

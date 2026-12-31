@@ -91,16 +91,24 @@ export function Line({
 export function Row({
   icon,
   label,
+  about,
   children,
 }: {
   readonly icon?: ReactNode;
   readonly label: string;
+  /** 开着、关着各是什么效果。 */
+  readonly about?: string;
   readonly children?: ReactNode;
 }) {
   return (
     <div className="flex min-h-11 items-center gap-3 border-t border-line text-ui-base text-ink first:border-t-0">
       {icon && <span className="flex shrink-0 text-ink-mute">{icon}</span>}
-      <span className="min-w-0 flex-1 [overflow-wrap:anywhere]">{label}</span>
+      <span
+        className={`flex min-w-0 flex-1 flex-col gap-0.5 [overflow-wrap:anywhere] ${about ? "py-2.5" : ""}`}
+      >
+        {label}
+        {about && <span className="text-ui-sm text-ink-mute">{about}</span>}
+      </span>
       {children}
     </div>
   );
@@ -437,4 +445,67 @@ export function useAdding() {
     return () => document.removeEventListener("keydown", cancel);
   }, [isAdding]);
   return [isAdding, setAdding] as const;
+}
+
+/** 点了去另一页，或就地展开的一行。 */
+export function FoldRow({
+  icon: mark,
+  label,
+  value,
+  isOpen,
+  onClick,
+}: {
+  readonly icon: ReactNode;
+  readonly label: string;
+  /** 不展开也看得到的一句，如有几个。 */
+  readonly value?: string;
+  /** 不给时是去另一页，不是就地展开。 */
+  readonly isOpen?: boolean;
+  readonly onClick: () => void;
+}) {
+  return (
+    <div className="border-t border-line">
+      <NavigationRow
+        layout="compound"
+        aria-expanded={isOpen}
+        className="min-h-11 w-full items-center gap-3 text-ui-base text-ink"
+        onClick={onClick}
+      >
+        <span className="flex shrink-0 text-ink-mute">{mark}</span>
+        <span className="min-w-0 flex-1">{label}</span>
+        {value && (
+          <span className="shrink-0 text-ui-sm text-ink-mute">{value}</span>
+        )}
+        <ChevronRightIcon
+          className={`ui-icon-14 mr-1 shrink-0 text-ink-mute transition-transform ${isOpen ? "rotate-90" : ""}`}
+        />
+      </NavigationRow>
+    </div>
+  );
+}
+
+export function Fold({
+  icon: mark,
+  label,
+  value,
+  children,
+}: {
+  readonly icon: ReactNode;
+  readonly label: string;
+  readonly value?: string;
+  readonly children: ReactNode;
+}) {
+  const [isOpen, setOpen] = useState(false);
+  return (
+    <section aria-label={label}>
+      <FoldRow
+        icon={mark}
+        label={label}
+        value={value}
+        isOpen={isOpen}
+        onClick={() => setOpen(!isOpen)}
+      />
+      {isOpen && <div className="pb-2 pl-7">{children}</div>}
+    </section>
+  );
 }

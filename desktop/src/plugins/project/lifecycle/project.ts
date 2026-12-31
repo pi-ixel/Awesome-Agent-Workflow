@@ -117,6 +117,7 @@ export type ProjectOperations = Pick<ProjectWorkspace, "registerProject"> &
     closePluginSession?: ProjectSessions["closePluginSession"];
     forkPluginSession?: ProjectSessions["forkPluginSession"];
     askSessionCopy?: ProjectSessions["askSessionCopy"];
+    setSessionReadOnly?: ProjectSessions["setSessionReadOnly"];
   } & Partial<Pick<ProjectSessions, "runBackgroundPrompt" | "backgroundPromptOptions">> & {
     attachPreloading(): () => void;
     beginDraft(path: string): SessionDraft;
@@ -393,6 +394,9 @@ export class DesktopProject {
             Promise.reject(new Error("当前会话无法分支"))
           );
         },
+        setSessionReadOnly: (target, isReadOnly) =>
+          this.operations.setSessionReadOnly?.(target, isReadOnly) ??
+          Promise.resolve(false),
         closePluginSession: (target) =>
           this.operations.closePluginSession?.(target) ?? Promise.resolve(),
         pluginSessionReady: (target) => this.operations.pluginSessionReady(target),

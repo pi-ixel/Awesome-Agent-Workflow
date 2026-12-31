@@ -24,6 +24,7 @@ import type {
 } from "../../src/plugins/project/conversation/types.ts";
 import type { ComposerPrefillListener } from "../../src/plugins/project/composer/types.ts";
 import type { SessionStatusViewState } from "../../src/plugins/project/types.ts";
+import type { Breach } from "../../src/plugins/supervisor/bots/breaches.ts";
 import { createBotConfig } from "../../src/plugins/supervisor/bots/config.ts";
 import { createBotLifecycle } from "../../src/plugins/supervisor/bots/lifecycle.ts";
 import { mainBot } from "../../src/plugins/supervisor/bots/model.ts";
@@ -362,6 +363,12 @@ const matters: readonly Matter[] = params.has("empty")
             criteria: ["c8"],
             status: "running",
             note: "在补差 1 分时的报错",
+            startedAt: at,
+            rework: {
+              count: 2,
+              why: "差 1 分时没有报错，财务会以为账是平的",
+              at,
+            },
           }),
           work("w3", "整单取消", {
             project: api,
@@ -453,6 +460,8 @@ const matters: readonly Matter[] = params.has("empty")
               detail: "来源填错时直接报错，不写入任何文件",
             },
           ],
+          checked:
+            "另外挑出 1 处：中途断开会留下半个目录。已经改好，断开后重装能接上",
           attention:
             "用例使用本地临时目录模拟技能源，未覆盖真实内网代理超时场景；如需补代理超时用例请点「提修改意见」。",
           at,
@@ -1022,6 +1031,23 @@ const runner = createWorkRunner({
   isExiting: () => false,
 } as unknown as Parameters<typeof createWorkRunner>[0]);
 const actions = createMatterActions({ matters: matterStore, runner });
+/** 未启用写入文件、运行命令，却用了。 */
+const breaches = createStore<readonly Breach[]>(() =>
+  params.has("breach")
+    ? [
+        {
+          threadId: params.get("thread") ?? "main",
+          at: Date.now(),
+          text: "写入了文件：docs/公告/会员日满减.md",
+        },
+        {
+          threadId: params.get("thread") ?? "main",
+          at: Date.now(),
+          text: "运行了命令：npm run build -- --mode production",
+        },
+      ]
+    : [],
+);
 const threads = createThreads({
   docs: store,
   project,
@@ -1672,6 +1698,10 @@ createRoot(document.getElementById("root")!).render(
       threads,
       bots,
       config,
+      breaches,
+      navigation: createStore(() => ({
+        sidebarCollapsed: params.has("collapsed"),
+      })),
       lifecycle,
       creation,
       files,

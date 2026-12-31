@@ -1,5 +1,6 @@
 /**
  * 汇报箱：Supervisor 和所有 Bot 共用一个，等用户处理的都在这里，不挤进主对话。
+ * 先展开第一件，处理完接着展开下一件，其余只留要他定的那句话。
  * 按谁、类型、项目、时间筛；处理过的收成一行，也能翻回去看。
  */
 import { useMemo, useState } from "react";
@@ -28,6 +29,7 @@ import {
   MatterAskCard,
   PermissionCard,
   ReportCard,
+  type CardFold,
 } from "./cards.tsx";
 import {
   inboxKinds,
@@ -76,38 +78,41 @@ export function InboxView() {
   const shown = all
     .filter((item) => matches(item, filter))
     .sort((a, b) => b.at - a.at);
+  const foldOf = useFolds(shown);
   const days = [...new Set(shown.map(({ at }) => startOfDay(at)))];
   return (
     <section
       aria-label="汇报箱"
       className="flex h-full min-h-0 min-w-0 flex-1 flex-col overflow-hidden bg-base"
     >
-      <header className="shrink-0 border-b border-line px-6 pt-2 pb-2.5">
-        <div className="flex min-h-8 items-center gap-3">
-          <h2 className="min-w-0 flex-1 text-ui-base font-semibold text-ink">
+      <header className="shrink-0 border-b border-line px-6 py-2">
+        <div className="flex min-h-8 flex-wrap items-center gap-x-4 gap-y-2">
+          <h2 className="shrink-0 text-ui-base font-semibold text-ink">
             汇报箱
           </h2>
-          <SegmentedControl
-            groupLabel="范围"
-            value={isAll ? "all" : "open"}
-            onChange={(value) => setAll(value === "all")}
-            options={[
-              {
-                value: "open",
-                label: open.length ? `未处理 ${open.length}` : "未处理",
-              },
-              { value: "all", label: "全部" },
-            ]}
-          />
+          {(open.length > 0 || done.length > 0) && (
+            <Filters
+              filter={filter}
+              items={[...open, ...done]}
+              onChange={change}
+              onClear={() => setFilter(noFilter)}
+            />
+          )}
+          <div className="ml-auto">
+            <SegmentedControl
+              groupLabel="范围"
+              value={isAll ? "all" : "open"}
+              onChange={(value) => setAll(value === "all")}
+              options={[
+                {
+                  value: "open",
+                  label: open.length ? `未处理 ${open.length}` : "未处理",
+                },
+                { value: "all", label: "全部" },
+              ]}
+            />
+          </div>
         </div>
-        {(open.length > 0 || done.length > 0) && (
-          <Filters
-            filter={filter}
-            items={[...open, ...done]}
-            onChange={change}
-            onClear={() => setFilter(noFilter)}
-          />
-        )}
       </header>
       {pageError && (
         <Callout
@@ -129,7 +134,7 @@ export function InboxView() {
                   {shown
                     .filter(({ at }) => startOfDay(at) === day)
                     .map((item) => (
-                      <Item key={item.id} item={item} />
+                      <Item key={item.id} item={item} fold={foldOf(item.id)} />
                     ))}
                 </div>
               </section>
@@ -157,14 +162,60 @@ export function InboxView() {
   );
 }
 
-function Item({ item }: { readonly item: InboxItem }) {
+/**
+ * 默认展开的只有一件。正在看的那件不因为来了新的就收起来，
+ * 处理掉了才轮到它下面那件；他自己点开、收起过的照他的。
+ */
+function useFolds(shown: readonly InboxItem[]): (id: string) => CardFold {
+  const [toggled, setToggled] = useState<ReadonlyMap<string, boolean>>(
+    () => new Map(),
+  );
+  const [lead, setLead] = useState<{
+    id: string;
+    at: number;
+    isNext: boolean;
+  }>();
+  const open = shown.filter(({ type }) => type !== "done");
+  if (!open.some(({ id }) => id === lead?.id)) {
+    const next = (lead && open.find(({ at }) => at <= lead.at)) ?? open[0];
+    if (next?.id !== lead?.id)
+      setLead(next && { id: next.id, at: next.at, isNext: lead !== undefined });
+  }
+  return (id) => {
+    const isOpen = toggled.get(id) ?? id === lead?.id;
+    return {
+      isOpen,
+      isNext: id === lead?.id && lead.isNext && !toggled.has(id),
+      onToggle: () => setToggled((map) => new Map(map).set(id, !isOpen)),
+    };
+  };
+}
+
+function Item({
+  item,
+  fold,
+}: {
+  readonly item: InboxItem;
+  readonly fold: CardFold;
+}) {
   switch (item.type) {
     case "matter":
-      return <MatterAskCard matter={item.matter} botId={item.botId} />;
+      return (
+        <MatterAskCard matter={item.matter} botId={item.botId} fold={fold} />
+      );
     case "permission":
-      return <PermissionCard item={item.permission} botId={item.botId} />;
+      return (
+        <PermissionCard item={item.permission} botId={item.botId} fold={fold} />
+      );
     case "run":
-      return <ReportCard item={item.run} name={item.name} botId={item.botId} />;
+      return (
+        <ReportCard
+          item={item.run}
+          name={item.name}
+          botId={item.botId}
+          fold={fold}
+        />
+      );
     case "done":
       return <DoneRow item={item} />;
   }
@@ -202,7 +253,7 @@ function Filters({
     ),
   ].map(([label, value]) => ({ value, label }));
   return (
-    <div className="mt-2 flex flex-wrap items-center gap-2">
+    <div className="flex flex-wrap items-center gap-2">
       {people.length > 1 && (
         <MultiListbox
           label="谁的"

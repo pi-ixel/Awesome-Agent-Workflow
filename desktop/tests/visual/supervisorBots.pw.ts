@@ -1,7 +1,9 @@
 import { expect, test, type Locator, type Page } from "@playwright/test";
 import {
   draftBot,
+  fits,
   inbox,
+  openCard,
   openTab,
   progress,
   shoot,
@@ -24,7 +26,11 @@ test("侧栏：Bot 在汇报箱下面，能收起，收着也看得出有事等�
   await page.goto(url(""));
   const rows = group(page).getByRole("listitem");
   // 有事在等用户的，读屏也听得到。
-  await expect(rows).toHaveText(["开发有事等你", "测试", "文案有事等你"]);
+  await expect(rows).toHaveText([
+    "开发待改进有事等你",
+    "测试实习",
+    "文案有事等你",
+  ]);
   const matters = sidebar(page).getByRole("navigation", { name: "事项" });
   await expect(matters.getByText("会员日满减上线")).toBeVisible();
   await expect(matters.getByText("上线前回归")).toHaveCount(0);
@@ -100,7 +106,7 @@ test("Bot 的对话：没说过话时写明它接什么活，点一下填进输�
     .click();
   const rules = page.getByRole("region", { name: "文案的规则" });
   await expect(rules.getByRole("listitem")).toHaveCount(2);
-  await expect(rules).toContainText("你说：以后标题都控制在 15 个字以内");
+  await expect(rules).toContainText("依据：“以后标题都控制在 15 个字以内”");
   await row(page, "文案").click();
   await notes.getByRole("button", { name: /^撤回/ }).click();
   await expect(notes).toContainText("已撤回");
@@ -183,8 +189,7 @@ test("交来的稿子：话里和清单里只显示文件名，点开在右边�
   page,
 }) => {
   await page.goto(url("page=inbox&pending"));
-  const box = inbox(page);
-  const card = box.locator("article").filter({ hasText: "十二月更新公告" });
+  const card = await openCard(page, "十二月更新公告");
   await card.scrollIntoViewIfNeeded();
   const names = card.getByRole("button", { name: "十二月更新.md" });
   await expect(names).toHaveCount(2);
@@ -238,8 +243,8 @@ test("新建：先问负责什么，挑一类就起草好，每步能改；建�
   await expect(view.getByRole("textbox", { name: "名称" })).toHaveValue("汇报");
 
   await view.getByRole("button", { name: "下一步" }).click();
-  await view.getByText("核对数据").click();
-  await expect(view.getByRole("checkbox", { name: "核对数据" })).toBeChecked();
+  await view.getByText("现状调研").click();
+  await expect(view.getByRole("checkbox", { name: "现状调研" })).toBeChecked();
   await view.getByRole("button", { name: "下一步" }).click();
   await view.getByRole("button", { name: "数字写明口径和来源" }).click();
   await view.getByRole("button", { name: "下一步" }).click();
@@ -376,7 +381,7 @@ test("新建：直接创建先说清跳过了哪几步、会按什么来；都�
   // 没建，去看跳过的第一步。
   await dialog.getByRole("button", { name: "查看能力" }).click();
   await expect(dialog).toHaveCount(0);
-  await expect(view.getByText("做这类工作要用到什么？")).toBeVisible();
+  await expect(view.getByText("完成这类工作需要哪些能力？")).toBeVisible();
   await view.getByRole("button", { name: "直接创建" }).click();
   await expect(dialog).toContainText("还有 3 步没有查看");
   await dialog.getByRole("button", { name: "按推荐创建" }).click();
@@ -422,6 +427,7 @@ test("汇报箱：核验依据是很长的命令时也不撑出卡片，点开�
   for (const width of [2000, 1100]) {
     await page.setViewportSize({ width, height: 1200 });
     await page.goto(url("page=inbox&pending"));
+    await openCard(page, "补充技能管理的回归用例");
     const checks = inbox(page).getByText(/--input-type=module/);
     const card = inbox(page)
       .locator("article")
@@ -452,19 +458,19 @@ test("设置·能力：工作方法点开看得到原文，改了还能恢复；
   const rows = skills.getByRole("listitem");
   const opens = rows.getByRole("button").filter({ has: page.locator("svg") });
   await expect(
-    opens.filter({ hasText: "撰写稿件" }).locator("svg"),
+    opens.filter({ hasText: "内容撰写" }).locator("svg"),
   ).toBeVisible();
   await shoot(page, "ability");
-  await rows.filter({ hasText: "撰写稿件" }).hover();
+  await rows.filter({ hasText: "内容撰写" }).hover();
   await shoot(page, "ability-hover");
-  await skills.getByText("撰写稿件").click();
+  await skills.getByText("内容撰写", { exact: true }).click();
   const dialog = page.getByRole("dialog", { name: "工作方法" });
   const text = dialog.getByLabel("步骤");
   const preset = await text.inputValue();
   await text.fill("先列提纲。");
   await dialog.getByRole("button", { name: "保存" }).click();
   await expect(dialog).toHaveCount(0);
-  await skills.getByText("撰写稿件").click();
+  await skills.getByText("内容撰写", { exact: true }).click();
   await expect(text).toHaveValue("先列提纲。");
   await shoot(page, "skill");
   await dialog.getByRole("button", { name: "恢复预置" }).click();
@@ -478,15 +484,56 @@ test("设置·能力：工作方法点开看得到原文，改了还能恢复；
   await shoot(page, "skill-add");
   await page.getByText("活动稿的口吻").click();
   await expect(skills.getByText("活动稿的口吻")).toBeVisible();
-  await page
-    .getByRole("region", { name: "工具" })
-    .getByRole("button", { name: "读写文件" })
-    .click();
-  await expect(
-    page
-      .getByRole("region", { name: "工具" })
-      .getByRole("button", { name: "读写文件" }),
-  ).toHaveAttribute("aria-pressed", "true");
+});
+
+test("设置·可选能力：每项写明能做什么、有什么限制；停用后说明由 Agent 遵守", async ({
+  page,
+}) => {
+  await page.goto(url("page=settings&bot=bot-dev"));
+  await openTab(page, "能力");
+  const scope = page.getByRole("region", { name: "可选能力" });
+  const files = scope.getByRole("switch", { name: "写入文件" });
+  await expect(files).not.toBeChecked();
+  await expect(scope).toContainText("应用不强制拦截");
+  await expect(scope.getByRole("listitem")).toHaveCount(5);
+  // 改不了的单独列，不占开关的位置。
+  const basic = page.getByRole("region", { name: "基本能力" });
+  await expect(basic.getByRole("listitem")).toHaveCount(6);
+  await expect(basic.getByRole("switch")).toHaveCount(0);
+  expect(await fits(page)).toEqual({ page: 0, wide: [] });
+  await shoot(page, "ability-scope");
+  const listed = scope.getByRole("listitem").filter({ hasText: "写入文件" });
+  await files.press("Space");
+  await expect(files).toBeChecked();
+  await expect(listed).not.toContainText("停用时");
+
+  // 约束的提醒随设置变化，规则页看得到原文。
+  await openTab(page, "规则");
+  const reminder = page.getByRole("region", { name: "每轮提醒" });
+  await expect(reminder).toBeVisible();
+  await shoot(page, "reminder");
+
+  await openTab(page, "定位");
+  const steps = page.getByRole("region", { name: "工作流程" });
+  await expect(steps.getByRole("listitem").first()).toContainText("接收工作");
+  const accepts = page.getByRole("switch", { name: /^接受 .* 分派$/ });
+  await accepts.press("Space");
+  await expect(page.getByRole("region", { name: "分派" })).toContainText(
+    /仅处理|由 .* 分派/,
+  );
+  await shoot(page, "position");
+});
+
+test("用了未启用的能力：对话里标明做了什么，长命令也不溢出", async ({
+  page,
+}) => {
+  await page.goto(url("thread=main&breach"));
+  const notes = page.getByText("使用了未启用的能力");
+  await expect(notes).toBeVisible();
+  await expect(page.getByText(/^写入了文件：/)).toBeVisible();
+  await expect(page.getByText(/^运行了命令：/)).toBeVisible();
+  expect(await fits(page)).toEqual({ page: 0, wide: [] });
+  await shoot(page, "breach");
 });
 
 test("设置·定位：换形象和主色马上看得到；范围能加能去；删除要确认", async ({
@@ -517,6 +564,40 @@ test("设置·定位：换形象和主色马上看得到；范围能加能去；
   await page.getByRole("button", { name: "确认删除 文案" }).click();
   await expect(group(page).getByRole("listitem")).toHaveCount(2);
   await expect(group(page)).not.toContainText("文案");
+});
+
+test("Supervisor 自己给 Bot 补的：在说这事的对话里写着改了什么、为什么，能撤回", async ({
+  page,
+}) => {
+  await page.goto(url("thread=main"));
+  const notes = page.getByRole("list", { name: "改了的设置" });
+  await expect(notes).toContainText("开发的工作方法：查谁在用");
+  await expect(notes).toContainText("原因：两次漏改调用接口的页面");
+  await expect(notes.getByRole("button", { name: /^撤回/ })).toBeVisible();
+  await shoot(page, "bot-improved");
+});
+
+test("还靠不住的看得出来：实习、待改进有标记，设置里写清差在哪；请用户补的点一下就能说", async ({
+  page,
+}) => {
+  await page.goto(url("page=settings&bot=bot-dev"));
+  await openTab(page, "能力");
+  const team = sidebar(page).getByRole("listitem");
+  await expect(team.filter({ hasText: "开发" }).first()).toContainText(
+    "待改进",
+  );
+  await expect(team.filter({ hasText: "测试" }).first()).toContainText("实习");
+  await expect(team.filter({ hasText: "文案" }).first()).not.toContainText(
+    /实习|待改进/,
+  );
+  await expect(page.getByText("订单页显示成 0 元")).toBeVisible();
+  expect(await fits(page)).toEqual({ page: 0, wide: [] });
+  await shoot(page, "bot-gaps");
+  await page.getByRole("button", { name: "补充信息" }).click();
+  await expect
+    .poll(() => page.evaluate(() => window.supervisorFixture.filled))
+    .toEqual(["线上的日志放在哪："]);
+  await expect(page.getByLabel("消息输入框")).toBeVisible();
 });
 
 test("设置·Bot：列出每个负责什么、接不接分派；点开就是它的设置", async ({

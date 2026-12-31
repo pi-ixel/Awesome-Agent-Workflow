@@ -25,7 +25,13 @@ import {
 import type { Caller, ToolArgs } from "./caller.ts";
 import { toolServer, toolsFor } from "./definitions.ts";
 import { textsOf } from "./quotes.ts";
+import { commandOf, mustStop } from "./stops.ts";
 import { createTrust } from "./trust.ts";
+
+/** 一轮里用了这么多次工具，就再提醒一次约束。 */
+const remindEvery = 8;
+
+type MustAsk = NonNullable<SessionToolProvider["mustAskCall"]>;
 
 export type ToolRunner = (
   name: string,
@@ -61,6 +67,18 @@ export function createToolset(deps: {
   };
   /** 用户让它看的项目里的位置：看这里的文件不逐次问。 */
   readonly canLook: (path: string) => boolean;
+  /** 这个会话在给哪件事干活、用户就这件事说过什么；不是它开的会话为 undefined。 */
+  readonly saidFor: (session: {
+    readonly workspacePath: string;
+    readonly sessionId: string;
+  }) => string | undefined;
+  /** 它开的会话里，这一步只能看的（在想怎么挑错）：动手的调用直接拒绝，不去问用户。 */
+  readonly refuses?: (
+    session: { readonly workspacePath: string; readonly sessionId: string },
+    calls: readonly Readonly<Record<string, unknown>>[],
+  ) => boolean;
+  /** 这段对话的约束；一轮里连着用很多次工具时再提醒一次。 */
+  readonly reminder?: (threadId: string) => string;
   /** 别的插件并进来的工具，如看板。 */
   readonly extras: () => readonly AgentToolDefinition[];
   readonly run: ToolRunner;
@@ -155,6 +173,35 @@ export function createToolset(deps: {
       folderOf: (threadId) => deps.ownerOf(threadId).bot.folder,
       canLook: deps.canLook,
     }),
+    mustRefuseCall: (
+      ...[workspacePath, asked, origin]: Parameters<MustAsk>
+    ): boolean =>
+      origin !== undefined &&
+      (deps.refuses?.({ workspacePath, sessionId: origin.sessionId }, [
+        asked,
+        ...(origin.call
+          ? [{ kind: origin.call.toolKind, rawInput: origin.call.rawInput }]
+          : []),
+      ]) ??
+        false),
+    mustAskCall: (
+      ...[workspacePath, asked, origin]: Parameters<MustAsk>
+    ): boolean => {
+      if (!origin) return false;
+      const said = deps.saidFor({
+        workspacePath,
+        sessionId: origin.sessionId,
+      });
+      return (
+        said !== undefined &&
+        mustStop(
+          [asked, { rawInput: origin.call?.rawInput }]
+            .map(commandOf)
+            .join("\n"),
+          said,
+        )
+      );
+    },
   });
 
   /** MCP 页面检测用：领一个临时令牌，查完归还。 */
@@ -206,13 +253,28 @@ export function createToolset(deps: {
     }
   }
 
+  const used = new Map<string, number>();
+  /** 消息末尾的提醒离得越来越远：每用几次工具，在结果后面再附一次。 */
+  function withReminder(threadId: string, output: string): string {
+    const count = (used.get(threadId) ?? 0) + 1;
+    used.set(threadId, count % remindEvery);
+    const reminder =
+      count === remindEvery ? deps.reminder?.(threadId) : undefined;
+    return reminder ? `${output}\n\n${reminder}` : output;
+  }
+
   const listen = () =>
     host.listen((call) => {
       const bound = tokens.get(call.token);
       if (!bound) return;
       void run(call, bound)
         .then(
-          (output) => host.reply(call.callId, output, false),
+          (output) =>
+            host.reply(
+              call.callId,
+              withReminder(bound.threadId, output),
+              false,
+            ),
           (cause: unknown) => host.reply(call.callId, reasonOf(cause), true),
         )
         .catch(() => {});

@@ -67,6 +67,7 @@ async function setup(
     agentName: (id) => id,
     contextPercent: () => Promise.resolve(control.percent),
     preamble: (threadId, handover) => `说明 ${threadId}\n${handover}`,
+    reminder: (threadId) => `提醒 ${threadId}`,
     rulesVersion: () => control.rules,
     news: (threadId, since) => {
       news.push([threadId, since]);
@@ -274,7 +275,7 @@ test("第一句话带工作说明，之后每句带上这期间的变化；变�
   const told = threads.get(mainThread)!.toldAt;
   expect(threads.preamble(target, false)).toMatchObject({
     foldLabel: "",
-    folded: `变化 ${told}`,
+    folded: `变化 ${told}\n\n提醒 main`,
   });
   // 别的会话不归它管。
   expect(
@@ -466,4 +467,18 @@ test("用户点出来的一句话：它还在回复时排着，不用等它停�
   await threads.tell(mainThread, "接着做");
   expect(fake.sent).toHaveLength(1);
   expect(fake.queued).toEqual([{ sessionId, text: "接着做" }]);
+});
+
+test("约束的提醒每轮都附在最末尾：用户说的、程序叫它的都有", async () => {
+  const { fake, threads, talk } = await setup();
+  await talk("你好");
+  const target = await threads.open(mainThread);
+  for (const isFirst of [true, false])
+    expect(threads.preamble(target, isFirst)!.folded).toMatch(/提醒 main$/);
+  await threads.say(mainThread, {
+    visible: "会话停下了",
+    folded: "记录",
+    trigger: { kind: "work" } as never,
+  });
+  expect(fake.sent.at(-1)!.text.trimEnd()).toMatch(/提醒 main\S*$/);
 });

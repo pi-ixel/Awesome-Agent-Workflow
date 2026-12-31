@@ -213,6 +213,47 @@ it("汇报箱集中显示待处理事项；提示点开看过就灭，那件事�
   );
 });
 
+it("汇报箱：来了新的，正在看的那件不收起来", async () => {
+  const waiting = { kind: "question", text: "用哪个版本", at: 1 } as const;
+  await withRuntime(
+    async ({ ctx, tool }) => {
+      const view = show(ctx, "supervisor");
+      const sidebar = render(
+        createElement(entryOf(ctx, "supervisor").View, { project: null }),
+      );
+      try {
+        await userEvent.click(
+          await within(sidebar.container).findByRole("button", {
+            name: /^汇报箱/,
+          }),
+        );
+        const box = await within(view.container).findByRole("region", {
+          name: "汇报箱",
+        });
+        const opened = () =>
+          within(box)
+            .getAllByRole("heading", { level: 4 })
+            .map(({ textContent }) => textContent);
+        await waitFor(() => expect(opened()).toEqual(["升级依赖"]));
+        await act(async () => {
+          await tool("main", "ledger_request_permission", {
+            action: "建分支",
+            reason: "要在新分支上改",
+            project: web,
+          });
+          await settle();
+        });
+        await waitFor(() => expect(box.textContent).toContain("建分支"));
+        expect(opened()).toEqual(["升级依赖"]);
+      } finally {
+        sidebar.unmount();
+        view.unmount();
+      }
+    },
+    { matters: [seeded({ title: "升级依赖", approved, waiting })] },
+  );
+});
+
 it("上次看到一半应用就关了，打开后接着看；在等用户的不动", async () => {
   const idle = seeded({ approved });
   const waiting = seeded({

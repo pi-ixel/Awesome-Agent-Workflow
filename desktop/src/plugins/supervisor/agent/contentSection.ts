@@ -4,6 +4,8 @@ export interface ContentSection {
   readonly title: string;
   /** 什么时候用到。 */
   readonly use: string;
+  /** 做什么、得到什么，给用户看。 */
+  readonly does: string;
   readonly text: string;
 }
 
@@ -20,6 +22,7 @@ export function parseContent(id: string, raw: string): ContentSection {
     id,
     title: fields.get("title") ?? id,
     use: fields.get("use") ?? "",
+    does: fields.get("does") ?? "",
     text: match[2]!.replace(/\r\n/g, "\n").trim(),
   };
 }

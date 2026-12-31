@@ -99,6 +99,20 @@ test("会话停下就去看，带上它最后说的、事项的记录和哪类�
   expect(control.usage?.used).toBe(1);
 });
 
+test("真跑一次就收不回来的事，叫它核对时提醒不拿真的试；别的事不提", async () => {
+  const { sv, asked, waker, id, event } = await setup();
+  const lookedAt = async (risk?: "money" | "data") => {
+    await sv.matters.change(id, (current) => ({ ...current, risk }));
+    waker.wake(id, event());
+    await settle();
+    return asked.at(-1)!.folded;
+  };
+  expect(await lookedAt("data")).toContain("会删改数据，不拿真的试");
+  expect(await lookedAt("money")).not.toContain("不拿真的试");
+  expect(await lookedAt()).not.toContain("不拿真的试");
+  expect(asked).toHaveLength(3);
+});
+
 test("正在看别的时，同一件事的变化合成一次看，用户说过的话都留着", async () => {
   const { asked, waker, id, event, control } = await setup();
   let release = () => {};

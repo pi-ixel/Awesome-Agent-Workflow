@@ -6,7 +6,7 @@
  * - Bot 的问题该送给谁由程序分，它只管问，所以 matter_ask 比 Supervisor 的少几栏。
  */
 import type { AgentToolDefinition } from "../../host/types.ts";
-import { hasTool, mainBot, type Bot } from "../bots/model.ts";
+import { hasTool, mainBot, toolIds, type Bot } from "../bots/model.ts";
 
 type Schema = Readonly<Record<string, unknown>>;
 
@@ -94,6 +94,18 @@ const attentionField = string(
 /** 汇报箱里给用户看的结论与请示：让用户不翻会话就能直接拍板。 */
 const askRule =
   "放在汇报箱里给用户看的结论与请示：写清现状、关键依据和需要他确认哪一点，不要只丢一句「改好了」或「补了几个用例」逼着用户自己去翻项目会话。提到事项时用 [[ ]] 括住名称";
+
+/** 只有这几种才另外挑错，平时的活不用等。 */
+const riskField = oneOf(
+  ["none", "money", "data", "access", "sent"],
+  "做错了是不是很难收回。money 会影响真实收付的钱：价格、优惠、退款、奖金、对账；data 删除或批量改动数据、文件；access 谁能看、谁能改、怎么登录；sent 做完会直接发到外面；都不是写 none，例如改文案、改样式、查原因、写稿子。只要碰到就算，不管改动大小。不是 none 的，交付之前程序会另找一个会话挑错，要多等几分钟",
+);
+const handledField = string(
+  "只在程序另找会话挑过错之后填：它指出的每一条最后怎么样了，用户会看到",
+);
+const skipSaidField = string(
+  "用户说不用挑错、不等了、直接交时填，照抄他那句；正在挑的会停下",
+);
 
 const decision = shape(
   {
@@ -302,6 +314,7 @@ const matterTools = ({
         "完成标准，每条只写一件能检验的事。用户在意的都写上，不重复目标。写成「短句：细节」，短句几个字说清是哪一点，细节够检验就行，例如「免运费：券后实付满 99 元免，不满收 10 元」；没有细节的只写短句，例如「三个项目的测试都通过」",
       ),
       request: string("用户当时的原话"),
+      risk: riskField,
       decisions: listOf(decision, "已经定下的，每条带出处"),
       sources: listOf(source, "读过、用上了的会话，各自说明了什么"),
       unsure: listOf(
@@ -325,7 +338,7 @@ const matterTools = ({
           }
         : {}),
     },
-    ["title", "goal", "criteria", "request"],
+    ["title", "goal", "criteria", "request", "risk"],
   ),
   tool(
     "matter_update",
@@ -349,6 +362,7 @@ const matterTools = ({
       userSaid: string(`照用户的话改时必填，开始之前也一样；${userSaid}`),
       reason: string("开始之前你自己要改的，说明为什么，一句话"),
       addDecisions: listOf(decision, "新定下的"),
+      risk: riskField,
       addSources: listOf(source, "新用上的会话"),
       unsure: listOf(
         { type: "string" },
@@ -443,6 +457,13 @@ const leadEndTools: readonly AgentToolDefinition[] = [
       deliverables: deliverableList,
       options: optionList,
       attention: attentionField,
+      risk: riskField,
+      handled: handledField,
+      skipSaid: skipSaidField,
+      unchecked: string(
+        "只在还没做完、用户说先给他看时填：还有哪些没查过。填了就不用等查完，userSaid 照抄他那句",
+      ),
+      userSaid: string(`填了 unchecked 时必填；${userSaid}`),
       category: string(
         "这类事是什么，几个字，例如「命名」「界面文案」；是先问用户的事里的一类就照抄那一类",
       ),
@@ -463,11 +484,14 @@ const leadEndTools: readonly AgentToolDefinition[] = [
       ),
       deliverables: deliverableList,
       attention: attentionField,
+      risk: riskField,
+      handled: handledField,
+      skipSaid: skipSaidField,
       userSaid: string(
         `只在他看过结果说通过、或说不做了时填，别的时候不填；${userSaid}`,
       ),
     },
-    ["outcome", "result"],
+    ["outcome", "result", "risk"],
   ),
 ];
 
@@ -506,6 +530,17 @@ const botEndTools: readonly AgentToolDefinition[] = [
       ask: string(
         "要先请用户看、他还没通过时必填：说清做成了什么、去哪里看，结尾问出口",
       ),
+      lastMiss: {
+        ...shape({
+          isNewAsk: flag("他只是加了新要求、问了一句，不是你做得不对时填 true"),
+          why: string("上次交给他的差在哪，一句话"),
+          kind: string("这是哪一类活，几个字，不写这件事的名字"),
+        }),
+        description: "用户直接交代的、他看过没通过，改好再请他看时填",
+      },
+      risk: riskField,
+      handled: handledField,
+      skipSaid: skipSaidField,
       userSaid: string(
         `只在他看过结果说通过、或说不做了时填，别的时候不填；${userSaid}`,
       ),
@@ -557,6 +592,21 @@ const workTools = (isLead: boolean): readonly AgentToolDefinition[] => [
       userSaid: string(
         "转达用户定的事时照抄他那句原话；他停下过这个会话时必填，抄他说接着做的那句",
       ),
+      plan: oneOf(
+        ["redo", "look", "try"],
+        "只在回负责审查的会话、审它的审视设计时填：redo 还不行，重想；look 可以，照着看，不跑命令；try 可以，有非跑不可的，而且确定碰不到真的文件、数据、账号和收到的人，才放开命令",
+      ),
+      rework: shape({
+        why: string(
+          "它交来的不行、打回重做时填：差在哪、会造成什么后果，一句话。会显示给用户看，不写编号和代码里的名字",
+        ),
+        different: string(
+          "同一项第二次起打回时必填：上次为什么没改好，这次换了什么做法",
+        ),
+        kind: string(
+          "交给 Bot 的填：这是哪一类活，几个字，例如「改对外的接口」「写公告」，不写这件事的名字",
+        ),
+      }),
       ownChoice,
     },
     ["text"],
@@ -599,7 +649,7 @@ const guideTool = tool(
 const configTool = (isLead: boolean) =>
   tool(
     "config_update",
-    `用户说以后都要怎样${isLead ? "，或哪类活以后归哪个 Bot、不归哪个 Bot" : "，或哪类活以后归你、不归你"}时，照他说的记进设置，之后每次都照着做；他看得到，也能撤回。只对这一次的要求不记。以后某类事要先问他，用 ledger_ask_first；到点要做的，用 schedule_save。他没说过就不要改。`,
+    `用户说以后都要怎样${isLead ? "，或哪类活以后归哪个 Bot、不归哪个 Bot" : "，或哪类活以后归你、不归你"}，或纠正了你的写法、口气、做法时，记进设置，之后照着做，不用他说第二遍；他看得到，也能撤回。改的只是这一件自己的内容（这个数写错了、这里换成蓝色）不记。以后某类事要先问他，用 ledger_ask_first；到点要做的，用 schedule_save。他没说过就不要改。`,
     {
       what: oneOf(
         ["rule", "take", "leave", "duty"],
@@ -607,6 +657,12 @@ const configTool = (isLead: boolean) =>
       ),
       text: string(
         "内容，一句话，只写要求本身、只写一件事，例如「标题不超过 15 个字」「活动稿」",
+      ),
+      when: string(
+        "只用在哪一类事上，几个字，例如「公告」「接口改动」。他纠正的是手上这件、没说以后都这样时必填；写这件属于哪类，不写它的名字，也不往大了写",
+      ),
+      replaces: string(
+        "和已经有的一条说法不一样、以新的为准，或同一个要求要多用在一类事上时，照抄原来那条，用 text 换掉它",
       ),
       isRemoved: flag("去掉已经有的一条时填 true，text 照抄那一条"),
       ...(isLead
@@ -620,6 +676,106 @@ const configTool = (isLead: boolean) =>
     },
     ["what", "text", "userSaid"],
   );
+
+const basics = [
+  "survey",
+  "split",
+  "diagnose",
+  "review",
+  "verify",
+  "write",
+  "revise",
+];
+const skillFields = {
+  name: string("工作方法叫什么，几个字"),
+  use: string("什么时候用，一句话"),
+  text: string(
+    "怎么做，分步写：每一步看什么、做成什么样算好、哪里容易错。写它照着能做的，不写空话",
+  ),
+};
+const toolHelp =
+  "sessions 查以前的会话；works 开会话去做，要改项目里的东西就得有；files 亲自写文件；commands 亲自运行命令；board 任务看板";
+/** 带手下的 Bot，也改它自己。 */
+const teamTools: readonly AgentToolDefinition[] = [
+  tool(
+    "bot_read",
+    "看一个 Bot 的全部设置，和它最近真实做的活：哪些一次通过、哪些打回过、差在哪。改它之前、用户问它靠不靠得住时先看。看你自己的不写 who。",
+    { who: string("Bot 的名字") },
+    [],
+    true,
+  ),
+  tool(
+    "bot_create",
+    "新建一个长期负责一类工作的 Bot，用户说了要建才建。先找他以前怎么做这类活，照着写。",
+    {
+      name: string("两到四个字的称呼，像岗位名"),
+      duty: string("一句话写它负责什么、交出什么"),
+      takes: listOf(
+        string("一条"),
+        "接哪几类活，每条几个字，别人照着就知道该不该给它",
+      ),
+      leaves: listOf(string("一条"), "容易混淆、但不归它的"),
+      basics: {
+        type: "array",
+        items: { type: "string", enum: basics },
+        description:
+          "带上哪几份基本功：survey 现状调研、split 工作拆分、diagnose 问题诊断、review 成果审查、verify 结果验证、write 内容撰写、revise 意见修订",
+      },
+      skills: listOf(
+        shape(skillFields, ["name", "use", "text"]),
+        "这类活在用户这里具体怎么做，从他以前的做法里提炼",
+      ),
+      sources: listOf(
+        string("一条"),
+        "动手前要看的文件或目录，写完整路径，要真实存在",
+      ),
+      tools: {
+        type: "array",
+        items: { type: "string", enum: toolIds },
+        description: toolHelp,
+      },
+      userSaid: string(userSaid),
+    },
+    ["name", "duty", "takes", "tools", "userSaid"],
+  ),
+  tool(
+    "bot_improve",
+    "看出 Bot 或你自己缺什么，直接补上，用户看得到原因、也能撤回。改之前先看过它做的东西差在哪。",
+    {
+      who: string("改的是谁：Bot 的名字；改你自己写「我自己」"),
+      what: oneOf(
+        ["skill", "source", "wish", "weak"],
+        "skill 工作方法；source 动手前要看的资料；wish 只有用户能补的一件，请他补；weak 标出哪类活还做不好",
+      ),
+      name: skillFields.name,
+      use: skillFields.use,
+      text: string(
+        "skill 写怎么做，分步写清每一步看什么、做成什么样算好、哪里容易错；source 写完整路径；wish 写要用户补什么；weak 写哪类活",
+      ),
+      replaces: string("改已经有的一份工作方法时，照抄它原来的名称"),
+      why: string(
+        "看到了什么才这么改，一句话给用户看；wish 写补上之后它能多做到什么，weak 写差在哪",
+      ),
+      isRemoved: flag("去掉已经有的一样时填 true"),
+      userSaid: string(`用户答应过才能改的填；${userSaid}`),
+    },
+    ["who", "what", "text", "why"],
+  ),
+  tool(
+    "bot_manage",
+    "停用、恢复或删除一个 Bot，给它加减工具。都要用户说过。",
+    {
+      who: string("Bot 的名字"),
+      action: oneOf(
+        ["pause", "resume", "add_tool", "remove_tool", "delete"],
+        "pause 先不派活；resume 恢复；add_tool、remove_tool 加减工具；delete 删掉，找不回来",
+      ),
+      tool: oneOf(toolIds, toolHelp),
+      userSaid: string(userSaid),
+    },
+    ["who", "action", "userSaid"],
+  ),
+];
 
 const scheduleTools: readonly AgentToolDefinition[] = [
   tool(
@@ -742,6 +898,7 @@ export function toolsFor(
     ...ledgerTools,
     ...(isLead ? [reviewTool] : []),
     configTool(isLead),
+    ...(isLead ? teamTools : []),
     ...(boardTools.length ? boardTools : [projectTool]),
   ];
 }

@@ -191,6 +191,8 @@ export function createThreads(deps: {
     handover: string,
     hasRecord: boolean,
   ) => string;
+  /** 每轮都附在消息最末尾的约束；对话再长也不会被忘记。 */
+  readonly reminder?: (threadId: string) => string;
   /** 工作说明现在是哪一版。 */
   readonly rulesVersion?: (threadId: string) => string;
   /** 这个对话该知道的变化，从 since 起；没有时为空。since 为空是还没说过话。 */
@@ -757,9 +759,12 @@ export function createThreads(deps: {
     const threadId = threadOf(target.sessionId);
     if (!threadId) return undefined;
     const isWhole = isFirst || needsRules(threadId, target.sessionId);
-    const folded = isWhole
-      ? preambleOf(threadId, target.sessionId)
-      : newsOf(threadId);
+    const folded = [
+      isWhole ? preambleOf(threadId, target.sessionId) : newsOf(threadId),
+      deps.reminder?.(threadId),
+    ]
+      .filter(Boolean)
+      .join("\n\n");
     return folded
       ? {
           source: rulesSource,
@@ -842,10 +847,19 @@ export function createThreads(deps: {
       visible: message.visible,
       // 说给它听的，界面上不显示。
       foldLabel: "",
-      folded:
+      folded: [
+        message.folded,
         isFresh(target) || needsRules(threadId, target.sessionId)
-          ? `${message.folded}\n\n${preambleOf(threadId, target.sessionId, message.trigger.kind === "work")}`
-          : message.folded,
+          ? preambleOf(
+              threadId,
+              target.sessionId,
+              message.trigger.kind === "work",
+            )
+          : "",
+        deps.reminder?.(threadId),
+      ]
+        .filter(Boolean)
+        .join("\n\n"),
       isNotice: message.trigger.kind !== "user",
     });
     expected.set(target.sessionId, message.trigger);

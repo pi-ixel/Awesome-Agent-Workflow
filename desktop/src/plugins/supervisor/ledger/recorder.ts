@@ -47,6 +47,10 @@ export const toolTitles: Readonly<Record<string, string>> = {
   schedule_save: "设定时任务",
   schedule_delete: "去掉定时任务",
   config_update: "改了设置",
+  bot_read: "看 Bot 做得怎样",
+  bot_create: "新建 Bot",
+  bot_improve: "改进 Bot",
+  bot_manage: "管理 Bot",
   ledger_list: "查账本",
   ledger_review: "统计决定",
   ledger_request_permission: "申请许可",
@@ -70,6 +74,9 @@ const changingTools: ReadonlySet<string> = new Set([
   "schedule_save",
   "schedule_delete",
   "config_update",
+  "bot_create",
+  "bot_improve",
+  "bot_manage",
 ]);
 /** 到点自动开始、没人在场时不做的：把建议写进结果就行。 */
 const attendedTools: ReadonlySet<string> = new Set([
@@ -359,7 +366,7 @@ export function createRecorder(deps: {
           ...compare("task", before.tasks, tasks(), args.taskId),
           ...compare("matter", before.matters, matters(), matterId),
           ...compare("schedule", before.schedules, deps.schedules(), args.id),
-          ...(name === "config_update"
+          ...(["config_update", "bot_improve", "bot_manage"].includes(name)
             ? [...before.bots.keys()].flatMap((id) =>
                 compare("bot", before.bots, bots(), id),
               )

@@ -300,6 +300,9 @@ export function createMatterActions(deps: {
               text: `${waiting.kind === "handed" ? "交回" : waiting.kind === "upward" ? "问 Supervisor" : "找用户"}：${waiting.text}`,
             }),
             waiting: { ...waiting, at: matters.now() },
+            ...(waiting.kind === "review"
+              ? { reviews: (matter.reviews ?? 0) + 1 }
+              : {}),
             answeredRecordId: undefined,
             // 只是没看完或到了上限，问题还在。
             asked:

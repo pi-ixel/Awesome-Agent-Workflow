@@ -8,16 +8,19 @@ import {
   PencilIcon,
   PlusIcon,
   ShieldCheckIcon,
+  TaskListIcon,
 } from "../../../../shared/ui/icons.tsx";
 import { inSettings, ruleSource } from "../../bots/config.ts";
+import { constraintsOf } from "../../bots/constraints.ts";
 import { fixedRules, rulesToAdd } from "../../bots/library.ts";
-import { newRule, type BotRule } from "../../bots/model.ts";
+import { newRule, type Bot, type BotRule } from "../../bots/model.ts";
 import { InlineEdit } from "../InlineEdit.tsx";
 import { iconClass, withName } from "../parts.tsx";
 import { useSupervisor } from "../supervisorHooks.ts";
 import {
   AddLine,
   Block,
+  Fold,
   RemoveAction,
   rowActionsClass,
   useAdding,
@@ -76,7 +79,7 @@ export function RuleSettings({ bot, onEdit }: SectionProps) {
   return (
     <>
       <Block
-        title={hasOthers ? withName("", bot.name, "的规则") : "始终遵守的要求"}
+        title={hasOthers ? withName("", bot.name, "的规则") : "自定义规则"}
       >
         <AddLine
           label="添加一条规则"
@@ -86,7 +89,7 @@ export function RuleSettings({ bot, onEdit }: SectionProps) {
         <ul>{bot.rules.map((rule) => row(rule, false))}</ul>
       </Block>
       <Block
-        title={hasOthers ? "所有 Bot 共用" : "固定的"}
+        title={hasOthers ? "所有 Bot 共用" : "固定规则"}
         action={
           hasOthers && (
             <IconButton
@@ -113,21 +116,60 @@ export function RuleSettings({ bot, onEdit }: SectionProps) {
             }}
           />
         )}
-        <ul>
-          {common.map((rule) => row(rule, true))}
+        {common.length > 0 && (
+          <ul className="mb-2 border-b border-line">
+            {common.map((rule) => row(rule, true))}
+          </ul>
+        )}
+        <ul
+          aria-label="固定规则"
+          className="flex flex-col gap-2 pt-1 text-ui-base text-ink-soft"
+        >
           {fixedRules.map((text) => (
             <li
               key={text}
-              data-hint="不能移除"
-              className="flex min-h-11 items-center gap-2 border-t border-line text-ui-base text-ink-mute first:border-t-0"
+              data-hint="固定规则，不可移除"
+              className="flex items-center gap-2.5"
             >
-              <span className="min-w-0 flex-1">{text}</span>
-              <ShieldCheckIcon className="ui-icon-14 mr-1.5 shrink-0" />
+              <ShieldCheckIcon className="ui-icon-14 shrink-0 text-ink-mute" />
+              {text}
             </li>
           ))}
         </ul>
       </Block>
+      <Reminder bot={bot} common={common} />
     </>
+  );
+}
+
+/** 每轮附在消息末尾的那段原文：用户看得到它每次都被提醒了什么。 */
+function Reminder({
+  bot,
+  common,
+}: {
+  readonly bot: Bot;
+  readonly common: readonly BotRule[];
+}) {
+  const { ledger } = useSupervisor();
+  const permissions = useStore(ledger.store, (state) => state.permissions);
+  const constraints = constraintsOf(bot, common, permissions);
+  return (
+    <Block
+      title="每轮提醒"
+      help="规则、权限和已停用的能力会随每轮消息一并附加，避免对话较长时被遗忘。修改后下一轮生效。"
+    >
+      <Fold
+        icon={<TaskListIcon className="ui-icon-16" />}
+        label="附加的内容"
+        value={`${constraints.length} 条`}
+      >
+        <ul className="flex list-disc flex-col gap-1.5 pb-1 pl-4 text-ui-sm leading-relaxed text-ink-soft [overflow-wrap:anywhere]">
+          {constraints.map((text) => (
+            <li key={text}>{text}</li>
+          ))}
+        </ul>
+      </Fold>
+    </Block>
   );
 }
 

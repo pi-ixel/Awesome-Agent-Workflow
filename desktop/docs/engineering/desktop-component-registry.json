@@ -2622,6 +2622,18 @@
     },
     "targets": []
   },
+  "plugins/supervisor/ui/bots/BotStanding.tsx": {
+    "definitions": {
+      "状态与统计": [
+        "BotBadge"
+      ],
+      "内容与专用绘制": [
+        "BotGaps",
+        "BotRecord"
+      ]
+    },
+    "targets": []
+  },
   "plugins/supervisor/ui/bots/BotWorks.tsx": {
     "definitions": {
       "布局与操纵": [
@@ -2746,6 +2758,7 @@
     "definitions": {
       "内容与专用绘制": [
         "AttentionBlock",
+        "CheckedBlock",
         "CriteriaChecksBlock",
         "DeliverablesBlock",
         "StartPlanBlock"
@@ -2767,7 +2780,8 @@
         "InboxCard",
         "MatterAskCard",
         "PermissionCard",
-        "ReportCard"
+        "ReportCard",
+        "Actions"
       ],
       "命令按钮": [
         "MatterAskCard/replyButton",
@@ -2870,11 +2884,7 @@
     "definitions": {
       "布局与操纵": [
         "GeneralSettings",
-        "Fold",
         "Excluded"
-      ],
-      "导航与列表": [
-        "FoldRow"
       ]
     },
     "targets": []
@@ -2885,7 +2895,8 @@
         "PositionFields"
       ],
       "布局与操纵": [
-        "PositionSettings"
+        "PositionSettings",
+        "Dispatch"
       ],
       "提示与确认": [
         "Removal"
@@ -2897,7 +2908,8 @@
     "definitions": {
       "布局与操纵": [
         "RuleSettings",
-        "RuleSettings/row"
+        "RuleSettings/row",
+        "Reminder"
       ],
       "导航与列表": [
         "RuleRow"
@@ -2942,7 +2954,8 @@
         "Block",
         "Row",
         "Line",
-        "OpenRow"
+        "OpenRow",
+        "Fold"
       ],
       "命令按钮": [
         "AddButton"
@@ -2957,6 +2970,9 @@
       ],
       "选择控件": [
         "Choice"
+      ],
+      "导航与列表": [
+        "FoldRow"
       ]
     },
     "targets": []
@@ -2965,6 +2981,15 @@
     "definitions": {
       "布局与操纵": [
         "SupervisorUiContext"
+      ]
+    },
+    "targets": []
+  },
+  "plugins/supervisor/ui/WorkDoing.tsx": {
+    "definitions": {
+      "导航与列表": [
+        "DoingRow",
+        "WorkDoing"
       ]
     },
     "targets": []
@@ -4774,6 +4799,33 @@
     "definitions": {
       "布局与操纵": [
         "MarkdownAppearance"
+      ]
+    },
+    "targets": []
+  },
+  "plugins/supervisor/ui/settings/AbilityScope.tsx": {
+    "definitions": {
+      "布局与操纵": [
+        "OptionalAbilities"
+      ],
+      "内容与专用绘制": [
+        "BasicAbilities"
+      ]
+    },
+    "targets": []
+  },
+  "plugins/supervisor/ui/settings/WorkSteps.tsx": {
+    "definitions": {
+      "内容与专用绘制": [
+        "WorkSteps"
+      ]
+    },
+    "targets": []
+  },
+  "plugins/supervisor/ui/bots/BreachNotes.tsx": {
+    "definitions": {
+      "提示与确认": [
+        "BreachNotes"
       ]
     },
     "targets": []

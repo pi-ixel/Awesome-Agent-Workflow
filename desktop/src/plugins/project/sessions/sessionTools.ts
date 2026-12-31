@@ -66,6 +66,18 @@ export type SessionToolProvider = ((
     toolCall: Readonly<Record<string, unknown>>,
     origin?: PermissionOrigin,
   ) => boolean;
+  /** 不用问用户、直接拒绝的调用，如它替用户开的会话在只能看的时候要动手。 */
+  readonly mustRefuseCall?: (
+    workspacePath: string,
+    toolCall: Readonly<Record<string, unknown>>,
+    origin?: PermissionOrigin,
+  ) => boolean;
+  /** 自动放行时也要停下来问用户的调用，如它替用户开的会话要推送。 */
+  readonly mustAskCall?: (
+    workspacePath: string,
+    toolCall: Readonly<Record<string, unknown>>,
+    origin?: PermissionOrigin,
+  ) => boolean;
 };
 
 export interface SessionToolsResolution {
@@ -112,6 +124,24 @@ export function createSessionTools(logger: Logger) {
     ) {
       return [...providers].some((provider) =>
         provider.isTrustedCall?.(workspacePath, toolCall, origin),
+      );
+    },
+    mustRefuseCall(
+      workspacePath: string,
+      toolCall: Readonly<Record<string, unknown>>,
+      origin?: PermissionOrigin,
+    ) {
+      return [...providers].some((provider) =>
+        provider.mustRefuseCall?.(workspacePath, toolCall, origin),
+      );
+    },
+    mustAskCall(
+      workspacePath: string,
+      toolCall: Readonly<Record<string, unknown>>,
+      origin?: PermissionOrigin,
+    ) {
+      return [...providers].some((provider) =>
+        provider.mustAskCall?.(workspacePath, toolCall, origin),
       );
     },
     /** 登记一个提供方；返回的函数撤销登记。 */

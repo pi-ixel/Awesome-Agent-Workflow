@@ -5,6 +5,7 @@
  * Bot 做过的让它接着改同一份，带着没做到的不能收下。
  */
 import type { GitSnapshot, SessionRecordsHost } from "../../host/types.ts";
+import type { Standing } from "../bots/standing.ts";
 import { choiceOf } from "../ledger/ledger.ts";
 import type { MatterActions } from "../matters/actions.ts";
 import { describeMatter, describeWork } from "../matters/describe.ts";
@@ -39,6 +40,8 @@ export interface WorkToolDeps {
     text: string,
     options: { readonly isUrgent: boolean; readonly isAnswer: boolean },
   ) => Promise<void>;
+  /** 手下的 Bot 靠不靠得住。 */
+  readonly standing?: Pick<Standing, "struggled" | "settle">;
   readonly now?: () => number;
 }
 
@@ -331,6 +334,15 @@ export function createWorkTools(
       );
     else if (text(args.userSaid))
       saidBy(matter, caller, text(args.userSaid), 0, "请写 userSaid");
+    const why = text(records([args.rework])[0]?.why);
+    const different = text(records([args.rework])[0]?.different);
+    const count = work.rework?.count ?? 0;
+    // 说不出和上次有什么不同的重试，多半还是一样的结果。
+    if (why && work.pushes > 0 && !different)
+      throw new Error(
+        `「${work.title}」已经打回过，还是不行。先弄清上次为什么没改好，在 rework 的 different 写这次换了什么做法；想不出新做法，就用 matter_ask 找用户，说清试过什么`,
+      );
+    const plan = await reviewDesign(matter, work, text(args.plan));
     const added = criterionIds(args.criteria, matter.criteria, work.title);
     if (work.status === "closed" || added.length)
       await matters.change(matter.id, (current) => {
@@ -347,22 +359,61 @@ export function createWorkTools(
     await heard(matter, caller);
     // 他在首页回的多半是 Bot 问的那句。
     if (child && text(args.userSaid)) await heard(child, caller);
+    if (why)
+      await matters.change(matter.id, (current) =>
+        withWork(current, work.id, {
+          rework: { count: count + 1, why, at: matters.now() },
+        }),
+      );
     const held = await deps.runner.say(
       matter.id,
       work.id,
-      said,
+      different ? `${said}\n\n上次没改好，这次换个做法：${different}` : said,
       args.isUrgent === true,
       text(args.userSaid) !== "",
     );
-    if (work.bot && held === null)
-      return `已经告诉「${work.bot.name}」了。它交回或有问题时会叫你来看。`;
+    if (work.bot && held === null) {
+      const hint =
+        why &&
+        (await deps.standing?.struggled(
+          work.bot.id,
+          text(records([args.rework])[0]?.kind) || work.title,
+          why,
+          count + 1,
+        ));
+      return `已经告诉「${work.bot.name}」了。它交回或有问题时会叫你来看。${hint || ""}`;
+    }
     return held === "planned"
       ? "它还没有打开过，这句话已经补进交代里，轮到它就开始。"
       : held === "busy"
         ? "会话还在回复，等它停下就发出。"
         : held === "viewing"
           ? "用户正看着这个会话，先不打断。话放在事项里，用户离开后自动发出，也可以由他点发送。"
-          : "已经告诉它了。它停下时会叫你来看。";
+          : plan === "look" || plan === "try"
+            ? "已经让它照着查了，查完会叫你来看。现在停下，用一两句话告诉用户准备重点查哪几件事，要补的说一声，不想等说「直接交」。不用等他回。"
+            : "已经告诉它了。它停下时会叫你来看。";
+  }
+
+  /** 审负责审查的会话写的设计：没审过不让它查，要不要放开命令也由这里定。 */
+  async function reviewDesign(matter: Matter, work: Work, plan: string) {
+    if (!work.isCritique) return "";
+    if (!plan) {
+      if (work.critiqueStep === "design" && work.status === "idle")
+        throw new Error(
+          "它在等你审审视设计：在 plan 写 redo（重想）、look（照着看，不跑命令）或 try（有非跑不可的，而且确定碰不到真的，才放开命令）",
+        );
+      return "";
+    }
+    if (plan !== "redo" && plan !== "look" && plan !== "try")
+      throw new Error("plan 只能写 redo、look 或 try");
+    if (work.status === "running" || work.status === "waiting")
+      throw new Error("它还在忙，等它停下看过它写的，再定 plan");
+    await matters.change(matter.id, (current) =>
+      withWork(current, work.id, {
+        critiqueStep: plan === "redo" ? "design" : plan,
+      }),
+    );
+    return plan;
   }
 
   /** Bot 带着没做到的交回来，不能当没看见就收下；原来那件事里已经另外证明了的不算。 */
@@ -391,10 +442,15 @@ export function createWorkTools(
     if (!summary) throw new Error("请写 summary");
     refuseUnmet(matter, work);
     await deps.runner.close(matter.id, work.id, summary);
+    const news = work.bot
+      ? ((await deps.standing?.settle(work.bot.id)) ?? "")
+      : "";
     const next = matter.works.filter(({ after }) => after.includes(work.id));
-    return next.length
-      ? `已记下。接着开始：${next.map(({ title }) => title).join("、")}`
-      : "已记下。";
+    return `${
+      next.length
+        ? `已记下。接着开始：${next.map(({ title }) => title).join("、")}`
+        : "已记下。"
+    }${news}`;
   }
 
   async function stop(args: ToolArgs, caller: Caller): Promise<string> {

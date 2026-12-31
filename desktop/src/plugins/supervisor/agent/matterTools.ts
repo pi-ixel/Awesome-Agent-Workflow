@@ -69,6 +69,7 @@ import {
   refuseUnowned,
   type PlannerDeps,
 } from "./planning.ts";
+import { createHandover, riskOf } from "./handover.ts";
 import { createWorkTools, type WorkToolDeps } from "./workTools.ts";
 
 export interface MatterToolDeps extends ScopeDeps, PlannerDeps, WorkToolDeps {
@@ -135,6 +136,9 @@ const isNod = (said: string) =>
     "",
   ) === "";
 
+/** 催着要，不想等挑错。 */
+const hurry = /直接交|不(?:用|要|必)?(?:再)?挑|别挑|不等了|不用等|别等了/;
+
 export function createMatterTools(deps: MatterToolDeps) {
   const { matters, actions } = deps;
   const now = deps.now ?? Date.now;
@@ -151,6 +155,7 @@ export function createMatterTools(deps: MatterToolDeps) {
     saidBy,
   } = scope;
   const { worksOf, rearrange, strayText } = createPlanner(deps);
+  const handoverGate = createHandover(deps);
   const workTools = createWorkTools(deps, scope, { worksOf });
 
   const projectIn = (input: string): string => {
@@ -332,6 +337,7 @@ export function createMatterTools(deps: MatterToolDeps) {
     // 不开会话的自己做，不用等安排。
     const isPlanned = works.length > 0 || !hasWorks(caller);
     const decisions = decisionsOf(args.decisions, 1);
+    const risk = riskOf(args.risk);
     const at = now();
     const origin: MatterOrigin =
       caller.turn?.kind === "schedule"
@@ -349,6 +355,7 @@ export function createMatterTools(deps: MatterToolDeps) {
       decisions,
       sources,
       unsure: texts(args.unsure),
+      ...(risk ? { risk } : {}),
       works,
       origin,
       taskId,
@@ -456,6 +463,7 @@ export function createMatterTools(deps: MatterToolDeps) {
       );
     const decisions = decisionsOf(args.addDecisions, matter.next);
     const sources = await sourcesOf(args.addSources);
+    const risk = riskOf(args.risk);
     const done: string[] = [];
     if (Object.keys(wanted).length) {
       const basis = matter.approved
@@ -483,6 +491,7 @@ export function createMatterTools(deps: MatterToolDeps) {
       works ||
       decisions.length ||
       sources.length ||
+      risk ||
       args.unsure !== undefined
     ) {
       await matters.change(matter.id, (current) => ({
@@ -506,6 +515,7 @@ export function createMatterTools(deps: MatterToolDeps) {
           ...sources,
         ],
         ...(args.unsure === undefined ? {} : { unsure: texts(args.unsure) }),
+        ...(risk ? { risk } : {}),
         next: current.next + decisions.length,
       }));
       await actions.shareDecisions(
@@ -870,6 +880,16 @@ export function createMatterTools(deps: MatterToolDeps) {
       throw new Error("这件事还在商量，直接在对话里问用户就行");
     if (caller.bot) return askUp(args, caller, caller.bot, matter, recordId);
     const isReview = text(args.kind) === "review";
+    /** 他要先看：没查完也给，写明哪些没查。 */
+    const unseen = isReview ? text(args.unchecked) : "";
+    if (unseen)
+      saidBy(
+        matter,
+        caller,
+        text(args.userSaid),
+        0,
+        "用户说要先看，才能没查完就给他：在 userSaid 照抄他那句。他没说就先查完",
+      );
     const said = (isReview ? reviewAsk : checkAsk)(text(args.text));
     if (!said) throw new Error("请写要用户定什么");
     const result = text(args.result);
@@ -879,21 +899,31 @@ export function createMatterTools(deps: MatterToolDeps) {
     const options = optionsOf(args.options);
     const attention = text(args.attention);
     const unchecked = matter.criteria.filter(({ state }) => state === "open");
-    if (isReview && unchecked.length)
+    if (isReview && !unseen && unchecked.length)
       throw new Error(
         `还没核对完，不能请用户验收：\n${unchecked.map((item) => `- ${item.id} ${item.text}`).join("\n")}\n先用 matter_check 逐条记下。只有用户能判断的，met 填 false，note 写要他看什么`,
       );
-    if (isReview && matter.criteria.every(isProven)) {
+    if (isReview && !unseen && matter.criteria.every(isProven)) {
       await refuseStale(matter);
       throw new Error(
         "每条标准都有证据了，用 matter_end 结束。要由用户验收的，它会替你请他看",
       );
+    }
+    let checked = unseen && `先给你看的，这些还没查：${unseen}`;
+    if (isReview && !unseen) {
+      const passed = await handoverGate.check(
+        await skipped(matter, args, caller),
+        args,
+      );
+      if ("wait" in passed) return passed.wait;
+      ({ checked } = passed);
     }
     const asking = {
       kind: isReview ? ("review" as const) : ("question" as const),
       text: said,
       ...(result ? { result } : {}),
       ...(deliverables.length ? { deliverables } : {}),
+      ...(checked ? { checked } : {}),
       ...(options.length ? { options } : {}),
       ...(attention ? { attention } : {}),
       ...(text(args.category) ? { category: text(args.category) } : {}),
@@ -943,11 +973,56 @@ export function createMatterTools(deps: MatterToolDeps) {
     deps.needsAcceptance(bot?.id) ||
     (bot !== undefined && !parent && !next && deps.needsAcceptance());
 
+  /** 他说了不用挑错、直接交的，照办；没说过的不算。 */
+  async function skipped(matter: Matter, args: ToolArgs, caller: Caller) {
+    const quote = text(args.skipSaid);
+    if (!quote || matter.isDirect) return matter;
+    return handoverGate.skip(
+      matter,
+      saidBy(
+        matter,
+        caller,
+        quote,
+        0,
+        "不挑错要用户说过：在 skipSaid 照抄他那句",
+      ),
+    );
+  }
+
+  /** 用户直接交代给 Bot 的，他看过没通过又改了一遍：记下差在哪，次数多了标出来。 */
+  async function noteMiss(matter: Matter, args: ToolArgs, { bot }: Caller) {
+    if (!bot || matter.parent || !matter.reviews) return;
+    const [miss] = records([args.lastMiss]);
+    const why = text(miss?.why);
+    if (miss?.isNewAsk === true) return;
+    if (!why)
+      throw new Error(
+        "这件事请用户看过一次，他没有通过。在 lastMiss 写上次差在哪（why）、这是哪类活（kind）；他只是加了新要求的，isNewAsk 填 true",
+      );
+    const count = (matter.rework?.count ?? 0) + 1;
+    await matters.change(matter.id, (current) => ({
+      ...current,
+      rework: { count, why },
+    }));
+    await deps.standing?.struggled(
+      bot.id,
+      text(miss?.kind) || matter.title,
+      why,
+      count,
+    );
+  }
+
   async function end(args: ToolArgs, caller: Caller, recordId?: string) {
-    const matter = await ownMatter(args, caller);
+    let matter = await ownMatter(args, caller);
     const result = text(args.result);
     if (!result) throw new Error("请写 result");
-    const quote = text(args.userSaid);
+    // 「直接交」是不等挑错了，不是看过结果说通过。
+    const isHurry =
+      Boolean(matter.risk) &&
+      !matter.reviews &&
+      !text(args.skipSaid) &&
+      hurry.test(text(args.userSaid));
+    const quote = isHurry ? "" : text(args.userSaid);
     const deliverables = deliverablesOf(args.deliverables);
     const attention = text(args.attention);
     const next = text(args.next);
@@ -972,7 +1047,22 @@ export function createMatterTools(deps: MatterToolDeps) {
       );
       return "已结束。";
     }
-    if (!matter.approved) throw new Error("这件事还没有开始");
+    // 他自己就写成了、没有安排会话的：用户说了可以就结束，不必再补一次开始。
+    if (!matter.approved && !matter.works.length && quote) {
+      saidBy(matter, caller, quote, matter.createdAt, "");
+      await actions.finish(matter.id, "completed", result, "user", {
+        said: quote,
+        handover,
+      });
+      return "用户已经通过，事项结束了。";
+    }
+    const { approved } = matter;
+    if (!approved) throw new Error("这件事还没有开始");
+    matter = await skipped(
+      matter,
+      isHurry ? { ...args, skipSaid: args.userSaid } : args,
+      caller,
+    );
     const running = matter.works.filter(({ status }) =>
       ["running", "queued", "waiting"].includes(status),
     );
@@ -983,7 +1073,7 @@ export function createMatterTools(deps: MatterToolDeps) {
     refuseForgotten(matter, caller, next);
     // 他要看到最后做成的样子再说通过；之前说的不算。
     const shownAt = Math.max(
-      matter.approved.at,
+      approved.at,
       ...matter.works.map(({ endedAt }) => endedAt ?? 0),
     );
     // 每条都有证据、只是把以前那句同意填了进来的，当没填：照常请他看。
@@ -1002,6 +1092,9 @@ export function createMatterTools(deps: MatterToolDeps) {
     }
     refuseUnproven(matter);
     await refuseStale(matter);
+    const passed = await handoverGate.check(matter, args);
+    if ("wait" in passed) return passed.wait;
+    const { checked } = passed;
     // 只写在说明里，模型偶尔会忘：由程序拦下来。
     if (needsReview(matter, caller, next) && matter.criteria.every(isProven)) {
       const ask = reviewAsk(text(args.ask));
@@ -1009,11 +1102,13 @@ export function createMatterTools(deps: MatterToolDeps) {
         throw new Error(
           "结果要由用户验收：再提交一次，在 ask 里写清楚给他的汇报与请示（说清做成了什么、去哪里看，最后问一句行不行），并尽量附上 deliverables 和 attention",
         );
+      await noteMiss(matter, args, caller);
       await actions.wait(matter.id, {
         kind: "review",
         text: ask,
         result,
         ...handover,
+        ...(checked ? { checked } : {}),
         ...(recordId ? { recordId } : {}),
       });
       return `每条标准都有证据，用户要求结果由他验收，已经放进汇报箱请他看了。${askedText}`;

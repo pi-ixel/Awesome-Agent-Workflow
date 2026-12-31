@@ -82,7 +82,7 @@ const example = {
   takes: ["周报", "阶段总结"],
   leaves: ["日报", "项目复盘", "对外公告"],
   skills: ["report"],
-  moreSkills: ["facts"],
+  moreSkills: ["survey"],
   newSkills: [
     {
       name: "汇总进展",
@@ -366,6 +366,9 @@ export function seenText(
     : `近 ${recentDays} 天 ${days.length} 次`;
 }
 
+const timesOf = ({ seen }: BotProposal) =>
+  Number(/(\d+) 次$/.exec(seen)?.[1] ?? 0);
+
 interface SavedIdeas {
   /** 哪一天、当时有哪些 Bot；对得上就不用重新看。 */
   readonly key: string;
@@ -451,6 +454,8 @@ export function createBotAdvisor(deps: {
       parseProposals(reply, (indexes) => seenText(own, indexes))
         // 说是反复做的，却举不出两次的不算。
         .filter(({ seen }) => seen !== "")
+        // 做得最多的排在前面。
+        .sort((a, b) => timesOf(b) - timesOf(a))
     );
   }
 
@@ -508,13 +513,13 @@ export const blankProposal = (said: string): BotProposal => ({
   duty: said,
   takes: said ? [said] : [],
   leaves: [],
-  skills: presetsOf(["search"]),
+  skills: presetsOf(["survey", "verify"]),
   tools: ["sessions", "works", "files"],
   rules: ["不确定的内容单独列出"],
   asks: [],
   timers: [],
   more: {
-    skills: presetsOf(["facts", "issue", "write"]),
+    skills: presetsOf(["split", "diagnose", "review", "write"]),
     rules: ["先写结论，再写依据", "数字写明口径和来源", "一次只确认一件事"],
     asks: ["引用数据", "提到客户"],
     timers: [],

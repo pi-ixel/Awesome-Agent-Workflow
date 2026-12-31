@@ -15,12 +15,14 @@ import {
   TextLine,
   type SectionProps,
 } from "./blocks.tsx";
+import { ToggleSwitch } from "../../../../shared/ui/controls.tsx";
+import { WorkSteps } from "./WorkSteps.tsx";
 import { FacePicker } from "./FacePicker.tsx";
 import { Tags } from "./Tags.tsx";
 
 export const useDispatchHelp = () => {
   const main = useMainName();
-  return `你有新的工作时，属于它负责的，${main} 会让它来做。`;
+  return `${main} 依据职责和工作范围，决定是否将工作分派给它。`;
 };
 
 export function PositionSettings({ bot, onEdit }: SectionProps) {
@@ -28,6 +30,8 @@ export function PositionSettings({ bot, onEdit }: SectionProps) {
   return (
     <>
       <PositionFields bot={bot} onEdit={onEdit} />
+      {!isMain && <Dispatch bot={bot} onEdit={onEdit} />}
+      <WorkSteps bot={bot} />
       {!isMain && <Removal bot={bot} />}
     </>
   );
@@ -96,6 +100,36 @@ export function PositionFields({
   );
 }
 
+/** 接不接受分派，在它自己的设置里也能改。 */
+function Dispatch({ bot, onEdit }: SectionProps) {
+  const main = useMainName();
+  return (
+    <Block title="分派">
+      <Row
+        label={`接受 ${main} 分派`}
+        about={
+          bot.isOpen
+            ? `工作范围内的工作由 ${main} 分派给它，也可在对话中直接交代`
+            : "仅处理你在对话中直接交代的工作"
+        }
+      >
+        <ToggleSwitch
+          label={`接受 ${main} 分派`}
+          checked={bot.isOpen}
+          onChange={(after) =>
+            void onEdit({
+              kind: "value",
+              field: "isOpen",
+              before: bot.isOpen,
+              after,
+            })
+          }
+        />
+      </Row>
+    </Block>
+  );
+}
+
 /** 去掉这个 Bot：没做完的不丢。 */
 function Removal({ bot }: Pick<SectionProps, "bot">) {
   const { lifecycle } = useSupervisor();
@@ -105,7 +139,7 @@ function Removal({ bot }: Pick<SectionProps, "bot">) {
   const [isRemoving, setRemoving] = useState(false);
   return (
     <Block title="删除">
-      <Row label={`没做完的工作交回 ${main}，做过的记录都留着`}>
+      <Row label={`未完成的工作将移交 ${main}，历史记录保留`}>
         {!isRemoving && (
           <RemoveAction
             label={bot.name}

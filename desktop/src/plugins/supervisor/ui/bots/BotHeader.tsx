@@ -5,6 +5,7 @@ import type { Bot } from "../../bots/model.ts";
 import { BotFace } from "../fox/BotFace.tsx";
 import { useGo } from "../supervisorHooks.ts";
 import { BotMenu } from "./BotMenu.tsx";
+import { BotBadge } from "./BotStanding.tsx";
 
 export type BotTab = "chat" | "works" | "settings";
 const tabs = [
@@ -36,6 +37,7 @@ export function BotHeader({
         <h2 className="shrink-0 text-ui-base font-semibold text-ink">
           {bot.name}
         </h2>
+        <BotBadge bot={bot} />
         <p
           className="min-w-0 truncate text-ui-sm text-ink-mute"
           data-hint={bot.duty}

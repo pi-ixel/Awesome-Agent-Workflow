@@ -143,7 +143,7 @@ describe("改和撤回", () => {
       source,
     );
     expect(ruleSource(bots.get(id)!.rules[0]!)).toMatch(
-      /你说：以后标题都短一点$/,
+      /依据：“以后标题都短一点”$/,
     );
     await config.undo(rule.id);
     expect(bots.get(id)).toMatchObject({

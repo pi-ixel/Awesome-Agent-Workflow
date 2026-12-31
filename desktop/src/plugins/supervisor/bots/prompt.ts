@@ -9,6 +9,7 @@
 import { fixedContent } from "../agent/content.ts";
 import { digest } from "../agent/contentSection.ts";
 import { leadSkills, skillText } from "./library.ts";
+import { weakText } from "./standing.ts";
 import {
   hasTool,
   mainBot,
@@ -37,6 +38,8 @@ const carried: Readonly<Record<ThreadKind, readonly string[]>> = {
   matter: ["assign", "discuss", "delegate", "advance"],
   run: ["discuss"],
 };
+/** Supervisor 自己的做法，给它或它自己补的，短的直接带上。 */
+const ownChars = 3000;
 /** Bot 的技能加起来超过这么长，后面的改为用到时再读。 */
 const carriedChars = 6000;
 
@@ -57,12 +60,16 @@ function splitSkills(context: PromptContext): {
   const skills = usable(context);
   if (context.bot.id === mainBot) {
     const wanted = carried[context.kind];
-    return {
-      now: wanted.flatMap(
-        (id) => skills.find((skill) => skill.id === id) ?? [],
-      ),
-      later: skills.filter(({ id }) => !wanted.includes(id)),
-    };
+    let room = ownChars;
+    const now = [
+      ...wanted.flatMap((id) => skills.find((skill) => skill.id === id) ?? []),
+      ...skills.filter((skill) => {
+        if (!skill.own || wanted.includes(skill.id)) return false;
+        room -= skill.own.text.length;
+        return room >= 0;
+      }),
+    ];
+    return { now, later: skills.filter((skill) => !now.includes(skill)) };
   }
   let left = carriedChars;
   const now = skills.filter((skill) => {
@@ -90,7 +97,15 @@ export const positionText = (
 const rosterText = (roster: readonly Bot[]) =>
   [
     "你手下的 Bot，各自固定负责一类工作：",
-    ...roster.map((bot) => `- ${bot.name}\n${positionText(bot, "  ")}`),
+    ...roster.map((bot) =>
+      [
+        `- ${bot.name}${bot.isTrial ? "（实习）" : ""}`,
+        positionText(bot, "  "),
+        ...(bot.weak ?? []).map((item) => `  待改进：${weakText(item)}`),
+      ]
+        .filter(Boolean)
+        .join("\n"),
+    ),
   ].join("\n");
 
 /** 亲自动手的规矩；能不能亲自写文件、运行命令按它的配置。 */
@@ -123,7 +138,7 @@ const identityText = (bot: Bot) =>
 const rulesText = (own: readonly BotRule[], common: readonly BotRule[]) => {
   const rules = [...own, ...common].map(({ text }) => text.trim());
   return rules.length
-    ? `用户自己的准则，和上面的默认做法不一致时按这里的（底线除外）：\n${rules.join("\n")}`
+    ? `用户自己的准则，和上面的默认做法不一致时按这里的（底线除外）。开头写着是哪类事的，只用在那类事上：\n${rules.join("\n")}`
     : "";
 };
 

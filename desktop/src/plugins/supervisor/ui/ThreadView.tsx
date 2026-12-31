@@ -47,11 +47,13 @@ import { mainThread } from "../threads/threads.ts";
 import { AskLine, SessionAction, useAskText, useLatestTalk } from "./Asks.tsx";
 import { BotHeader } from "./bots/BotHeader.tsx";
 import { BotIntro } from "./bots/BotIntro.tsx";
+import { BreachNotes } from "./bots/BreachNotes.tsx";
 import { ConfigNotes } from "./bots/ConfigNotes.tsx";
 import { BotFace } from "./fox/BotFace.tsx";
 import { resolveMatterDockPose } from "./fox/pose.ts";
 import { SupervisorComposerFox } from "./fox/SupervisorComposerFox.tsx";
 import { PendingPermissions } from "./LedgerView.tsx";
+import { WorkDoing } from "./WorkDoing.tsx";
 import {
   iconClass,
   MatterReferences,
@@ -200,7 +202,10 @@ export function ThreadView() {
   ) : isNew && isBotChat ? (
     <BotIntro bot={bot} />
   ) : (
-    <ConfigNotes threadId={threadId} ownerId={bot.id} />
+    <div className="flex flex-col items-start gap-3 empty:hidden">
+      <ConfigNotes threadId={threadId} ownerId={bot.id} />
+      <BreachNotes threadId={threadId} />
+    </div>
   );
   const canRenew = isShown && current?.hasTalked === true;
   return (
@@ -674,20 +679,25 @@ function MatterTail({
   return (
     <div className="supervisor-matter-tail flex flex-col items-start gap-3 empty:hidden">
       <ConfigNotes threadId={matter.id} ownerId={ownerId} />
+      <BreachNotes threadId={matter.id} />
       {isAsking && !isAsked(reply, text) && (
         <AskLine matter={matter} currentId={matter.id} />
       )}
       {isAsking && <SessionAction matter={matter} />}
+      {!isRunning && !isAsking && isOpen(matter) && (
+        <WorkDoing matter={matter} />
+      )}
       <PendingPermissions threadId={matter.id} />
     </div>
   );
 }
 
-/** 主对话页顶栏里的轻量入口：有待处理项时可一键切去汇报箱，不侵入消息流。 */
+/** 侧栏收起时看不到汇报箱的数量，在顶栏补一个入口。 */
 function InboxJump() {
-  const { view } = useSupervisor();
+  const { view, navigation } = useSupervisor();
+  const isCollapsed = useStore(navigation, (state) => state.sidebarCollapsed);
   const { total, actionCount } = useInboxSummary();
-  if (!total) return null;
+  if (!total || !isCollapsed) return null;
   return (
     <ActionButton
       tone="secondary"

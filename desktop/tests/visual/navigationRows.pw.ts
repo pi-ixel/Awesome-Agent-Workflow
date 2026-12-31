@@ -956,6 +956,22 @@ for (const deviceScaleFactor of [1, 1.25]) {
       await page.mouse.move(0, 0);
       for (const name of switchCoverage["plugins/supervisor/ui/settings/GeneralSettings.tsx"].flat()) await expectSameInk(name);
 
+      await page.goto("/tests/visual/supervisorFixture.html?page=settings&bot=bot-dev");
+      await supervisorTabs.getByRole("tab", { name: "定位", exact: true }).click();
+      await applyAppearance();
+      await page.mouse.move(0, 0);
+      for (const name of switchCoverage["plugins/supervisor/ui/settings/PositionSettings.tsx"].flat()) await expectSameInk(name);
+      await supervisorTabs.getByRole("tab", { name: "能力", exact: true }).click();
+      for (const name of switchCoverage["plugins/supervisor/ui/settings/AbilityScope.tsx"].flat()) {
+        const control = page.getByRole("switch", { name, exact: true });
+        if (!(await control.isChecked())) {
+          await control.press("Space");
+          await control.evaluate(element => element.blur());
+        }
+        await page.mouse.move(0, 0);
+        await expectSameInk(name, control);
+      }
+
       await page.goto("/tests/visual/supervisorFixture.html?page=create");
       await page.getByRole("region", { name: "最近反复做的" }).getByText("整理周报").click();
       for (let step = 0; step < 4; step += 1) await page.getByRole("button", { name: "下一步" }).click();

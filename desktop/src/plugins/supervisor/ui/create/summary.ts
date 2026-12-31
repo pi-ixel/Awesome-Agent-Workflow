@@ -30,17 +30,17 @@ export const summaryOf = (
       ...tools.map((tool) => toolTexts[tool].name),
     ]
       .filter(Boolean)
-      .join("、") || "没有选工作方法和工具",
+      .join("、") || "未选择工作方法和能力",
   ],
-  [rules.join("；") || "只有所有 Bot 共用的规则"],
+  [rules.join("；") || "仅遵守所有 Bot 共用的规则"],
   [
     asks.length
-      ? `${asks.join("、")}先问你`
-      : "只有删除、推送、对外发送、花钱先问你",
+      ? `需要你确认：${asks.join("、")}`
+      : "需要你确认：删除、推送、对外发送、花钱",
   ],
   [
     timers
       .map(({ schedule, name }) => `${scheduleText(schedule)} ${name}`)
-      .join("；") || "没有定时任务，收到分派时开工",
+      .join("；") || "无定时任务，收到分派时开始工作",
   ],
 ];

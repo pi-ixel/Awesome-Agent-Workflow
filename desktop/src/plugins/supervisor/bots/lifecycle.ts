@@ -62,7 +62,8 @@ export function createBotLifecycle(deps: {
   const unsubscribe = bots.store.subscribe(syncExecutors);
 
   async function create({ config, asks, timers }: BotDraft): Promise<Bot> {
-    const bot = await bots.create(config);
+    // 建好就能干活，先标着实习，做几件真实的活再说靠不靠得住。
+    const bot = await bots.create({ ...config, isTrial: true });
     await deps.threads.ensure(bot.id, bot.name);
     for (const action of asks)
       await deps.ledger.allow({

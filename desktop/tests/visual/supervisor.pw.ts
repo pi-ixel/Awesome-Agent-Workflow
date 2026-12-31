@@ -3,6 +3,7 @@ import {
   draftBot,
   fits,
   inbox,
+  openCard,
   openTab,
   progress,
   settingsTabs,
@@ -101,7 +102,7 @@ test("侧栏：按项目分组，每件只有进度圈和名字；要处理的�
     shop.getByRole("img", { name: "待回答", exact: true }),
   ).toBeVisible();
   await expect(
-    orders.getByRole("img", { name: "1 个会话执行中，已完成 7/9" }),
+    orders.getByRole("img", { name: "第 2 次返工中，已完成 7/9" }),
   ).toBeVisible();
   await expect(orders.getByRole("img", { name: "已搁置" })).toBeVisible();
 
@@ -139,7 +140,7 @@ test("侧栏：按项目分组，每件只有进度圈和名字；要处理的�
 test("主对话：消息流纯粹不被待办占屏，顶栏可一键跳去独立汇报箱", async ({
   page,
 }) => {
-  await page.goto(url(""));
+  await page.goto(url("collapsed"));
   const home = page.getByRole("region", { name: "首页" });
   const log = page.getByRole("log", { name: "消息流" });
   // 主对话直接显示真实聊天记录，底部不再塞入待办汇报。
@@ -154,7 +155,7 @@ test("主对话：消息流纯粹不被待办占屏，顶栏可一键跳去独�
   );
   await shoot(page, "home");
 
-  // 顶栏轻量汇报箱入口直接跳去独立汇报箱。
+  // 侧栏收起时，顶栏的入口直接跳去汇报箱；展开时侧栏已经有了，不再重复。
   await home.getByRole("button", { name: /^汇报箱/ }).click();
   await expect(inbox(page)).toBeVisible();
   await expect(
@@ -249,17 +250,22 @@ test("汇报箱：待授权、待验收与待拍板集中处置；会话审批�
   await page.goto(url("page=inbox&pending"));
   const box = inbox(page);
   await shoot(page, "inbox-pending");
-  const allowButtons = box.getByRole("button", { name: "允许一次" });
-  const count = await allowButtons.count();
-  expect(count).toBeGreaterThan(0);
-  for (let left = count; left > 0; left -= 1)
-    await allowButtons.first().click();
-  await expect(allowButtons).toHaveCount(0);
+  // 只有第一件展开，其余一件一行，写着要他定什么。
+  const cards = box.locator("article");
+  await expect(cards.locator("h4")).toHaveCount(1);
+  await expect(cards.nth(1)).toContainText("确认没问题我就收尾，行吗？");
+  const allowed = cards.filter({
+    hasText: /三个过期的迁移脚本|分支推送到公司仓库/,
+  });
+  await expect(allowed).toHaveCount(2);
+  for (let left = 2; left > 0; left -= 1) {
+    await allowed.first().getByRole("button").first().click();
+    await allowed.first().getByRole("button", { name: "允许一次" }).click();
+    await expect(allowed).toHaveCount(left - 1);
+  }
 
   // 验收卡片展示改动清单、可展开的原始证据和留意点，并支持一键收尾。
-  const reviewCard = box.locator("article", {
-    hasText: "补充技能管理的回归用例",
-  });
+  const reviewCard = await openCard(page, "补充技能管理的回归用例");
   await expect(reviewCard).toContainText("待验收");
   await expect(reviewCard).toContainText("tests/skills/install.test.ts");
   await expect(reviewCard).toContainText("需要你留意 / 确认");
@@ -271,7 +277,7 @@ test("汇报箱：待授权、待验收与待拍板集中处置；会话审批�
   await expect(reviewCard).toHaveCount(0);
 
   // 待决策卡片把几种做法并排列着，点哪个就用哪个。
-  const askCard = box.locator("article", { hasText: "加铂金会员折扣" });
+  const askCard = await openCard(page, "加铂金会员折扣");
   const options = askCard.getByRole("list", { name: "可选的做法" });
   await expect(options.getByRole("listitem")).toHaveCount(2);
   await expect(options.getByRole("button").first()).toContainText("推荐");
@@ -297,10 +303,30 @@ test("汇报箱：待授权、待验收与待拍板集中处置；会话审批�
   await expect.poll(decided).toBe(1);
 });
 
+test("汇报箱：处理完一件，自动展开下面那件；自己点开、收起的照他的", async ({
+  page,
+}) => {
+  await page.goto(url("page=inbox&pending"));
+  const cards = inbox(page).locator("article");
+  const first = cards.first();
+  await expect(first).toContainText("日报差 1 分的问题");
+  // 点开别的，第一件不跟着收起来。
+  await openCard(page, "加铂金会员折扣");
+  await expect(cards.locator("h4")).toHaveCount(2);
+  await inbox(page)
+    .getByRole("button", { name: "收起 加铂金会员折扣" })
+    .click();
+  await expect(cards.locator("h4")).toHaveCount(1);
+  await first.getByRole("button", { name: "先放着" }).click();
+  await expect(cards.locator("h4")).toHaveText("十二月更新公告");
+  // 刚自动展开的，按钮等一下才能点。
+  await expect(first.locator("[inert]")).toHaveCount(1);
+  await expect(first.locator("[inert]")).toHaveCount(0);
+});
+
 test("汇报箱：定时任务的汇报在右侧看详情、打开对话", async ({ page }) => {
   await page.goto(url("page=inbox"));
-  const box = inbox(page);
-  const card = box.locator("article", { hasText: "写日报" });
+  const card = await openCard(page, "写日报");
   await card.getByRole("button", { name: "查看详情" }).click();
   const result = page
     .getByRole("complementary")
@@ -351,6 +377,26 @@ test("事项：正文只有对话；进展点开在右边，还差什么、凭�
   );
   await panel.getByRole("button", { name: "关闭" }).click();
   await expect(panel).toHaveCount(0);
+});
+
+test("事项：活在做、对话停着时，说清在做什么、第几次返工、为什么；点开就是那个会话", async ({
+  page,
+}) => {
+  await page.goto(url("thread=m-long"));
+  const doing = page.getByRole("list", { name: "正在做" });
+  const row = doing.getByRole("button", {
+    name: /日报汇总优惠券，第 2 次返工/,
+  });
+  await expect(row).toContainText("财务会以为账是平的");
+  await shoot(page, "doing");
+  await page.setViewportSize({ width: 760, height: 800 });
+  await expect(row).toBeVisible();
+  expect(await fits(page)).toEqual({ page: 0, wide: [] });
+  await shoot(page, "doing-narrow");
+  await row.click();
+  expect(await page.evaluate(() => window.supervisorFixture.opened)).toContain(
+    "s-daily",
+  );
 });
 
 test("事项：目标和标准就地改，清空就是不要；自己定的能纠正，等着说的能处理", async ({
@@ -644,7 +690,7 @@ test("设置：Agent 和内置工作方法在能力里，自动推进在自动�
   ]);
   await page.keyboard.press("Escape");
   await expect(page.getByRole("combobox", { name: "模型" })).toHaveCount(0);
-  const report = page.getByRole("switch", { name: "撰写汇报" });
+  const report = page.getByRole("switch", { name: "汇报撰写" });
   await expect(report).not.toBeChecked();
   await report.press("Space");
   await expect(report).toBeChecked();
@@ -656,7 +702,7 @@ test("设置：Agent 和内置工作方法在能力里，自动推进在自动�
     exact: true,
   });
   await expect(limit).toBeVisible();
-  await page.getByRole("switch", { name: "会话停下后继续推进" }).press("Space");
+  await page.getByRole("switch", { name: "会话停止后自动继续" }).press("Space");
   await expect(limit).toHaveCount(0);
 
   await openTab(page, "通用");
@@ -674,7 +720,7 @@ test("设置：Agent 和内置工作方法在能力里，自动推进在自动�
   await expect(hidden.getByRole("listitem")).toHaveCount(2);
   await shoot(page, "settings-general");
 
-  await page.getByRole("button", { name: "运行记录", exact: true }).click();
+  await page.getByRole("button", { name: "查看运行记录" }).click();
   await expect(page.getByRole("heading", { name: "运行记录" })).toBeVisible();
   await page.getByRole("button", { name: "返回设置" }).click();
   // 回到刚才那一块。

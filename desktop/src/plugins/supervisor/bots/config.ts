@@ -60,8 +60,10 @@ export interface BotChange {
   readonly at: number;
   readonly botId: string;
   readonly edit: BotEdit;
-  /** 用户的原话，或在设置里改的。 */
+  /** 用户的原话，或在设置里改的；Supervisor 自己改的写理由。 */
   readonly basis: string;
+  /** Supervisor 看它做得不好、自己动手改的。 */
+  readonly by?: "supervisor";
   /** 在哪段对话里改的；在设置里改的没有。 */
   readonly threadId?: string;
   readonly undoneAt?: number;
@@ -72,9 +74,16 @@ export const inSettings = "你写的";
 export const inCreation = "新建时选的";
 const byUndo = "撤回";
 const wordless: readonly string[] = [inSettings, inCreation, byUndo];
+/** 存着的是这几个词，给人看时换成正式的说法。 */
+const sources: Readonly<Record<string, string>> = {
+  [inSettings]: "手动添加",
+  [inCreation]: "创建时选择",
+};
 /** 凭什么改的，给人看的一句。 */
 export const basisText = (basis: string): string =>
-  !basis || wordless.includes(basis) ? basis : `你说：${basis}`;
+  !basis || wordless.includes(basis)
+    ? (sources[basis] ?? basis)
+    : `依据：“${basis}”`;
 
 const kind = "botChange";
 const shownLimit = 200;
@@ -119,7 +128,7 @@ const valueNames: Partial<Readonly<Record<ValueField, string>>> = {
   duty: "职责",
   folder: "存放位置",
   isOpen: "接受分派",
-  tools: "工具",
+  tools: "可选能力",
   isAuto: "自动推进",
   dailyLimit: "每日次数上限",
 };
@@ -129,7 +138,7 @@ const changed = (
   after: string | undefined,
 ) =>
   after === undefined
-    ? `${name}去掉：${before ?? ""}`
+    ? `${name}移除：${before ?? ""}`
     : before === undefined
       ? `${name}：${after}`
       : `${name}改为：${after}`;
@@ -154,23 +163,23 @@ export function editText(edit: BotEdit): string {
     }
     case "value":
       // 存的是编号，不给人看。
-      if (edit.field === "agentId") return "换了 Agent";
+      if (edit.field === "agentId") return "Agent 已更换";
       return `${valueNames[edit.field] ?? "形象"}${
         typeof edit.after === "string" && edit.after
           ? `改为：${edit.after}`
           : typeof edit.after === "boolean"
             ? edit.after
-              ? "打开"
-              : "关闭"
-            : "有改动"
+              ? "启用"
+              : "停用"
+            : "已修改"
       }`;
     case "ask":
       return edit.after === undefined
-        ? `不再先问：${edit.before ?? ""}`
-        : `先问你：${edit.after}`;
+        ? `不再需要确认：${edit.before ?? ""}`
+        : `需要确认：${edit.after}`;
     case "timer":
       return edit.isRemoved
-        ? `定时任务去掉：${edit.name}`
+        ? `定时任务移除：${edit.name}`
         : `定时任务：${edit.name}`;
   }
 }
@@ -283,6 +292,7 @@ function isStillThere(bot: Bot, common: readonly BotRule[], edit: BotEdit) {
 
 export interface EditSource {
   readonly basis: string;
+  readonly by?: "supervisor";
   readonly threadId?: string;
 }
 
@@ -328,7 +338,7 @@ export function createBotConfig(deps: {
   async function edit(
     botId: string,
     wanted: BotEdit,
-    { basis, threadId }: EditSource,
+    { basis, threadId, by }: EditSource,
   ): Promise<BotChange> {
     const bot = bots.get(botId);
     if (!bot) throw new Error("没有这个 Bot");
@@ -339,6 +349,7 @@ export function createBotConfig(deps: {
       botId,
       edit: wanted,
       basis,
+      ...(by ? { by } : {}),
       ...(threadId ? { threadId } : {}),
     };
     store.setState(

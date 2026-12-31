@@ -26,6 +26,7 @@ import { needsUser } from "../matters/asks.ts";
 import { isOpen, isOwnedBy, projectOf, type Matter } from "../matters/model.ts";
 import { mainThread } from "../threads/threads.ts";
 import { BotMenu } from "./bots/BotMenu.tsx";
+import { BotBadge } from "./bots/BotStanding.tsx";
 import { BotFace } from "./fox/BotFace.tsx";
 import { isUnread } from "./notice.ts";
 import { iconClass, ProgressRing, useMatterStatus } from "./parts.tsx";
@@ -232,23 +233,27 @@ function TeamRow({ bot }: { readonly bot: Bot }) {
   const news = isLit ? "有事等你" : hasReply ? "有新回复" : "";
   return (
     <li
-      className={`group/bot flex items-center rounded-control pr-1 ${isCurrent ? "bg-(--color-selected)" : "hover:bg-surface-hover"}`}
+      className={`group/bot relative flex items-center rounded-control ${isCurrent ? "bg-(--color-selected)" : "hover:bg-surface-hover"}`}
     >
       <NavigationRow
         aria-current={isCurrent || undefined}
         data-hint={[bot.duty, news].filter(Boolean).join("\n")}
-        className="min-w-0 flex-1 gap-2.5 bg-transparent! px-2"
+        className="min-w-0 flex-1 gap-2.5 bg-transparent! px-2 [@media(hover:none)]:pr-9"
         onClick={() => go.thread(bot.id)}
       >
         <BotFace look={bot.look} size="tiny" isLit={isLit} />
         <SidebarItemTitle>
           <span className={hasReply ? "font-semibold" : ""}>{bot.name}</span>
         </SidebarItemTitle>
+        {/* 和上面的数量右对齐；悬停时让出位置给更多操作。 */}
+        <span className="flex shrink-0 [@media(hover:hover)]:group-focus-within/bot:opacity-0 [@media(hover:hover)]:group-hover/bot:opacity-0">
+          <BotBadge bot={bot} />
+        </span>
         {news && <span className="sr-only">{news}</span>}
       </NavigationRow>
       <BotMenu
         bot={bot}
-        className="opacity-0 transition-opacity group-hover/bot:opacity-100 focus-within:opacity-100 has-[[aria-expanded=true]]:opacity-100 [@media(hover:none)]:opacity-100"
+        className="absolute right-1 opacity-0 transition-opacity group-hover/bot:opacity-100 focus-within:opacity-100 has-[[aria-expanded=true]]:opacity-100 [@media(hover:none)]:opacity-100"
       />
     </li>
   );

@@ -1,9 +1,14 @@
 /** 汇报箱里的一张张卡片：写明是谁的、哪件事、要他定什么，不翻会话也能直接拍板。 */
-import { useState, type ReactNode } from "react";
+import { useEffect, useState, type ReactNode } from "react";
 import { MarkdownView } from "../../../../shared/ui/MarkdownView.tsx";
+import { IconButton } from "../../../../shared/ui/IconButton.tsx";
 import { NavigationRow } from "../../../../shared/ui/NavigationRow.tsx";
 import { ActionButton, Badge } from "../../../../shared/ui/controls.tsx";
-import { ArrowRightIcon, CheckIcon } from "../../../../shared/ui/icons.tsx";
+import {
+  ArrowRightIcon,
+  CheckIcon,
+  ChevronDownIcon,
+} from "../../../../shared/ui/icons.tsx";
 import { composerFieldClass } from "../../../../shared/ui/inputStyles.ts";
 import type { TaskRun } from "../../../scheduledTasks/service.ts";
 import { permissionText, type Permission } from "../../ledger/ledger.ts";
@@ -20,6 +25,7 @@ import {
 import { SessionAction, useStopped } from "../Asks.tsx";
 import { BotFace } from "../fox/BotFace.tsx";
 import {
+  iconClass,
   MarkdownLine,
   MatterReferences,
   ProjectTag,
@@ -34,6 +40,7 @@ import {
 } from "../supervisorHooks.ts";
 import {
   AttentionBlock,
+  CheckedBlock,
   CriteriaChecksBlock,
   DeliverablesBlock,
   StartPlanBlock,
@@ -48,6 +55,37 @@ const cardAccentClass: Readonly<Record<CardTone, string>> = {
   info: "border-l-2 border-l-info-line",
   neutral: "border-l-2 border-l-line-strong",
 };
+
+/** 展开还是收着；收着时只留要他定的那句话。 */
+export interface CardFold {
+  readonly isOpen: boolean;
+  readonly onToggle: () => void;
+  /** 上一件处理完、自动轮到它的。 */
+  readonly isNext: boolean;
+}
+
+const restMs = 400;
+
+/** 自动展开的正好停在鼠标下面，按钮先等一下再能点，免得连点两下误批了它。 */
+function Actions({
+  isNext,
+  children,
+}: {
+  readonly isNext: boolean;
+  readonly children: ReactNode;
+}) {
+  const [isResting, setResting] = useState(isNext);
+  useEffect(() => {
+    if (!isResting) return;
+    const timer = setTimeout(() => setResting(false), restMs);
+    return () => clearTimeout(timer);
+  }, [isResting]);
+  return (
+    <div inert={isResting} className="flex flex-wrap items-center gap-2 pt-1">
+      {children}
+    </div>
+  );
+}
 
 /** 是谁的，点了去和它说话。 */
 function Who({ botId }: { readonly botId: string }) {
@@ -73,6 +111,8 @@ function InboxCard({
   project,
   at,
   title,
+  ask,
+  fold,
   children,
   actions,
 }: {
@@ -82,9 +122,57 @@ function InboxCard({
   readonly project?: ReactNode;
   readonly at: number;
   readonly title: string;
+  /** 要他定的那句话。 */
+  readonly ask: string;
+  readonly fold: CardFold;
   readonly children: ReactNode;
   readonly actions: ReactNode;
 }) {
+  const bot = useBot(botId);
+  const tags = (
+    <>
+      <Badge tone={tone}>{label}</Badge>
+      {project}
+    </>
+  );
+  const time = (
+    <span className="shrink-0 text-ui-sm text-ink-mute tabular-nums">
+      {timeText(at)}
+    </span>
+  );
+  if (!fold.isOpen)
+    return (
+      <article
+        className={`rounded-popover border border-line bg-surface transition-colors hover:border-line-strong ${cardAccentClass[tone]}`}
+      >
+        <NavigationRow
+          layout="compound"
+          aria-expanded={false}
+          className="w-full flex-col items-stretch gap-1.5 rounded-popover! px-5 py-3"
+          onClick={fold.onToggle}
+        >
+          <span className="flex items-center gap-2">
+            <span className="flex min-w-0 flex-1 flex-wrap items-center gap-2">
+              <span className="-ml-0.5 flex items-center gap-1.5 pr-2 text-ui-base font-medium text-ink">
+                <BotFace look={bot.look} size="small" />
+                {bot.name}
+              </span>
+              {tags}
+            </span>
+            {time}
+            <ChevronDownIcon className="ui-icon-14 shrink-0 text-ink-mute" />
+          </span>
+          <span className="flex min-w-0 items-baseline gap-2.5">
+            <span className="max-w-[60%] shrink-0 truncate text-ui-base font-semibold text-ink">
+              {title}
+            </span>
+            <span className="min-w-0 flex-1 truncate text-ui-caption text-ink-soft">
+              <MarkdownLine text={ask} />
+            </span>
+          </span>
+        </NavigationRow>
+      </article>
+    );
   return (
     <article
       className={`@container/card flex flex-col gap-3 rounded-popover border border-line bg-surface px-5 py-4 transition-colors hover:border-line-strong ${cardAccentClass[tone]}`}
@@ -92,12 +180,19 @@ function InboxCard({
       <div className="flex items-center gap-2">
         <div className="-ml-1 flex min-w-0 flex-1 flex-wrap items-center gap-2">
           <Who botId={botId} />
-          <Badge tone={tone}>{label}</Badge>
-          {project}
+          {tags}
         </div>
-        <span className="shrink-0 text-ui-sm text-ink-mute tabular-nums">
-          {timeText(at)}
-        </span>
+        {time}
+        <IconButton
+          iconSize="compact"
+          aria-label={`收起 ${title}`}
+          aria-expanded
+          data-hint="收起"
+          className={`-mr-1.5 ${iconClass}`}
+          onClick={fold.onToggle}
+        >
+          <ChevronDownIcon className="ui-icon-14 rotate-180" />
+        </IconButton>
       </div>
       <h4 className="text-ui-base leading-snug font-semibold text-ink [overflow-wrap:anywhere]">
         {title}
@@ -105,7 +200,7 @@ function InboxCard({
       <div className="flex flex-col gap-3 text-ui-caption leading-relaxed text-ink-soft">
         {children}
       </div>
-      <div className="flex flex-wrap items-center gap-2 pt-1">{actions}</div>
+      <Actions isNext={fold.isNext}>{actions}</Actions>
     </article>
   );
 }
@@ -142,9 +237,11 @@ function useOnce() {
 export function PermissionCard({
   item,
   botId,
+  fold,
 }: {
   readonly item: Permission;
   readonly botId: string;
+  readonly fold: CardFold;
 }) {
   const { decide, threads, matters } = useSupervisor();
   const { isBusy, once } = useOnce();
@@ -171,6 +268,8 @@ export function PermissionCard({
       }
       at={item.askedAt}
       title={permissionText(item)}
+      ask={item.reason}
+      fold={fold}
       actions={
         <>
           {choices.map(({ choice, label, tone }) => (
@@ -199,19 +298,39 @@ const toneOf = (kind: WaitingKind): CardTone =>
 const isQuestion = (kind: WaitingKind) =>
   kind === "question" || kind === "failed" || kind === "limit";
 
+/** 收着时的一句：标题上已经写了是哪件，不再重复。 */
+function shortAsk(
+  { waiting, goal }: Matter,
+  kind: WaitingKind,
+  request: ReturnType<typeof useStopped>["request"],
+): string {
+  if (kind === "session") {
+    if (!request) return "停下来在等你处理";
+    return `${request.kind === "permission" ? "需要你确认放行" : "在问"}：${request.text}`;
+  }
+  const said = waiting?.text === noResultNote ? "" : (waiting?.text ?? "");
+  const text =
+    kind === "start" && goal
+      ? `目标：${goal}`
+      : said || waiting?.result || "需要你确认下一步怎么推进";
+  return text.replaceAll(/\[\[|\]\]/g, "").trim();
+}
+
 /** 一件事在等他定：要定什么、凭什么、能怎么选都摊开写。 */
 export function MatterAskCard({
   matter,
   botId,
+  fold,
 }: {
   readonly matter: Matter;
   readonly botId: string;
+  readonly fold: CardFold;
 }) {
   const { actions, threads } = useSupervisor();
   const { isBusy, once } = useOnce();
   const [isReplying, setReplying] = useState(false);
   const project = projectOf(matter);
-  const { isOwn } = useStopped(matter);
+  const { isOwn, request } = useStopped(matter);
   const { waiting } = matter;
   // 自己的对话停在授权上，先处理它才能接着往下。
   const kind: WaitingKind = isOwn ? "session" : (waiting?.kind ?? "session");
@@ -250,6 +369,8 @@ export function MatterAskCard({
       project={project ? <ProjectTag path={project} /> : undefined}
       at={waiting?.at ?? matter.updatedAt}
       title={matter.title}
+      ask={shortAsk(matter, kind, request)}
+      fold={fold}
       actions={
         <>
           {kind === "review" && (
@@ -424,6 +545,7 @@ function Brief({
         {asked && result && asked !== result && written(asked)}
       </div>
       {changes}
+      {waiting?.checked && <CheckedBlock text={waiting.checked} />}
       {checks}
       {attention}
     </>
@@ -474,7 +596,9 @@ export function ReportCard({
   item,
   name,
   botId,
+  fold,
 }: {
+  readonly fold: CardFold;
   readonly item: TaskRun;
   readonly name: string;
   readonly botId: string;
@@ -509,6 +633,8 @@ export function ReportCard({
       }
       at={item.at}
       title={name}
+      ask={preview}
+      fold={fold}
       actions={
         <>
           <ActionButton

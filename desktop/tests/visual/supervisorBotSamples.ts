@@ -42,8 +42,20 @@ export const bots: readonly Bot[] = [
     duty: "拆分开发工作，安排会话完成并核对",
     takes: ["跨项目的功能", "分几步做的改造", "涉及多处的缺陷修复"],
     leaves: ["一个会话能改完的小改动", "上线前回归", "合入和发布"],
-    skills: skills("split", "impact"),
+    skills: skills("split", "review"),
     tools: ["sessions", "works"],
+    weak: [
+      {
+        what: "改对外的接口",
+        why: "两次漏改调用它的页面，订单页显示成 0 元",
+        at,
+      },
+    ],
+    wish: {
+      text: "线上的日志放在哪",
+      why: "知道之后，出了问题它能自己先查原因，不用等你贴过来",
+      at,
+    },
     createdAt: at - 30 * day,
   }),
   bot("bot-qa", "测试", {
@@ -51,8 +63,9 @@ export const bots: readonly Bot[] = [
     duty: "上线前回归和问题复现",
     takes: ["上线前回归", "问题复现", "修复后的复测"],
     leaves: ["修改代码", "补写单元测试"],
-    skills: skills("scope", "run", "issue"),
+    skills: skills("verify", "diagnose"),
     tools: ["sessions", "works", "commands"],
+    isTrial: true,
     createdAt: at - 20 * day,
   }),
   bot("bot-write", "文案", {
@@ -61,7 +74,7 @@ export const bots: readonly Bot[] = [
     leaves: ["接口文档", "代码注释"],
     folder: "D:/dev/docs/公告",
     skills: [
-      ...skills("topic", "write", "facts"),
+      ...skills("survey", "write", "revise"),
       {
         id: "own-tone",
         isOn: true,
@@ -317,6 +330,23 @@ export const botChanges: readonly BotChange[] = [
     basis: "以后标题都控制在 15 个字以内",
     edit: { kind: "rule", after: bots[2]!.rules[0]! },
   },
+  {
+    // 它在主对话里看出「开发」缺什么，自己补上的。
+    id: "g-dev",
+    at: at + 60_000,
+    botId: "bot-dev",
+    threadId: "main",
+    by: "supervisor",
+    basis: "两次漏改调用接口的页面，补上改完要查一遍谁在用",
+    edit: {
+      kind: "skill",
+      after: {
+        id: "own-callers",
+        isOn: true,
+        own: { name: "查谁在用", use: "改对外的接口时", text: "搜一遍谁在用" },
+      },
+    },
+  },
 ];
 
 const nothing = { skills: [], rules: [], asks: [], timers: [] };
@@ -348,7 +378,7 @@ export const proposals: readonly BotProposal[] = [
     ],
     more: {
       ...nothing,
-      skills: skills("facts"),
+      skills: skills("survey"),
       rules: ["数字写明口径和来源"],
       asks: ["引用数据"],
     },
@@ -361,7 +391,7 @@ export const proposals: readonly BotProposal[] = [
     duty: "跟踪依赖的安全更新，安排会话升级并验证",
     takes: ["安全更新", "大版本升级"],
     leaves: ["业务功能"],
-    skills: skills("run"),
+    skills: skills("verify"),
     tools: ["sessions", "works", "commands"],
     rules: ["提交信息使用中文"],
     asks: ["安装依赖"],
@@ -376,7 +406,7 @@ export const proposals: readonly BotProposal[] = [
     duty: "查清用户反馈的原因，写出回复",
     takes: ["用户反馈", "客服转来的问题"],
     leaves: ["修改代码"],
-    skills: skills("search", "write"),
+    skills: skills("survey", "write"),
     tools: ["sessions", "files"],
     rules: ["先写结论，再写依据"],
     asks: ["提到客户"],

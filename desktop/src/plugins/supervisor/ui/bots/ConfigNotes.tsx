@@ -59,7 +59,7 @@ export function ConfigNotes({
 }
 
 function Note({
-  change: { id, botId, edit, undoneAt },
+  change: { id, botId, edit, undoneAt, by, basis },
   isOwn,
 }: {
   readonly change: BotChange;
@@ -81,23 +81,31 @@ function Note({
       </li>
     );
   return (
-    <li className="flex min-h-8 max-w-full items-center gap-1">
-      <ReferenceLink
-        icon={<Icon className="ui-icon-14 shrink-0" />}
-        hint="在设置里打开"
-        onClick={() => go.settings(botId, tab)}
-      >
-        {text}
-      </ReferenceLink>
-      <IconButton
-        iconSize="compact"
-        aria-label={`撤回 ${text}`}
-        data-hint="撤回"
-        className={iconClass}
-        onClick={() => void run(config.undo(id))}
-      >
-        <UndoIcon className="ui-icon-14" />
-      </IconButton>
+    <li className="flex max-w-full flex-col">
+      <span className="flex min-h-8 max-w-full items-center gap-1">
+        <ReferenceLink
+          icon={<Icon className="ui-icon-14 shrink-0" />}
+          hint="在设置里打开"
+          onClick={() => go.settings(botId, tab)}
+        >
+          {text}
+        </ReferenceLink>
+        <IconButton
+          iconSize="compact"
+          aria-label={`撤回 ${text}`}
+          data-hint="撤回"
+          className={iconClass}
+          onClick={() => void run(config.undo(id))}
+        >
+          <UndoIcon className="ui-icon-14" />
+        </IconButton>
+      </span>
+      {/* 它自己动手改的，说清为什么；照用户的话改的不用重复。 */}
+      {by === "supervisor" && (
+        <span className="pl-5 text-ui-sm text-ink-mute [overflow-wrap:anywhere]">
+          原因：{basis}
+        </span>
+      )}
     </li>
   );
 }

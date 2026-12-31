@@ -37,6 +37,7 @@ import type {
   SessionSearchHit,
   SessionSearchRequest,
 } from "../../../src/plugins/host/types.ts";
+import type { SessionEvent } from "../../../src/plugins/agentRuntime/events.ts";
 import type { SessionItem } from "../../../src/plugins/project/conversation/types.ts";
 import type {
   LiveSessionSnapshot,
@@ -150,6 +151,9 @@ export function fakeProject() {
     readonly display?: MessageDisplay;
   }[] = [];
   const cancelled: string[] = [];
+  const watchers = new Map<string, Set<(event: SessionEvent) => void>>();
+  /** Agent 自己的只读模式开着的会话。 */
+  const readOnly = new Set<string>();
   const queued: { readonly sessionId: string; readonly text: string }[] = [];
   const recovered: string[] = [];
   const closed: string[] = [];
@@ -279,7 +283,22 @@ export function fakeProject() {
         levels.delete(sessionId);
         return Promise.resolve();
       },
-      watchEvents: () => () => {},
+      watchEvents: (
+        { sessionId }: SessionTarget & { readonly sessionId: string },
+        tell: (event: SessionEvent) => void,
+      ) => {
+        const set = watchers.get(sessionId) ?? new Set();
+        watchers.set(sessionId, set.add(tell));
+        return () => set.delete(tell);
+      },
+      setSessionReadOnly: (
+        { sessionId }: { readonly sessionId: string },
+        isReadOnly: boolean,
+      ) => {
+        if (isReadOnly) readOnly.add(sessionId);
+        else readOnly.delete(sessionId);
+        return Promise.resolve(true);
+      },
       watchTurns: (
         { sessionId, agentKey }: SessionTarget & { readonly sessionId: string },
         tell: (event: SessionTurnEvent) => void,
@@ -370,6 +389,12 @@ export function fakeProject() {
     activity,
     setActivity,
     emit,
+    readOnly,
+    /** Agent 要用工具，应用看到了。 */
+    act: (sessionId: string, call: object) => {
+      for (const tell of watchers.get(sessionId) ?? [])
+        tell({ type: "tool_call", sessionId, ...call } as SessionEvent);
+    },
     add,
     /** 会话回了一句，停下。 */
     reply(sessionId: string, text: string, ...more: readonly SessionItem[]) {

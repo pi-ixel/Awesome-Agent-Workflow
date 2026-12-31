@@ -32,12 +32,13 @@ import {
   type Threads,
   type TurnLimit,
 } from "../threads/threads.ts";
+import { designNote, tryRules } from "./critique.ts";
 import type { WorkEvent } from "./runner.ts";
 
 /** 同时最多看这么多件：都要占 Agent 连接，给用户自己的会话留余量。 */
 const maxLooking = 3;
 /** Bot 写稿、跑回归都在自己的对话里做，一轮可能很长。 */
-const limit: TurnLimit = { quietMs: 10 * 60_000, totalMs: 90 * 60_000 };
+export const limit: TurnLimit = { quietMs: 10 * 60_000, totalMs: 90 * 60_000 };
 
 /** 他的话听着是通过了：没有在问，也没有提要求。 */
 const soundsAccepted = (said: string) =>
@@ -121,6 +122,20 @@ function eventText(
     default:
       break;
   }
+  if (work?.isCritique && event.kind === "stopped" && !event.userSaid.length) {
+    if (work.critiqueStep === "design") return designNote(matter, work.reply);
+    return [
+      `负责审查的会话看完了，它说：\n${work.reply || "（没有留下内容）"}`,
+      [
+        "它没参与做，也没看过完成标准，可能说得对，也可能看错。逐条定，不成立的说得出为什么：",
+        "- 做的会话说过的，和它看到的对一遍；对不上的，以实际看到的为准。",
+        "- 是真的、由这次带来的：自己先核实，确认之后用 work_say 打回给做的会话，rework 写清差在哪、会造成什么后果。是你自己做的，自己改好。用户没提过，不是不改的理由。",
+        "- 要改用户定过的，或明显超出这件事、要不要做得由他定的：用 matter_ask 问，带上后果和你的建议。",
+        "- 不成立，或本来就这样、这次没有变坏的：不用改。",
+        "都处理完、改过的重新验过，再用 matter_end，handled 写每一条最后怎么样了；它没法验证的，也写进去。",
+      ].join("\n"),
+    ].join("\n\n");
+  }
   const beside = matter.works.filter(
     (other) =>
       other.id !== event.workId &&
@@ -157,6 +172,19 @@ function eventText(
   ].join("\n\n");
 }
 
+/**
+ * 核对时不拿真的试。写在每次来核对的这一刻：只写在工作方法里，它多半会去真的那份上再跑一遍。
+ */
+function tryNote(matter: Matter, events: readonly WorkEvent[]): string {
+  const rules = tryRules(matter.risk);
+  if (
+    !rules ||
+    !events.some(({ kind }) => kind === "stopped" || kind === "handed")
+  )
+    return "";
+  return `${rules}\n真的跑过没有、结果怎样，用 work_evidence 看会话跑过的输出，再看现在的文件，不自己再跑一遍。用户没同意真做之前，也不让会话做。`;
+}
+
 export function wakeNote(
   matter: Matter,
   events: readonly WorkEvent[],
@@ -177,6 +205,7 @@ export function wakeNote(
           "应用关过，你上次可能没看完。没有返回结果的那一步不算做过，现在工具可以正常用了：该核对的重新核对、该说的重新说，不用跟用户解释重启的事。",
         ]),
     ...events.map((event) => eventText(matter, event, childOf)),
+    tryNote(matter, events),
     ...(matter.waiting?.kind === "question" || matter.waiting?.kind === "review"
       ? [
           "你之前问用户的，他还没有答。已经不用他定了的，用 matter_update 的 isSettled 撤下；情况变了的，用 matter_ask 重新问。",
@@ -186,7 +215,7 @@ export function wakeNote(
     asks,
     isBot
       ? "看清楚之后落到一处：接着做、用 matter_ask 问，或用 matter_end 交回。最后用一句话说现在怎么样。"
-      : "看清楚之后落到一处：让会话接着做、问用户，或结束。刚用 matter_ask 问了他的，最后就把那句话再说一遍；没问他的，用一句话说现在怎么样。",
+      : "看清楚之后落到一处：让会话接着做、问用户，或结束。刚用 matter_ask 问了他的，最后就把那句话再说一遍；没问他的，用一两句话让他知道现在怎么样：还不能交的，说发现了什么、为什么不能交、接下来怎么做。",
   ]
     .filter(Boolean)
     .join("\n\n");

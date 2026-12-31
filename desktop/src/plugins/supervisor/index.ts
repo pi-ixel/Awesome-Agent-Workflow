@@ -27,6 +27,7 @@ import {
   type SessionTarget,
 } from "../project/service.ts";
 import { createAskTools } from "./agent/askTools.ts";
+import { createBotTools } from "./agent/botTools.ts";
 import { createConfigTools } from "./agent/configTools.ts";
 import { toolsKeyOf } from "./agent/definitions.ts";
 import { createEvidence } from "./agent/evidence.ts";
@@ -40,8 +41,11 @@ import { createToolset } from "./agent/toolset.ts";
 import { createTaskMatters } from "./board/matters.ts";
 import { createBoardSource } from "./board/source.ts";
 import { createBotAdvisor } from "./bots/advisor.ts";
+import { createBreaches } from "./bots/breaches.ts";
+import { createConstraints, reminderText } from "./bots/constraints.ts";
 import { basisText, createBotConfig, editText } from "./bots/config.ts";
 import { createBotLifecycle } from "./bots/lifecycle.ts";
+import { createStanding } from "./bots/standing.ts";
 import { hasTool, mainBot, type Bot } from "./bots/model.ts";
 import { rulesForWork } from "./bots/prompt.ts";
 import { createBots } from "./bots/store.ts";
@@ -421,6 +425,43 @@ export function apply(ctx: Context) {
     const bot = owner ? bots.get(owner) : undefined;
     return bot !== undefined && !hasTool(bot, "works");
   };
+  /** 用户就这件事说过的、点过头的，和账本里允许过的：判断对外的操作是不是他要做的。 */
+  const saidFor = (session: {
+    readonly workspacePath: string;
+    readonly sessionId: string;
+  }): string | undefined => {
+    const threadId = threads.threadOf(session.sessionId);
+    const matter = threadId
+      ? matters.get(threadId)
+      : matterOfSession(items(), session);
+    if (!threadId && !matter) return undefined;
+    const parent = matter?.parent && matters.get(matter.parent.matterId);
+    const places = threadId
+      ? [threadId]
+      : [matter, parent].flatMap((item) => item?.id ?? []);
+    return [
+      ...[matter, parent].flatMap((item) =>
+        item
+          ? [
+              item.origin.text,
+              item.approved?.basis,
+              item.goal,
+              ...item.criteria.map(({ text }) => text),
+              ...item.decisions.flatMap(({ text, basis }) => [text, basis]),
+              ...item.changes.map(({ basis }) => basis),
+            ]
+          : [],
+      ),
+      ...places.flatMap((id) => {
+        const target = threads.targetOf(id);
+        return target ? userMessagesOf(live(target)?.items ?? []) : [];
+      }),
+      ...permissions()
+        .filter(({ status, isAsk }) => status === "allowed" && !isAsk)
+        .map(({ action }) => action),
+    ].join("\n");
+  };
+  const standing = createStanding({ bots, matters: items });
   const actions = createMatterActions({
     matters,
     runner,
@@ -451,6 +492,11 @@ export function apply(ctx: Context) {
     onEnded: (matter, next) => {
       // 交给 Bot 的那几份由原来那件事一起说。
       if (matter.outcome !== "completed" || matter.parent) return;
+      for (const id of new Set([
+        matter.owner,
+        ...matter.works.map(({ bot }) => bot?.id),
+      ]))
+        if (id) void standing.settle(id).catch(() => {});
       if (matter.owner && next) void relay(matter, next);
       tasks.completed(matter);
       if (settings.store.getState().notifyDone)
@@ -516,6 +562,14 @@ export function apply(ctx: Context) {
     askOf,
     projects: projects.readable,
   });
+  const constraints = createConstraints({
+    bots: bots.store,
+    ledger: ledger.store,
+  });
+  ctx.effect(() => constraints.dispose, "supervisor:constraints");
+  const breaches = createBreaches({ botOf: (threadId) => botOf(threadId) });
+  const reminder = (threadId: string) =>
+    reminderText(constraints.of(botOf(threadId).id), breaches.latest(threadId));
   const threads = createThreads({
     docs,
     project,
@@ -540,6 +594,7 @@ export function apply(ctx: Context) {
         : null;
     },
     ...briefing,
+    reminder,
     scopeOf: ({ agentId, sessionId }, workspacePath) =>
       scopeOf({ agentId, workspacePath, sessionId }),
     isShown: (threadId) => chat.store.getState().shown?.threadId === threadId,
@@ -547,6 +602,7 @@ export function apply(ctx: Context) {
       document.hasFocus() && chat.store.getState().shown?.threadId === threadId,
     onTurnStarted: (turn) => {
       runs.started(turn);
+      breaches.started(turn.threadId);
       // 第一次用时定下用哪个 Agent，之后不跟着应用切换。
       if (!bots.main().agentId)
         void bots
@@ -563,8 +619,10 @@ export function apply(ctx: Context) {
       void runs.ended(turn).catch(() => {});
       void waker.settle(turn).catch(() => {});
     },
-    onEvent: (threadId, target, event) =>
-      toolset?.observe(threadId, target, event),
+    onEvent: (threadId, target, event) => {
+      toolset?.observe(threadId, target, event);
+      breaches.observe(threadId, event);
+    },
   });
   const runs = createRuns({
     docs,
@@ -723,6 +781,9 @@ export function apply(ctx: Context) {
           return { bot, isLead: bot.id === mainBot };
         },
         canLook: projects.canLook,
+        saidFor,
+        refuses: runner.refuses,
+        reminder,
         extras: board.tools,
         run: createToolRunner({
           matters: createMatterTools({
@@ -755,6 +816,7 @@ export function apply(ctx: Context) {
             gitStatus: (path) => host.git.status(path),
             bots,
             tellBot: (...said) => delegation.tell(...said),
+            standing,
             needsAcceptance: (botId) => needsAcceptance(permissions(), botId),
             isAskFirst: (category, botId) =>
               isAskFirst(permissions(), category, botId),
@@ -808,6 +870,25 @@ export function apply(ctx: Context) {
               )),
           }),
           config: createConfigTools({ bots, config, recorder }),
+          bots: createBotTools({
+            bots,
+            config,
+            // 要用到的几样在后面才建，到用时再取。
+            lifecycle: {
+              create: (draft) => lifecycle.create(draft),
+              remove: (id) => lifecycle.remove(id),
+            },
+            recorder,
+            matters: items,
+            findPath: async (path) => {
+              const found = await host.files.stat(path).catch(() => {
+                throw new Error(
+                  `没有这个文件或目录：${path}。写真实的完整路径`,
+                );
+              });
+              return found.path;
+            },
+          }),
           board: board.runTool,
           projects: projects.readable,
           workflows: workflows.options.getState,
@@ -978,9 +1059,32 @@ export function apply(ctx: Context) {
           .catch(() => {});
     }
   }
+  /** 用户在界面里新建的：Supervisor 接着看以前怎么做这类活，把缺的补上。 */
+  const coach = ({ name }: Bot) => {
+    const line = `新建了「${name}」，看看以前怎么做这类活，帮它补上`;
+    void threads
+      .say(mainThread, {
+        visible: line,
+        folded: [
+          `用户刚新建了 Bot「${name}」，已经能用了。先读 guide_read 的 coach，用 bot_read 看它现在有什么，再做这几步：`,
+          "- 用 session_find 找用户以前做这类活的会话，读一两个最像的：他怎么要求、改过哪里、最后认可的是什么样。没有就不勉强。",
+          "- 它的工作方法里没有、而每次都用得上的，用 bot_improve 补上；真实存在、动手前要看的资料也加上。没有值得补的就不补。",
+          "- 只有用户知道、补上最有用的那一件，用 wish 记下来。",
+          `最后用两三句话告诉用户：给「${name}」补了什么，最想请他补的是哪一件、有了它能多做到什么。`,
+        ].join("\n"),
+        trigger: { kind: "work", text: line },
+      })
+      .catch(() => {});
+  };
   const creation = createCreation({
     bots,
-    lifecycle,
+    lifecycle: {
+      create: async (draft) => {
+        const bot = await lifecycle.create(draft);
+        coach(bot);
+        return bot;
+      },
+    },
     advisor: createBotAdvisor({
       search: records && ((request) => records.search(request)),
       excludedProjects: () =>
@@ -1147,6 +1251,8 @@ export function apply(ctx: Context) {
     lifecycle,
     creation,
     ledger,
+    navigation: workbench.navigation,
+    breaches: breaches.store,
     runs,
     runsVersion,
     scheduledTasks,

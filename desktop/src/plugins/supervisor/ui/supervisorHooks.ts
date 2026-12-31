@@ -31,6 +31,7 @@ import type {
   TaskRun,
 } from "../../scheduledTasks/service.ts";
 import type { BoardSource } from "../board/source.ts";
+import type { Breaches } from "../bots/breaches.ts";
 import type { BotConfigEditor } from "../bots/config.ts";
 import type { BotLifecycle } from "../bots/lifecycle.ts";
 import { mainBot, type Bot } from "../bots/model.ts";
@@ -65,6 +66,13 @@ export interface SupervisorUi {
   /** 正在新建的那个 Bot。 */
   readonly creation: Creation;
   readonly ledger: Ledger;
+  /** 应用的侧栏收没收起。 */
+  readonly navigation: Pick<
+    StoreApi<{ readonly sidebarCollapsed: boolean }>,
+    "getState" | "getInitialState" | "subscribe"
+  >;
+  /** 使用过的未启用能力。 */
+  readonly breaches: Breaches["store"];
   readonly runs: Pick<Runs, "list" | "prune">;
   /** 又记下一次运行时变化。 */
   readonly runsVersion: StoreApi<number>;

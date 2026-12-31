@@ -35,12 +35,17 @@ import type { WorkflowSource } from "../workflows/source.ts";
 import { botStateOf, carriedUp, type Delegation } from "./delegation.ts";
 import {
   briefMessage,
+  critiqueMessage,
+  critiqueSay,
   sayMessage,
   supervisorSource,
   workflowBrief,
   type Outgoing,
   type Voice,
 } from "./brief.ts";
+
+import { refusedText } from "./critique.ts";
+import { isActing, mustRefuse } from "./lookOnly.ts";
 
 type SessionItem = LiveSessionSnapshot["items"][number];
 
@@ -112,6 +117,8 @@ const saidLimit = 200;
 const idleTimeoutMs = 20 * 60_000;
 /** 连续推进几次没有新的标准做到，就停下找用户。 */
 export const maxPushes = 3;
+/** 只能看的时候动手，提醒几次还这样就算了。 */
+const maxRefusals = 2;
 
 const clip = (text: string, limit: number) => {
   const chars = [...text.trim()];
@@ -212,10 +219,58 @@ export function createWorkRunner(deps: RunnerDeps) {
     timer?: ReturnType<typeof setTimeout>;
     /** 是程序让它停的，不算用户停下。 */
     isStopping?: boolean;
+    /** 只能看的时候动了手，被停下；连着几次。 */
+    isRefused?: boolean;
+    refusals?: number;
     /** 收了工又被叫起来：原来在等的事。结果不是用户说了话，就当没发生过。 */
     reopened?: { readonly waiting: Waiting | undefined };
   }
   const watched = new Map<string, Watched>();
+
+  /** 这一步只能看：在想怎么挑错，或照设计看。用户自己在里面说话时听他的。 */
+  const isLookOnly = (work: Work | undefined, session: WorkSession) =>
+    work?.isCritique === true &&
+    work.critiqueStep !== "try" &&
+    !userMessagesOf(live(session)?.items ?? [], work.seenAt).length;
+
+  function refuses(
+    session: { readonly workspacePath: string; readonly sessionId: string },
+    calls: Parameters<typeof mustRefuse>[0],
+  ): boolean {
+    for (const matter of matters.store.getState().items.filter(isOpen))
+      for (const work of matter.works) {
+        if (
+          !work.isCritique ||
+          !work.session ||
+          !sameSession(work.session, { ...work.session, ...session })
+        )
+          continue;
+        if (!isLookOnly(work, work.session) || !mustRefuse(calls)) return false;
+        const entry = watched.get(keyOf(matter.id, work.id));
+        if (entry) entry.isRefused = true;
+        return true;
+      }
+    return false;
+  }
+
+  /** 有的 Agent 不请求批准就动手：看到了就停下它。 */
+  function watchActs(matterId: string, workId: string, entry: Watched) {
+    const kinds = new Map<string, unknown>();
+    return sessions.watchEvents(entry.session, (event) => {
+      if (event.type !== "tool_call" && event.type !== "tool_call_update")
+        return;
+      if (event.kind) kinds.set(event.toolCallId, event.kind);
+      if (
+        entry.isStopping ||
+        !isActing({ ...event, kind: kinds.get(event.toolCallId) }) ||
+        !isLookOnly(workOf(matterId, workId), entry.session)
+      )
+        return;
+      entry.isStopping = true;
+      entry.isRefused = true;
+      conversation.cancel(entry.session);
+    });
+  }
 
   function watch(matterId: string, workId: string, session: WorkSession) {
     const key = keyOf(matterId, workId);
@@ -227,9 +282,13 @@ export function createWorkRunner(deps: RunnerDeps) {
       stop: () => {
         clearTimeout(entry.timer);
         stopTurns();
+        stopActs();
         watched.delete(key);
       },
     };
+    const stopActs = workOf(matterId, workId)?.isCritique
+      ? watchActs(matterId, workId, entry)
+      : () => {};
     const stopTurns = sessions.watchTurns(session, (event) => {
       clearTimeout(entry.timer);
       if (event.type === "started") {
@@ -355,6 +414,14 @@ export function createWorkRunner(deps: RunnerDeps) {
       return;
     }
 
+    if (entry.isRefused) {
+      entry.isRefused = false;
+      // 有的 Agent 被拒绝之后会接着说完，那就不用提醒。
+      const isCutShort = isOwnStop || items.at(-1)?.kind !== "assistant";
+      if (isCutShort && !userSaid.length)
+        return void (await afterRefusal(matterId, work, entry));
+    }
+
     const isFailed = event.outcome === "failed";
     const outbox = work.outbox;
     const isDropped = outbox !== undefined && userSaid.length > 0;
@@ -390,6 +457,21 @@ export function createWorkRunner(deps: RunnerDeps) {
         ? { isReviewWithdrawn: true as const }
         : {}),
     });
+    void pump();
+  }
+
+  /** 提醒它只能看，让它接着想；总要动手的，这一遍就不挑了，如实告诉用户。 */
+  async function afterRefusal(matterId: string, work: Work, entry: Watched) {
+    entry.refusals = (entry.refusals ?? 0) + 1;
+    const matter = matters.get(matterId);
+    if (matter && entry.refusals <= maxRefusals)
+      return deliver(matter, work, entry.session, refusedText);
+    await patch(matterId, work.id, {
+      status: "failed",
+      note: "这一步只能看，它总要动手，已经停下",
+      endedAt: matters.now(),
+    });
+    deps.onEvent(matterId, { workId: work.id, kind: "failed", userSaid: [] });
     void pump();
   }
 
@@ -652,6 +734,14 @@ export function createWorkRunner(deps: RunnerDeps) {
     rules: deps.rulesOf?.(matter) ?? [],
   });
 
+  /** 挑错的会话发话之前，把 Agent 自己的只读模式开上或关掉；没有这种模式的靠上面两道。 */
+  const setLookOnly = (work: Work, session: WorkSession) =>
+    work.isCritique
+      ? (sessions
+          .setSessionReadOnly?.(session, work.critiqueStep !== "try")
+          .catch(() => false) ?? Promise.resolve(false))
+      : Promise.resolve(false);
+
   function send(session: WorkSession, message: Outgoing) {
     if (
       !conversation.send(session, message.text, undefined, {
@@ -797,7 +887,13 @@ export function createWorkRunner(deps: RunnerDeps) {
       const latest = matters.get(matterId);
       const ready = workOf(matterId, workId);
       if (!latest || !isOpen(latest) || ready?.status !== "running") return;
-      send(session, briefMessage(latest, ready, voiceOf(latest), changes));
+      await setLookOnly(ready, session);
+      send(
+        session,
+        ready.isCritique
+          ? critiqueMessage(ready, voiceOf(latest))
+          : briefMessage(latest, ready, voiceOf(latest), changes),
+      );
       await patch(matterId, workId, { isSent: true, seenAt: matters.now() });
     } catch (cause) {
       const reason = describeUnknownError(cause);
@@ -950,10 +1046,21 @@ export function createWorkRunner(deps: RunnerDeps) {
       await whenIdle(session);
       await sessions.pluginSessionReady(session);
       const latest = matters.get(matter.id) ?? matter;
+      // 刚审过设计的，步骤以现在的为准。
+      const current = workOf(matter.id, work.id) ?? work;
+      await setLookOnly(current, session);
       // 上次没能把交代发出去的，这次一起发。
-      if (work.isSent) send(session, sayMessage(latest, text, voiceOf(latest)));
+      if (work.isSent)
+        send(
+          session,
+          current.isCritique
+            ? critiqueSay(current, text, voiceOf(latest))
+            : sayMessage(latest, text, voiceOf(latest)),
+        );
       else {
-        const brief = briefMessage(latest, work, voiceOf(latest));
+        const brief = current.isCritique
+          ? critiqueMessage(current, voiceOf(latest))
+          : briefMessage(latest, work, voiceOf(latest));
         send(session, { ...brief, text: `${brief.text}\n\n补充：${text}` });
       }
       await matters.note(matter.id, (current) => ({
@@ -1336,6 +1443,7 @@ export function createWorkRunner(deps: RunnerDeps) {
     stop,
     close,
     isDispatched,
+    refuses,
     dispose: () => {
       disposed = true;
       stops.forEach((stopOne) => stopOne());

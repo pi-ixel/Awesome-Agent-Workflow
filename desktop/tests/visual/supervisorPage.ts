@@ -43,3 +43,10 @@ export const fits = async (page: Page) =>
       wide: wide.map((element) => element.textContent?.slice(0, 40)),
     };
   });
+/** 汇报箱里写着这些字的一张卡片，收着的先展开。 */
+export const openCard = async (page: Page, hasText: string) => {
+  const card = inbox(page).locator("article").filter({ hasText });
+  const folded = card.locator('[aria-expanded="false"]').first();
+  if ((await card.locator("h4").count()) === 0) await folded.click();
+  return card;
+};

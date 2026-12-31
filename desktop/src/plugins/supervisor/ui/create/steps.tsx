@@ -271,7 +271,11 @@ export function AbilityStep({ made }: StepProps) {
           {offered.skills.map((item) => {
             const used = bot.skills.find(({ id }) => id === item.id);
             const skill = used ?? item;
-            const { name, use } = skillText(skill) ?? { name: "", use: "" };
+            const { name, use, does } = skillText(skill) ?? {
+              name: "",
+              use: "",
+              does: "",
+            };
             return (
               <li
                 key={item.id}
@@ -289,7 +293,7 @@ export function AbilityStep({ made }: StepProps) {
                         {name}
                       </span>
                       <span className="min-w-0 truncate text-ui-sm text-ink-mute">
-                        {use}
+                        {does || use}
                       </span>
                     </span>
                   }
@@ -353,7 +357,7 @@ export function RuleStep({ made: { bot, offered } }: StepProps) {
         })}
       </div>
       <AddLine
-        label="写一条自己的，例如：标题不超过 15 个字"
+        label="添加自定义规则，例如：标题不超过 15 个字"
         onAdd={(text) => creation.useRule(text, true)}
       />
       <div className="mt-6">
@@ -409,7 +413,7 @@ export function AskStep({ made: { bot, asks, offered } }: StepProps) {
         })}
       </div>
       <AddLine
-        label="写一项自己的"
+        label="添加自定义事项"
         onAdd={(text) => creation.useAsk(text, true)}
       />
     </>
@@ -475,23 +479,23 @@ export const stepTexts = [
   },
   {
     name: "能力",
-    ask: "做这类工作要用到什么？",
+    ask: "完成这类工作需要哪些能力？",
     why: "已按定位选好，可以增减和修改。",
   },
   {
     name: "规则",
-    ask: "每次都要遵守什么？",
-    why: "勾选常用的，也可以写自己的。",
+    ask: "需要始终遵守哪些规则？",
+    why: "选择常用规则，或添加自定义规则。",
   },
   {
     name: "权限",
-    ask: "哪些事由你决定？",
-    why: "没选的由它自行决定，拿不准才问你。",
+    ask: "哪些事项需要你确认？",
+    why: "未选择的由它自行决定；无法判断且影响结果时，再进行确认。",
   },
   {
     name: "自动化",
-    ask: "什么时候主动开工？",
-    why: "都不选，就只在收到分派或你找它时开工。",
+    ask: "何时自动开始工作？",
+    why: "未选择时，仅在收到分派或你直接交代时开始工作。",
   },
 ] as const;
 const stepNames = stepTexts.map(({ name }) => name);

@@ -106,6 +106,11 @@ export function ProgressPanel({ matter }: { readonly matter: Matter }) {
             <MarkdownView text={result} size="compact" />
           </Section>
         )}
+        {matter.waiting?.checked && (
+          <Section label="检查情况">
+            <MarkdownView text={matter.waiting.checked} size="compact" />
+          </Section>
+        )}
         <Criteria matter={matter} />
         <OwnChoices matter={matter} />
         <Works matter={matter} />

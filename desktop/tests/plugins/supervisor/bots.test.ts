@@ -390,12 +390,35 @@ it("分派来的由 Supervisor 核对，不逐份请用户验收；用户直接�
           },
         ],
       });
-      const end = { outcome: "completed", result: "运费按分取整了" };
+      const end = {
+        outcome: "completed",
+        result: "运费按分取整了",
+      };
       await expect(tool(mine().id, "matter_end", end)).rejects.toThrow(
         "用户验收",
       );
       await tool(mine().id, "matter_end", { ...end, ask: "改好了，行吗？" });
       expect(mine().waiting?.kind).toBe("review");
+
+      // 他看过没通过，改好再请他看：要说上次差在哪；第二次就标出来，写的是哪类活。
+      const again = async (lastMiss?: object) => {
+        sayIn(test, await sessionIn(test, mine().id), "不对，再改");
+        await tool(mine().id, "matter_end", {
+          ...end,
+          ask: "这次行吗？",
+          lastMiss,
+        });
+      };
+      await expect(again()).rejects.toThrow("lastMiss");
+      await again({ isNewAsk: true });
+      expect(mine().rework).toBeUndefined();
+      await again({ why: "负数没取整", kind: "金额计算" });
+      await again({ why: "负数还是错", kind: "金额计算" });
+      expect(mine().rework?.count).toBe(2);
+      const { docs } = await test.docs.list({ kind: "bot" });
+      expect(docs.find(({ id }) => id === dev.id)?.data).toMatchObject({
+        weak: [{ what: "金额计算", why: "负数还是错" }],
+      });
     },
     { bots: team, talked: [dev.id] },
   );
@@ -1055,6 +1078,56 @@ it("对话里说的「以后都要怎样」照原话记进它自己的设置，�
           ({ id }) => id === "common",
         )?.data,
       ).toMatchObject({ rules: [{ text: "先写结论" }] });
+    },
+    { bots: team },
+  );
+});
+
+it("他纠正了一次：只记给这类事，照着换新的；他去掉的不学回来，也不替他放宽", async () => {
+  await withRuntime(
+    async (test) => {
+      const { tool, docs } = test;
+      const said = "太长了，三句话说完";
+      const rules = async () =>
+        (
+          (await docs.list({ kind: "bot" })).docs.find(
+            ({ id }) => id === writer.id,
+          )?.data as Bot
+        ).rules.map(({ text }) => text);
+      const correct = (extra: object) =>
+        tool(writer.id, "config_update", {
+          what: "rule",
+          text: "三句话说完",
+          userSaid: said,
+          ...extra,
+        });
+      sayIn(test, `s-${writer.id}`, said);
+      await expect(correct({})).rejects.toThrow("在 when 写明是哪类事");
+      await expect(
+        correct({ when: "公告", text: "写完直接发布" }),
+      ).rejects.toThrow("替他多做主");
+      await correct({ when: "公告" });
+      expect(await rules()).toEqual(["公告：三句话说完"]);
+
+      sayIn(test, `s-${writer.id}`, "五句也行");
+      await correct({
+        when: "公告",
+        text: "五句话以内",
+        replaces: "三句话说完",
+        userSaid: "五句也行",
+      });
+      expect(await rules()).toEqual(["公告：五句话以内"]);
+
+      sayIn(test, `s-${writer.id}`, "那条去掉吧");
+      await correct({
+        text: "公告：五句话以内",
+        isRemoved: true,
+        userSaid: "那条去掉吧",
+      });
+      expect(await rules()).toEqual([]);
+      await expect(
+        correct({ when: "公告", text: "五句话以内", userSaid: "五句也行" }),
+      ).rejects.toThrow("不再记回来");
     },
     { bots: team },
   );
