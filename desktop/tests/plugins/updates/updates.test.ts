@@ -58,6 +58,7 @@ it("registers the update settings and entry points through the main-window compo
 });
 
 it("主窗首次挂载时处理已就绪的安装包，严格模式重复挂载只安装一次", async () => {
+  vi.setSystemTime(new Date(2026, 11, 30, 2));
   const version = "99.0.0";
   const ready: UpdateSnapshot = {
     installed: true,
@@ -120,6 +121,7 @@ it("主窗首次挂载时处理已就绪的安装包，严格模式重复挂载�
     );
     expect(prepare).toHaveBeenCalledExactlyOnceWith(version);
   } finally {
+    vi.useRealTimers();
     unmount?.();
     await runtime.shutdown();
     native.mockRestore();
