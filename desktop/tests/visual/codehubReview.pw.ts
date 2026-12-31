@@ -1,8 +1,12 @@
-import { test, expect } from "@playwright/test";
+import { test, expect, type Page } from "@playwright/test";
 import { execFile } from "node:child_process";
+import { mkdtemp, rm } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { promisify } from "node:util";
 import type { CodehubHost } from "../../src/plugins/host/types.ts";
 
-test("CodeHub 跨站待办、分组排序、文件差异和只读批注", async ({ page }) => {
+test("CodeHub 跨站待办、分组排序、文件差异和 Issue 栏", async ({ page }) => {
   test.setTimeout(120000);
   const deepFolder =
     "service/src/main/java/com/company/product/domain/inspection/review";
@@ -187,12 +191,12 @@ test("CodeHub 跨站待办、分组排序、文件差异和只读批注", async 
   await page.getByRole("button", { name: "上一文件" }).click();
   await page.getByRole("button", { name: "上一文件" }).click();
 
-  const notes = page.locator('aside[aria-label="批注"]');
+  const notes = page.locator('aside[aria-label="Issue"]');
   const question = notes.getByText("切换项目时也需要清理旧状态吗？");
   const answer = notes.getByText("需要，已补充重置逻辑。");
-  const refresh = notes.getByRole("button", { name: "刷新批注" });
-  const hide = page.getByRole("button", { name: "隐藏批注" });
-  const show = page.getByRole("button", { name: "显示批注" });
+  const refresh = notes.getByRole("button", { name: "刷新 Issue" });
+  const hide = page.getByRole("button", { name: "隐藏 Issue" });
+  const show = page.getByRole("button", { name: "显示 Issue" });
   await expect(question).toBeVisible();
   await expect(answer).toBeVisible();
   await expect(page.getByText("本地建议")).toHaveCount(0);
@@ -203,6 +207,19 @@ test("CodeHub 跨站待办、分组排序、文件差异和只读批注", async 
     }),
   ).toHaveCount(0);
   await expect(notes.getByRole("textbox")).toHaveCount(0);
+  const resizer = page.getByRole("separator", { name: "调整 Issue 栏宽度" });
+  const notesWidth = () => notes.evaluate((node) => node.clientWidth);
+  const defaultWidth = await notesWidth();
+  const handle = (await resizer.boundingBox())!;
+  const x = handle.x + handle.width / 2;
+  await page.mouse.move(x, handle.y + 60);
+  await page.mouse.down();
+  await page.mouse.move(x - 80, handle.y + 60, { steps: 5 });
+  await page.mouse.up();
+  const expanded = await notesWidth();
+  expect(expanded).toBeGreaterThan(defaultWidth + 75);
+  await resizer.press("ArrowRight");
+  expect(await notesWidth()).toBe(expanded - 16);
   await docs.click();
   await folder.click();
   await notes.getByRole("button", { name: "review.ts:41" }).first().click();
@@ -235,7 +252,7 @@ test("CodeHub 跨站待办、分组排序、文件差异和只读批注", async 
   await expect(answer).toBeVisible();
   await expect.poll(diffWidth).toBe(withNotes);
   await hide.click();
-  await page.getByRole("button", { name: "查看第 41 行批注" }).click();
+  await page.getByRole("button", { name: "查看第 41 行 Issue" }).click();
   await expect(notes.getByRole("article").first()).toBeFocused();
 
   await hide.click();
@@ -248,7 +265,330 @@ test("CodeHub 跨站待办、分组排序、文件差异和只读批注", async 
   await show.click();
   await expect(question).toBeVisible();
   await expect(answer).toBeVisible();
+  expect(await notesWidth()).toBe(expanded - 16);
+  await resizer.dblclick();
+  expect(await notesWidth()).toBe(defaultWidth);
+  await page.setViewportSize({ width: 960, height: 800 });
+  await expect(resizer).toBeHidden();
+  await expect(question).toBeVisible();
   expect(unexpectedCommands).toEqual([]);
+});
+
+async function installIssueMock(
+  page: Page,
+  dir: string,
+  onWrite: (args: string[]) => void | "timeout" | Promise<void>,
+) {
+  await page.exposeFunction("runMockCodehub", async (args: string[]) => {
+    if (args.includes("create") && (await onWrite(args)) === "timeout") {
+      return {
+        ok: false,
+        code: 1,
+        stdout: "",
+        stderr: "",
+        failure: "timeout",
+        durationMs: 1,
+      };
+    }
+    const { stdout, stderr } = await promisify(execFile)(
+      process.execPath,
+      ["scripts/codehub-mock/cli.mjs", ...args, "--format", "json"],
+      {
+        windowsHide: true,
+        env: {
+          SystemRoot: process.env.SystemRoot,
+          TEMP: tmpdir(),
+          TMP: tmpdir(),
+          TMPDIR: tmpdir(),
+          AAW_CODEHUB_MOCK_DIR: dir,
+        },
+      },
+    );
+    return { ok: true, code: 0, stdout, stderr, durationMs: 0 };
+  });
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await page.goto("/tests/visual/codehubReviewFixture.html");
+  await page
+    .getByRole("region", { name: "待检视" })
+    .getByRole("button", { name: /#723/ })
+    .click();
+}
+
+test("空 Issue 列表支持从代码行提交并回到重命名文件的旧行", async ({
+  page,
+}) => {
+  test.setTimeout(120000);
+  const dir = await mkdtemp(join(tmpdir(), "aaw-codehub-issue-"));
+  const writes: string[][] = [];
+  let finishWrite!: () => void;
+  const delayed = new Promise<void>((resolve) => {
+    finishWrite = resolve;
+  });
+  try {
+    await installIssueMock(page, dir, async (args) => {
+      writes.push(args);
+      if (writes.length === 2) await delayed;
+    });
+    const group = page.getByRole("region", { name: "待检视" });
+    const panel = page.locator('aside[aria-label="Issue"]');
+    await expect(panel.getByText("当前请求暂无 Issue。")).toBeVisible();
+    await expect(panel.getByRole("alert")).toHaveCount(0);
+    await page.getByRole("button", { name: "隐藏 Issue" }).click();
+    const create = page.getByRole("button", {
+      name: "提 Issue · 修改后 · 第 41 行",
+    });
+    await page.getByText("reset();", { exact: false }).first().hover();
+    await expect(create).toHaveCSS("opacity", "1");
+    await create.click();
+    const body = panel.getByRole("textbox", { name: "Issue 内容" });
+    const submit = panel.getByRole("button", { name: "提交 Issue" });
+    await expect(body).toBeFocused();
+    await expect(panel.getByText("reset();")).toBeVisible();
+    await body.fill("  ");
+    await expect(submit).toBeDisabled();
+    await body.fill("长".repeat(4001));
+    await expect(panel.getByRole("alert")).toContainText("已超出 1 个");
+    await expect(submit).toBeDisabled();
+    await panel.getByRole("button", { name: "取消" }).click();
+    await expect(body).toHaveCount(0);
+    expect(writes).toHaveLength(0);
+    await create.click();
+    await body.fill("请先清理状态。\n\n注意 95% 的情况！");
+    await page
+      .getByRole("button", { name: "提 Issue · 修改后 · 第 42 行" })
+      .click();
+    await expect(body).toHaveValue("请先清理状态。\n\n注意 95% 的情况！");
+    await expect(panel.getByText("修改后 · 第 41 行")).toBeVisible();
+    await submit.click();
+    await expect(panel.getByText("请先清理状态。")).toBeVisible();
+    await expect(panel.getByText("注意 95% 的情况！")).toBeVisible();
+    await expect(panel.getByRole("article")).toBeFocused();
+    await expect(panel).not.toContainText("aaw-review:");
+    await expect(body).toHaveCount(0);
+    expect(writes).toHaveLength(1);
+    expect(writes[0]!.slice(-6)).toEqual([
+      "--path",
+      "src/review.ts",
+      "--line",
+      "41",
+      "--side",
+      "new",
+    ]);
+    const tree = page.getByRole("navigation", { name: "变更文件" });
+    await tree.getByRole("button", { name: "docs/review.md" }).click();
+    await page
+      .getByRole("button", { name: "提 Issue · 修改前 · 第 1 行" })
+      .click();
+    await expect(panel.getByText("docs/guide.md")).toBeVisible();
+    await body.fill("请保留旧说明。");
+    await submit.click();
+    await expect.poll(() => writes.length).toBe(2);
+    await group.getByRole("button", { name: /#1832/ }).click();
+    await expect(panel.getByText("需要，已补充重置逻辑。")).toBeVisible();
+    await expect(body).toHaveCount(0);
+    await group.getByRole("button", { name: /#723/ }).click();
+    await expect(body).toBeDisabled();
+    await expect(panel.getByRole("article")).toHaveCount(1);
+    finishWrite();
+    await expect(
+      panel.getByRole("article").filter({ hasText: "请保留旧说明。" }),
+    ).toBeVisible();
+    expect(writes).toHaveLength(2);
+    expect(writes[1]!.slice(-6)).toEqual([
+      "--path",
+      "docs/guide.md",
+      "--line",
+      "1",
+      "--side",
+      "old",
+    ]);
+    await tree.getByRole("button", { name: "images/review.png" }).click();
+    await expect(page.getByRole("button", { name: /提 Issue ·/ })).toHaveCount(
+      0,
+    );
+    await panel.getByRole("button", { name: "guide.md:1" }).click();
+    await expect(
+      page.locator("[data-diff-annotation-location=true]"),
+    ).toContainText("# 审查");
+    await group.getByRole("button", { name: /#1832/ }).click();
+    await expect(panel.getByText("需要，已补充重置逻辑。")).toBeVisible();
+    await expect(panel.getByText("请保留旧说明。")).toHaveCount(0);
+  } finally {
+    finishWrite();
+    await rm(dir, { recursive: true, force: true });
+  }
+});
+
+test("同侧拖选多行只提一条 Issue，支持反选、范围回跳并拒绝跨栏", async ({
+  page,
+}) => {
+  test.setTimeout(90000);
+  const dir = await mkdtemp(join(tmpdir(), "aaw-codehub-range-"));
+  const writes: string[][] = [];
+  try {
+    await installIssueMock(page, dir, (args) => {
+      writes.push(args);
+    });
+    const panel = page.locator('aside[aria-label="Issue"]');
+    const action = page.getByRole("button", { name: "提 Issue", exact: true });
+    const body = panel.getByRole("textbox", { name: "Issue 内容" });
+    const selected = page.locator("[data-diff-annotation-location=true]");
+    await expect(panel.getByText("当前请求暂无 Issue。")).toBeVisible();
+    const drag = async (
+      start: string,
+      end: string,
+      reverse = false,
+      fromEnd = false,
+    ) => {
+      // 清除上一次的选区，避免浏览器把下一次手势识别为拖放已选文字。
+      await page.evaluate(() => window.getSelection()?.removeAllRanges());
+      const cell = (at: string) => page.locator("[data-annotation-" + at + "]");
+      await expect(cell(start)).toBeVisible();
+      const first = (await cell(start).boundingBox())!;
+      const last = (await cell(end).boundingBox())!;
+      const a = {
+        x: first.x + (fromEnd ? first.width - 1 : 1),
+        y: first.y + first.height / 2,
+      };
+      const b = { x: last.x + last.width - 1, y: last.y + last.height / 2 };
+      const [from, to] = reverse ? ([b, a] as const) : ([a, b] as const);
+      await page.mouse.move(from.x, from.y);
+      await page.mouse.down();
+      await page.mouse.move(to.x, to.y, { steps: 8 });
+      await page.mouse.up();
+    };
+    await drag("old='41'", "new='42'");
+    await expect(action).toHaveCount(0);
+    await drag("new='41'", "new='42'", false, true);
+    await action.click({ timeout: 5000 });
+    await expect(panel.getByText("修改后 · 第 42 行")).toBeVisible();
+    await expect(panel.locator("pre")).toHaveText("loadLatest();");
+    await panel.getByRole("button", { name: "取消" }).click();
+    await page.getByRole("button", { name: "隐藏 Issue" }).click();
+    await drag("new='41'", "new='42'");
+    await expect(action).toBeVisible();
+    await page.keyboard.press("Escape");
+    await expect(action).toHaveCount(0);
+    await drag("new='41'", "new='42'");
+    await action.click({ timeout: 5000 });
+    await expect(body).toBeFocused();
+    await expect(panel.getByText("修改后 · 第 41–42 行")).toBeVisible();
+    await expect(panel.locator("pre")).toHaveText("reset();\n  loadLatest();");
+    await expect(selected).toHaveCount(2);
+    await body.fill("重置和加载之间会有竞态吗？");
+    await page
+      .getByRole("button", { name: "提 Issue · 修改后 · 第 42 行" })
+      .click();
+    await expect(panel.getByText("修改后 · 第 41–42 行")).toBeVisible();
+    await expect(body).toHaveValue("重置和加载之间会有竞态吗？");
+    expect(writes).toHaveLength(0);
+    await panel.getByRole("button", { name: "提交 Issue" }).click();
+    const link = panel.getByRole("button", { name: "review.ts:41–42" });
+    await expect(link).toBeVisible();
+    await expect(panel.getByRole("article")).toHaveCount(1);
+    expect(writes).toHaveLength(1);
+    expect(writes[0]!.slice(-6)).toEqual([
+      "--path",
+      "src/review.ts",
+      "--line",
+      "41-42",
+      "--side",
+      "new",
+    ]);
+    await page.getByRole("button", { name: "docs/review.md" }).click();
+    await link.click();
+    await expect(selected).toHaveText(["reset();", "loadLatest();"]);
+    // 回跳后新建另一条 Issue，旧选区应立即让位给新草稿。
+    await page
+      .getByRole("button", { name: "提 Issue · 修改后 · 第 43 行" })
+      .click();
+    await expect(selected).toHaveText(["}"]);
+    await panel.getByRole("button", { name: "取消" }).click();
+    await expect(selected).toHaveCount(0);
+    await drag("old='40'", "old='41'", true);
+    await action.click({ timeout: 5000 });
+    await expect(panel.getByText("修改前 · 第 40–41 行")).toBeVisible();
+    await expect(panel.locator("pre")).toHaveText(
+      "export function refresh() {\n  load();",
+    );
+    await body.fill("旧接口是否仍然需要？");
+    await panel.getByRole("button", { name: "提交 Issue" }).click();
+    const oldLink = panel.getByRole("button", { name: "review.ts:40–41" });
+    await expect(oldLink).toBeVisible();
+    expect(writes).toHaveLength(2);
+    expect(writes[1]!.slice(-6)).toEqual([
+      "--path",
+      "src/review.ts",
+      "--line",
+      "40-41",
+      "--side",
+      "old",
+    ]);
+    await oldLink.click();
+    await expect(selected).toHaveText([
+      "export function refresh() {",
+      "load();",
+    ]);
+    // 末行相同的单行与多行 Issue，代码行入口跟随当前选择。
+    await page
+      .getByRole("button", { name: "提 Issue · 修改后 · 第 42 行" })
+      .click();
+    await body.fill("单独核对加载逻辑");
+    await panel.getByRole("button", { name: "提交 Issue" }).click();
+    await expect(
+      panel.getByRole("button", { name: "review.ts:42", exact: true }),
+    ).toBeVisible();
+    await expect(selected).toHaveText(["loadLatest();"]);
+    await page
+      .getByRole("button", { name: "查看第 42 行 Issue", exact: true })
+      .click({ timeout: 5000 });
+    await expect(
+      panel.getByRole("article").filter({ hasText: "单独核对加载逻辑" }),
+    ).toBeFocused();
+    await link.click();
+    await expect(
+      page.getByRole("button", { name: "查看第 41–42 行 Issue" }),
+    ).toBeVisible();
+    await expect(selected).toHaveText(["reset();", "loadLatest();"]);
+  } finally {
+    await rm(dir, { recursive: true, force: true });
+  }
+});
+
+test("提交超时且列表尚无记录时，先提示核对，明确确认才重新提交", async ({
+  page,
+}) => {
+  const dir = await mkdtemp(join(tmpdir(), "aaw-codehub-retry-"));
+  const writes: string[][] = [];
+  try {
+    await installIssueMock(page, dir, (args) => {
+      writes.push(args);
+      if (writes.length === 1) return "timeout";
+    });
+    const panel = page.locator('aside[aria-label="Issue"]');
+    await page
+      .getByRole("button", { name: "提 Issue · 修改后 · 第 41 行" })
+      .click();
+    const body = panel.getByRole("textbox", { name: "Issue 内容" });
+    await body.fill("需要核对重置逻辑");
+    const submit = panel.getByRole("button", {
+      name: "提交 Issue",
+      exact: true,
+    });
+    await submit.click();
+    await expect(panel.getByRole("alert")).toContainText("超时");
+    await panel.getByRole("button", { name: "核对上次提交" }).click();
+    const confirm = panel.getByRole("button", { name: "确认重新提交" });
+    await expect(confirm).toBeVisible();
+    await expect(body).toHaveValue("需要核对重置逻辑");
+    expect(writes).toHaveLength(1);
+    await confirm.click();
+    await expect(panel.getByRole("article")).toContainText("需要核对重置逻辑");
+    expect(writes).toHaveLength(2);
+    expect(writes[1]).toEqual(writes[0]);
+  } finally {
+    await rm(dir, { recursive: true, force: true });
+  }
 });
 
 test("常驻侧栏不触发 CLI。缺失、登录失效、部分站点不可用均可恢复", async ({

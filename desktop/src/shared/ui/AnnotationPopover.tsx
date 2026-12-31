@@ -55,24 +55,34 @@ export function AnnotationPopover({
   /** 选区旁的入口按钮；不给时是「批注」。 */
   readonly action?: {
     readonly label: string;
-    readonly icon: ReactNode;
+    readonly icon?: ReactNode;
     readonly isDisabled?: boolean;
   };
   readonly file?: string;
   readonly location?: string;
   readonly quote: string;
-  readonly comment: string;
   readonly error?: string | null;
   readonly isSaving?: boolean;
   readonly saveLabel?: string;
   /** Enter 直接保存、Shift+Enter 换行；Ctrl+Enter 始终可以保存。 */
   readonly canSaveWithEnter?: boolean;
-  readonly onOpen?: () => void;
-  readonly onComment: (comment: string) => void;
-  readonly onSave: () => void;
   readonly onRemove?: () => void;
   readonly onClose: () => void;
-}) {
+} & (
+  | {
+      readonly onOpen?: () => void;
+      readonly comment: string;
+      readonly onComment: (comment: string) => void;
+      readonly onSave: () => void;
+    }
+  | {
+      // 编辑区由调用方提供，选区浮层只负责打开它。
+      readonly onOpen: () => void;
+      readonly comment?: never;
+      readonly onComment?: never;
+      readonly onSave?: never;
+    }
+)) {
   const isOpen = !onOpen;
   const surface = useRef<HTMLDivElement>(null);
   useEffect(() => {
@@ -177,7 +187,7 @@ export function AnnotationPopover({
             placeholder="写下意见，或留空仅引用原文"
             maxLength={COMMENT_LIMIT}
             value={comment}
-            onChange={(event) => onComment(event.target.value)}
+            onChange={(event) => onComment?.(event.target.value)}
             onKeyDown={(event) => {
               if (
                 (event.ctrlKey ||
@@ -188,7 +198,7 @@ export function AnnotationPopover({
                 !isSaving
               ) {
                 event.preventDefault();
-                onSave();
+                onSave?.();
               }
             }}
             className={`${settingsTextareaClass} min-h-20`}
@@ -228,7 +238,7 @@ export function AnnotationPopover({
             </ActionButton>
           </div>
         </>
-      ) : action ? (
+      ) : action?.icon ? (
         <IconButton
           aria-label={action.label}
           data-hint={action.label}
@@ -243,10 +253,11 @@ export function AnnotationPopover({
           tone="ghost"
           size="compact"
           type="button"
+          disabled={action?.isDisabled}
           onPointerDown={(event) => event.preventDefault()}
           onClick={onOpen}
         >
-          批注
+          {action?.label ?? "批注"}
         </ActionButton>
       )}
     </HintSurface>,

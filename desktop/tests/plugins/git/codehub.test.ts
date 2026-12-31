@@ -18,7 +18,12 @@ import {
   listGithubPullFiles,
   listGithubReviewComments,
 } from "../../../src/plugins/git/review/codehubReview.ts";
-import { createCodehubReviewWorkspace } from "../../../src/plugins/git/review/githubReviewWorkspace.ts";
+import {
+  createCodehubReviewWorkspace,
+  issueKey,
+  type IssueDraft,
+  type IssueTarget,
+} from "../../../src/plugins/git/review/githubReviewWorkspace.ts";
 import { createReviewGroupPreferences } from "../../../src/plugins/git/review/reviewGroups.ts";
 
 vi.mock("@tauri-apps/api/event", () => ({ listen: vi.fn() }));
@@ -323,7 +328,11 @@ it("项目模式决定 MR 或 CR，详情与文件、行级讨论保留原始站
           {
             id: "abc",
             notes: [
-              { id: 1, system: true, position: { old_path: "a", old_line: 8 } },
+              {
+                id: 1,
+                system: true,
+                position: { old_path: "a", new_path: "b", old_line: 8 },
+              },
               { id: "n-2", body: "注意" },
             ],
           },
@@ -439,6 +448,406 @@ it("只读取讨论，保留已解决批注、多个作者及新侧行位置", a
     "已处理。",
   ]);
 });
+it("保留讨论和首条回复中的代码范围，兼容单行数字和两侧位置字段", async () => {
+  const { review } = fixture(() =>
+    result({
+      discussions: [
+        { line: 12, body: "单行" },
+        { position: { line: "3-8", side: "old" }, body: "旧侧" },
+        { position: { new_line: "9-14" }, body: "新侧" },
+        {
+          notes: [
+            { position: { old_line: "21-30" }, body: "请检查" },
+            { body: "已处理" },
+          ],
+        },
+        { line: "42-42", body: "单行范围" },
+        { line: "18-15", body: "倒序范围" },
+      ],
+    }),
+  );
+  const { items } = await listGithubReviewComments(
+    repository,
+    1832,
+    controller.signal,
+    review.read,
+  );
+  expect(
+    items.map(({ startLine, line, side }) => [startLine, line, side]),
+  ).toEqual([
+    [undefined, 12, "RIGHT"],
+    [3, 8, "LEFT"],
+    [9, 14, "RIGHT"],
+    [21, 30, "LEFT"],
+    [21, 30, "LEFT"],
+    [undefined, 42, "RIGHT"],
+    [undefined, null, "RIGHT"],
+  ]);
+});
+it.each([
+  null,
+  "",
+  {},
+  { data: null, success: true },
+  { result: null },
+  { discussions: null },
+  { data: { items: null, total: 0 } },
+  { total: 0 },
+])("讨论查询成功但没有内容时展示空列表 %j", async (data) => {
+  const { review } = fixture(() => result(data));
+  await expect(
+    listGithubReviewComments(repository, 1832, controller.signal, review.read),
+  ).resolves.toEqual({ items: [], hasMore: false });
+});
+
+it("讨论查询中实际列表优先于空字段，其他列表仍须有正确格式", async () => {
+  const { cli, host } = fixture(() => result(null));
+  host.run.mockResolvedValueOnce(
+    result({ discussions: null, items: [{ id: "one", body: "请复核" }] }),
+  );
+  await expect(cli.threads("team/repo", 1)).resolves.toMatchObject([
+    { id: "one" },
+  ]);
+  await expect(cli.changes("team/repo", 1, "mr")).rejects.toThrow("列表格式");
+  await expect(cli.listRequests({ personal: true })).rejects.toThrow(
+    "列表格式",
+  );
+});
+
+it("Issue 栏宽度独立于文件树，重新打开后保留，重置只影响右栏", () => {
+  const { review } = fixture(() => result([]));
+  review.treeWidth.save(235);
+  review.notesWidth.save(416);
+  const reopened = fixture(() => result([])).review;
+  expect(reopened.notesWidth.read()).toBe(416);
+  reopened.notesWidth.save(null);
+  expect(review.notesWidth.read()).toBeFalsy();
+  expect(review.treeWidth.read()).toBe(235);
+});
+
+const issueTarget: IssueTarget = {
+  repository,
+  number: detail.iid,
+  revision: detail.diff_refs.head_sha,
+  viewer: "lin",
+};
+const issueDraft: IssueDraft = {
+  id: "ca37c67e-f687-4d0b-80ee-ee3a981ff3df",
+  path: "src/新 文件.ts",
+  line: 41,
+  side: "new",
+  quote: "const count = 1;",
+  body: '请检查 "count"。\n到达 100% 时怎么办？',
+};
+
+async function issueFixture(target = issueTarget, draft = issueDraft) {
+  const viewer = { username: target.viewer };
+  const request = { ...detail };
+  const discussions: {
+    author?: { username?: string; name?: string; login?: string };
+    body: string;
+  }[] = [];
+  const create = vi
+    .fn<(args: readonly string[]) => CodehubRunResult>()
+    .mockReturnValue({ ...result(null), stdout: "" });
+  const { review, host } = fixture((args) => {
+    if (args.includes("user")) return result(viewer);
+    if (args.includes("create")) return create(args);
+    if (args.includes("review")) return result({ discussions });
+    return result(request);
+  });
+  await review.openInbox("account", () =>
+    Promise.resolve({ merge: [], inspection: [], created: [] }),
+  );
+  const key = issueKey(target);
+  review.editIssue(key, draft);
+  const current = () => review.state.getState().drafts[key];
+  return { review, host, viewer, request, discussions, create, current };
+}
+
+it.each([
+  { site: "open", kind: "cr", path: "src/新 文件.ts", side: "new", line: 41 },
+  { site: "yellow", kind: "mr", path: "src/旧 文件.ts", side: "old", line: 35 },
+] as const)(
+  "在 $site 的 $kind 提 $side 侧 Issue，多行正文完整且双击只发送一次",
+  async ({ site, kind, path, side, line }) => {
+    const target = {
+      ...issueTarget,
+      repository: { ...repository, host: site, kind },
+    };
+    const draft = { ...issueDraft, path, side, line };
+    const { review, host, create, current, discussions, viewer } =
+      await issueFixture(target, draft);
+    await Promise.all([review.submitIssue(target), review.submitIssue(target)]);
+    expect(host.run).toHaveBeenCalledWith([
+      "-H",
+      site,
+      kind,
+      "view",
+      "1832",
+      "-p",
+      "infra/tools/desktop",
+    ]);
+    const body = draft.body + "\n\n<!-- aaw-review:" + draft.id + " -->";
+    expect(create).toHaveBeenCalledExactlyOnceWith([
+      "-H",
+      site,
+      "review",
+      "create",
+      "1832",
+      "-p",
+      "infra/tools/desktop",
+      "--body",
+      body,
+      "--path",
+      path,
+      "--line",
+      String(line),
+      "--side",
+      side,
+    ]);
+    expect(current()).toBeUndefined();
+    discussions.push({ author: viewer, body });
+    const notes = await listGithubReviewComments(
+      target.repository,
+      target.number,
+      controller.signal,
+      review.read,
+    );
+    expect(notes.items.map(displayReviewBody)).toEqual([draft.body]);
+  },
+);
+
+it.each(["old", "new"] as const)(
+  "在 %s 侧提交多行 Issue，刷新后仍定位到完整范围",
+  async (side) => {
+    const draft = { ...issueDraft, side, startLine: 38 };
+    const { review, create, host } = await issueFixture(issueTarget, draft);
+    await review.submitIssue(issueTarget);
+    const args = create.mock.calls[0]?.[0] ?? [];
+    const line = args[args.indexOf("--line") + 1];
+    expect(line).toBe("38-41");
+    expect(args[args.indexOf("--side") + 1]).toBe(side);
+    host.run.mockResolvedValueOnce(
+      result([{ path: draft.path, side, line, body: draft.body }]),
+    );
+    const { items } = await listGithubReviewComments(
+      repository,
+      issueTarget.number,
+      controller.signal,
+      review.read,
+    );
+    expect(items).toMatchObject([
+      {
+        path: draft.path,
+        startLine: 38,
+        line: 41,
+        side: side === "old" ? "LEFT" : "RIGHT",
+      },
+    ]);
+  },
+);
+
+it.each(["账号变更", "版本更新", "请求关闭"])(
+  "提交前发现%s时保留草稿且不发送",
+  async (reason) => {
+    const { viewer, request, review, create, current } = await issueFixture();
+    if (reason === "账号变更") viewer.username = "other";
+    if (reason === "版本更新") request.diff_refs = { head_sha: "new-head" };
+    if (reason === "请求关闭") request.state = "closed";
+    await review.submitIssue(issueTarget);
+    expect(create).not.toHaveBeenCalled();
+    expect(current()).toMatchObject({ ...issueDraft, isSending: false });
+    expect(current()?.error).toBeTruthy();
+  },
+);
+
+it("等候版本查询期间 CLI 换了账号，写入前再次核验并保留草稿", async () => {
+  const { review, host, viewer, current, create } = await issueFixture();
+  host.run.mockResolvedValueOnce(result(viewer)).mockImplementationOnce(() => {
+    viewer.username = "other";
+    return Promise.resolve(result(detail));
+  });
+  await review.submitIssue(issueTarget);
+  expect(create).not.toHaveBeenCalled();
+  expect(current()).toMatchObject({ ...issueDraft, isSending: false });
+  expect(current()?.error).toContain("账号");
+});
+
+it("提交核验期间切换账号，旧响应不会继续写入或恢复旧草稿", async () => {
+  const { host, viewer, review, create, current } = await issueFixture();
+  const pending = deferred<CodehubRunResult>();
+  host.run.mockReturnValueOnce(pending.promise);
+  const submitting = review.submitIssue(issueTarget);
+  review.resetInbox();
+  pending.resolve(result(viewer));
+  await submitting;
+  expect(create).not.toHaveBeenCalled();
+  expect(current()).toBeUndefined();
+});
+
+it("只有显示名时可读但不可提交，同名不同 ID 的账号不能代发", async () => {
+  const empty = () =>
+    Promise.resolve({ merge: [], inspection: [], created: [] });
+  const { review, host } = fixture(() => result({ name: "林" }));
+  await review.openInbox("account", empty);
+  expect(review.state.getState()).toMatchObject({
+    viewer: null,
+    inbox: { kind: "ready" },
+  });
+  review.resetInbox();
+  host.run.mockResolvedValueOnce(result({ id: 1, name: "林" }));
+  await review.openInbox("account", empty);
+  const viewer = review.state.getState().viewer;
+  if (!viewer) throw new Error("应识别到稳定账号 ID");
+  const target = { ...issueTarget, viewer };
+  review.editIssue(issueKey(target), issueDraft);
+  host.run.mockResolvedValueOnce(result({ id: 2, name: "林" }));
+  await review.submitIssue(target);
+  expect(host.run).toHaveBeenCalledTimes(3);
+  expect(review.state.getState().drafts[issueKey(target)]?.error).toContain(
+    "账号",
+  );
+});
+
+it("刷新待办发现 CLI 已换账号时清空旧草稿，晚归的版本核验不再提交", async () => {
+  const { review, host, viewer, current, create } = await issueFixture();
+  const pending = deferred<CodehubRunResult>();
+  const started = deferred<void>();
+  host.run.mockResolvedValueOnce(result(viewer)).mockImplementationOnce(() => {
+    started.resolve();
+    return pending.promise;
+  });
+  const submitting = review.submitIssue(issueTarget);
+  await started.promise;
+  viewer.username = "other";
+  await review.openInbox("account", undefined, true);
+  pending.resolve(result(detail));
+  await submitting;
+  expect(current()).toBeUndefined();
+  expect(create).not.toHaveBeenCalled();
+});
+
+it("身份核验超时还未尝试写入，重试时无需确认重发", async () => {
+  const { review, create, current, host } = await issueFixture();
+  host.run.mockResolvedValueOnce({
+    ...result(null),
+    ok: false,
+    failure: "timeout",
+  });
+  await review.submitIssue(issueTarget);
+  expect(create).not.toHaveBeenCalled();
+  expect(current()?.error).toContain("超时");
+  await review.submitIssue(issueTarget);
+  expect(create).toHaveBeenCalledOnce();
+  expect(current()).toBeUndefined();
+});
+
+it("提交 Issue 权限不足时保留位置和正文，允许继续修改", async () => {
+  const { review, create, current } = await issueFixture();
+  create.mockReturnValueOnce(result({ code: 403 }));
+  await review.submitIssue(issueTarget);
+  expect(current()).toMatchObject({ ...issueDraft, isSending: false });
+  expect(current()?.error).toContain("权限");
+  review.editIssue(issueKey(issueTarget), {
+    ...issueDraft,
+    body: "修改后的内容",
+  });
+  expect(current()?.body).toBe("修改后的内容");
+  await review.submitIssue(issueTarget);
+  expect(create).toHaveBeenCalledTimes(2);
+  expect(current()).toBeUndefined();
+});
+
+async function submittedAfterTimeout() {
+  const { review, create, current, discussions, viewer } = await issueFixture();
+  create.mockReturnValueOnce({
+    ...result(null),
+    ok: false,
+    code: -1,
+    failure: "timeout",
+  });
+  await review.submitIssue(issueTarget);
+  expect(current()?.body).toBe(issueDraft.body);
+  const [sent] = create.mock.calls[0]!;
+  const body = sent[sent.indexOf("--body") + 1];
+  assert.isDefined(body);
+  discussions.push({ author: viewer, body });
+  return { review, create, current, discussions };
+}
+
+it("提交超时后远端已写入，重试时识别本人草稿标记，不重复创建", async () => {
+  const { review, create, current } = await submittedAfterTimeout();
+  await review.submitIssue(issueTarget);
+  expect(create).toHaveBeenCalledOnce();
+  expect(current()).toBeUndefined();
+});
+
+it("超时后修改正文再重试，远端已有原文时保留本地修改且不重复提交", async () => {
+  const { review, create, current } = await submittedAfterTimeout();
+  const failed = current();
+  assert.isDefined(failed);
+  const body = "还需补充边界条件。";
+  review.editIssue(issueKey(issueTarget), { ...failed, body });
+  await review.submitIssue(issueTarget);
+  expect(create).toHaveBeenCalledOnce();
+  expect(current()).toMatchObject({ ...issueDraft, body, isSending: false });
+  expect(current()?.error).toContain("本次修改尚未提交");
+});
+
+it("查重先比较登录名，同一标记的作者不明时保留草稿并阻止重复创建", async () => {
+  const { review, create, current, discussions } =
+    await submittedAfterTimeout();
+  const existing = discussions[0]!;
+  for (const author of [undefined, { username: "other" }]) {
+    existing.author = author;
+    await review.submitIssue(issueTarget);
+    expect(current()?.error).toContain("作者");
+  }
+  existing.author = { name: "林", login: "lin" };
+  const body = existing.body;
+  existing.body += "\n服务端追加的说明";
+  await review.submitIssue(issueTarget);
+  expect(current()?.error).toContain("本次修改尚未提交");
+  existing.body = body;
+  await review.submitIssue(issueTarget);
+  expect(create).toHaveBeenCalledOnce();
+  expect(current()).toBeUndefined();
+});
+
+it("超时查不到标记时等待确认，确认前远端可见后不再发送", async () => {
+  const { review, create, current, discussions } =
+    await submittedAfterTimeout();
+  const remote = discussions.pop()!;
+  await review.submitIssue(issueTarget);
+  expect(current()).toMatchObject({
+    ...issueDraft,
+    needsResendConfirmation: true,
+  });
+  expect(create).toHaveBeenCalledOnce();
+  discussions.push(remote);
+  await review.submitIssue(issueTarget);
+  expect(current()).toBeUndefined();
+  expect(create).toHaveBeenCalledOnce();
+});
+
+it("修改正文后需再次确认，查重仍未找到才重新提交", async () => {
+  const { review, create, current, discussions } =
+    await submittedAfterTimeout();
+  discussions.length = 0;
+  await review.submitIssue(issueTarget);
+  const draft = current();
+  assert.isDefined(draft);
+  review.editIssue(issueKey(issueTarget), { ...draft, body: "改过的正文" });
+  expect(current()?.needsResendConfirmation).toBeFalsy();
+  await review.submitIssue(issueTarget);
+  expect(current()?.needsResendConfirmation).toBe(true);
+  expect(create).toHaveBeenCalledOnce();
+  await review.submitIssue(issueTarget);
+  expect(create).toHaveBeenCalledTimes(2);
+  expect(current()).toBeUndefined();
+});
+
 it("旧四组顺序保留有效顺序", () => {
   const prefs = createReviewGroupPreferences(sessionStorage);
   sessionStorage.setItem(

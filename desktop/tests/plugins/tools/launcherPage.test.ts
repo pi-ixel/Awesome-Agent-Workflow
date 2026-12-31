@@ -510,6 +510,27 @@ const dockTiles = () => [
 ];
 const dockIds = () => dockTiles().map((tile) => tile.dataset.id);
 
+it("悬停或聚焦工具中心时保留贴边栏标题和数量", async () => {
+  boot({ surface: "edge", edgeSupported: true, edge: defaultEdge });
+  await vi.waitFor(() => expect(dockTiles()).toHaveLength(entries.length));
+  const center = document.querySelector<HTMLButtonElement>(
+    '.dock-button[data-id="builtin:tools"]',
+  )!;
+  const hint = document.getElementById("dock-hint")!;
+  const title = document.querySelector(".dock-title")!;
+  const expectedTitle = `工具中心${entries.length}`;
+  expect(title.textContent).toBe(expectedTitle);
+  const hover = (target: Element) =>
+    target.dispatchEvent(new Event("pointerover", { bubbles: true }));
+  hover(dockTiles()[0]!);
+  expect(hint.textContent).toBe("JSON 格式化");
+  hover(center);
+  expect(hint.textContent).toBe("");
+  center.focus();
+  expect(hint.textContent).toBe("");
+  expect(title.textContent).toBe(expectedTitle);
+});
+
 it("贴边工具显示或隐藏名称都保留居中启动器原有的字形、色板和矢量图标", async () => {
   const { launcher, wake } = boot();
   await showAll();

@@ -55,6 +55,7 @@ export function DiffLineNumber({
   fragment,
   text,
   onAdd,
+  addLabel,
   className,
 }: {
   readonly line: number | null | undefined;
@@ -62,6 +63,7 @@ export function DiffLineNumber({
   readonly fragment?: number;
   readonly text?: string;
   readonly onAdd?: (quote: DiffQuote, anchor: DOMRect) => void;
+  readonly addLabel?: string;
   readonly className: string;
 }) {
   return (
@@ -71,8 +73,9 @@ export function DiffLineNumber({
         <IconButton
           iconSize="compact"
           appearance="toolbar"
-          aria-label={`批注${diffRangeLabel({ side, first: line, last: line, fragment })}`}
-          className="absolute top-1/2 left-0 z-[2] flex -translate-y-1/2 items-center justify-center rounded-control bg-surface text-ink-mute opacity-0 transition-opacity hover:bg-raised hover:text-ink group-hover/diff-gutter:opacity-100 focus-visible:opacity-100"
+          aria-label={`${addLabel ? addLabel + " · " : "批注"}${diffRangeLabel({ side, first: line, last: line, fragment })}`}
+          data-hint={addLabel}
+          className={`absolute top-1/2 left-0 z-[2] flex -translate-y-1/2 items-center justify-center rounded-control bg-surface text-ink-mute opacity-0 transition-opacity hover:bg-raised hover:text-ink group-hover/diff-gutter:opacity-100 focus-visible:opacity-100 ${addLabel ? "group-hover/line:opacity-100" : ""}`}
           onClick={(event) =>
             onAdd(
               {

@@ -1,7 +1,11 @@
 import { useId, useMemo, useRef, useState } from "react";
+import type { DiffLineRange } from "../../../shared/annotations/types.ts";
 import { ColumnResizer } from "../../../shared/ui/controls/ColumnResizer.tsx";
 import { clampWidth } from "../../../shared/ui/controls/columnWidth.ts";
-import type { GithubReviewWorkspace } from "../review/githubReviewWorkspace.ts";
+import type {
+  GithubReviewWorkspace,
+  IssueLocation,
+} from "../review/githubReviewWorkspace.ts";
 import { reviewFileTree, revealReviewPath } from "../review/fileTree.ts";
 import { ReviewFileTree } from "./ReviewFileTree.tsx";
 import { EmptyState } from "../../../shared/ui/EmptyState.tsx";
@@ -10,7 +14,7 @@ import { PageFilterSearch } from "../../../shared/ui/PageFilterControls.tsx";
 import {
   ChevronRightIcon,
   ChevronsDownIcon,
-  FileTreeIcon,
+  LocateIcon,
   FileDiffIcon,
   PanelLeftCloseIcon,
   PanelLeftOpenIcon,
@@ -26,16 +30,26 @@ export function GithubPullFiles({
   page,
   treeWidth,
   revealComment,
+  draft,
   notes,
   onFocusNote,
+  onAddIssue,
 }: {
   page: GithubPage<GithubPullFile>;
   treeWidth?: GithubReviewWorkspace["treeWidth"];
   revealComment?: GithubNoteLocation;
+  draft?: IssueLocation;
   notes: readonly GithubNoteLocation[];
   onFocusNote: (key: string) => void;
+  onAddIssue?: (location: IssueLocation) => void;
 }) {
-  const [selectedPath, select] = useState(revealComment?.path);
+  const revealPath =
+    revealComment?.side === "LEFT"
+      ? (page.items.find(
+          (item) => item.previous_filename === revealComment.path,
+        )?.filename ?? revealComment.path)
+      : revealComment?.path;
+  const [selectedPath, select] = useState(revealPath);
   const [query, setQuery] = useState("");
   const treeId = useId();
   const area = useRef<HTMLElement>(null);
@@ -83,40 +97,58 @@ export function GithubPullFiles({
     () => (patch ? reviewModel({ patch, notice: null }) : null),
     [patch],
   );
-  const line =
-    file?.filename === revealComment?.path ? revealComment?.line : undefined;
-  const location = useMemo(
+  const isDraftRange =
+    draft != null &&
+    draft.path ===
+      (draft.side === "old"
+        ? (file?.previous_filename ?? file?.filename)
+        : file?.filename);
+  const line = isDraftRange
+    ? draft.line
+    : file?.filename === revealPath
+      ? revealComment?.line
+      : undefined;
+  const first = isDraftRange ? draft.startLine : revealComment?.startLine;
+  const side = isDraftRange
+    ? draft.side
+    : revealComment?.side === "LEFT"
+      ? "old"
+      : "new";
+  const location = useMemo<DiffLineRange | undefined>(
     () =>
       line == null
         ? undefined
         : {
-            first: line,
+            first: first ?? line,
             last: line,
-            side:
-              revealComment?.side === "LEFT"
-                ? ("old" as const)
-                : ("new" as const),
+            side,
           },
-    [line, revealComment?.side],
+    [first, line, side],
   );
   const locations = useMemo(() => {
-    const result = new Map<string, string>();
+    const result = new Map<string, GithubNoteLocation>();
     for (const note of notes) {
       const key = note.side + ":" + note.line;
-      if (note.path === file?.filename && !result.has(key))
-        result.set(key, note.key);
+      if (
+        (note.path === file?.filename ||
+          (note.side === "LEFT" && note.path === file?.previous_filename)) &&
+        (!result.has(key) || note.key === revealComment?.key)
+      )
+        result.set(key, note);
     }
     return result;
-  }, [notes, file?.filename]);
+  }, [notes, file, revealComment?.key]);
   const isRevealUnavailable =
-    selectedPath === revealComment?.path &&
+    selectedPath === revealPath &&
     revealComment &&
     !needle &&
-    (file?.filename !== revealComment.path ||
+    (file?.filename !== revealPath ||
       (location &&
-        !model?.rows.some(
-          (row) =>
-            (location.side === "old" ? row.old : row.next) === location.first,
+        ![location.first, location.last].every((endpoint) =>
+          model?.rows.some(
+            (row) =>
+              (location.side === "old" ? row.old : row.next) === endpoint,
+          ),
         )));
   if (!page.items.length)
     return <EmptyState icon={<FileDiffIcon />} title="没有文件变更" />;
@@ -155,7 +187,7 @@ export function GithubPullFiles({
                     data-hint="定位当前文件"
                     onClick={() => selectFile(file.filename)}
                   >
-                    <FileTreeIcon className="ui-icon-14" />
+                    <LocateIcon className="ui-icon-16" />
                   </IconButton>
                 )}
                 {folders.size > 0 && (
@@ -284,7 +316,7 @@ export function GithubPullFiles({
               </div>
               {isRevealUnavailable && (
                 <p role="status" className="px-3 py-2 text-ui-sm text-warn-ink">
-                  当前补丁未包含批注对应的位置。
+                  当前补丁未包含 Issue 对应的位置。
                 </p>
               )}
               <div
@@ -296,21 +328,43 @@ export function GithubPullFiles({
                     <GitReviewDiff
                       model={model}
                       location={location}
+                      onAddIssue={
+                        onAddIssue
+                          ? ({ side, first, last, quote }) =>
+                              onAddIssue({
+                                path:
+                                  side === "old"
+                                    ? (file.previous_filename ?? file.filename)
+                                    : file.filename,
+                                side,
+                                startLine: first === last ? undefined : first,
+                                line: last,
+                                quote,
+                              })
+                          : undefined
+                      }
                       lineAction={
                         locations.size
                           ? (side, number) => {
-                              const key = locations.get(
+                              const note = locations.get(
                                 (side === "old" ? "LEFT" : "RIGHT") +
                                   ":" +
                                   number,
                               );
                               return (
-                                key && (
+                                note && (
                                   <IconButton
-                                    aria-label={"查看第 " + number + " 行批注"}
-                                    data-hint="查看批注"
+                                    aria-label={
+                                      "查看第 " +
+                                      (note.startLine
+                                        ? note.startLine + "–"
+                                        : "") +
+                                      number +
+                                      " 行 Issue"
+                                    }
+                                    data-hint="查看 Issue"
                                     iconSize="compact"
-                                    onClick={() => onFocusNote(key)}
+                                    onClick={() => onFocusNote(note.key)}
                                   >
                                     <MessageCircleIcon className="ui-icon-14 text-brand" />
                                   </IconButton>

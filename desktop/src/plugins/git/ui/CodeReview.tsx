@@ -145,7 +145,7 @@ export function CodeReviewWorkArea({
       <EmptyState
         icon={<FileSearchIcon />}
         title="选择一个审查请求"
-        description="从左侧选择，查看更改和批注。"
+        description="从左侧选择，查看更改和 Issue。"
       />
     </div>
   );

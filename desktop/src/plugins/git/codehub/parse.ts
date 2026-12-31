@@ -26,11 +26,10 @@ function flag(value: unknown) {
 function author(value: unknown) {
   const person = row(value);
   return (
-    str(person.username) ?? str(person.name) ?? str(person.login) ?? str(value)
+    str(person.username) ?? str(person.login) ?? str(person.name) ?? str(value)
   );
 }
-export function unwrap(value: unknown): unknown {
-  const data = row(value);
+function assertSuccess(data: Row) {
   const error = row(data.error);
   const code =
     count(data.statusCode ?? data.status_code) ??
@@ -54,14 +53,23 @@ export function unwrap(value: unknown): unknown {
       .join(" ");
     throw codehubFailure(diagnostic, code);
   }
-  return data.data ?? data.result ?? value;
 }
+export function unwrap(value: unknown): unknown {
+  // 逐层核对响应封装，不检查 Issue 正文中的错误关键词。
+  let payload = value;
+  while (true) {
+    const data = row(payload);
+    assertSuccess(data);
+    const next = data.data ?? data.result;
+    if (next == null) return payload;
+    payload = next;
+  }
+}
+const listKeys = ["items", "list", "records"];
 export function rows(value: unknown, ...keys: string[]): Row[] {
   const list = Array.isArray(value)
     ? value
-    : [...keys, "items", "list", "records"]
-        .map((k) => row(value)[k])
-        .find(Array.isArray);
+    : [...keys, ...listKeys].map((k) => row(value)[k]).find(Array.isArray);
   if (!list) throw new Error("CodeHub 返回的列表格式无法识别。");
   return list.map(row);
 }
@@ -179,6 +187,45 @@ export function change(r: Row): CodehubFileChange {
       0,
   };
 }
+const threadKeys = ["discussions", "threads", "reviews"];
+function isBlank(value: unknown) {
+  return value === null || (typeof value === "string" && !value.trim());
+}
+
+export function isEmptyReview(value: unknown) {
+  if (isBlank(value)) return true;
+  if (Array.isArray(value)) return value.length === 0;
+  if (!value || typeof value !== "object") return false;
+  const data = row(value);
+  if (!Object.keys(data).length) return true;
+  const fields = [...threadKeys, ...listKeys, "data", "result"].filter((key) =>
+    Object.hasOwn(data, key),
+  );
+  return (
+    fields.every((key) => {
+      const field = data[key];
+      return isBlank(field) || (Array.isArray(field) && !field.length);
+    }) &&
+    (data.total === undefined ? fields.length > 0 : count(data.total) === 0)
+  );
+}
+
+// 仅讨论查询允许空内容。其他列表仍须有数组，避免把异常响应误当成没有待办。
+export function threads(value: unknown): CodehubThread[] {
+  if (isEmptyReview(value)) return [];
+  return rows(value, ...threadKeys).map(thread);
+}
+
+function lineRange(value: unknown) {
+  const text = typeof value === "number" ? String(value) : str(value)?.trim();
+  const match = text?.match(/^(\d+)(?:-(\d+))?$/);
+  if (!match) return {};
+  const startLine = count(match[1]);
+  const line = count(match[2] ?? match[1]);
+  if (!startLine || !line || startLine > line) return {};
+  return startLine === line ? { line } : { startLine, line };
+}
+
 export function thread(t: Row, index: number): CodehubThread {
   const notes = Array.isArray(t.notes) ? t.notes.map(row) : [t];
   const first = notes[0] ?? {};
@@ -196,11 +243,12 @@ export function thread(t: Row, index: number): CodehubThread {
     resolved: flag(t.resolved ?? first.resolved),
     path:
       str(t.path) ??
+      (side === "old" ? str(pos.old_path) : undefined) ??
       str(pos.new_path) ??
       str(pos.old_path) ??
       str(pos.path) ??
       str(first.path),
-    line: count(str(line)?.split("-").at(-1) ?? line),
+    ...lineRange(line),
     side,
     notes: notes.map((n, i) => ({
       id: str(n.id) ?? String(count(n.id) ?? id + "-" + i),

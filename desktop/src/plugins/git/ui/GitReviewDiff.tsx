@@ -2,6 +2,7 @@ import { matchesRows, reviewGroups } from "../review/commitSelection.ts";
 import { changeKey } from "../review/review.ts";
 import type { LinePick } from "./GitWorkspace.tsx";
 import { useNarrowPanel } from "./useNarrowPanel.ts";
+import { DiffIssueAction } from "./DiffIssueAction.tsx";
 import {
   useMemo,
   useLayoutEffect,
@@ -18,6 +19,7 @@ import type { AnnotationDraftTarget } from "../../project/types.ts";
 import {
   diffLineProps,
   includesDiffLine,
+  type DiffQuote,
 } from "../../../shared/annotations/diffSelection.ts";
 import {
   DiffAnnotationActions,
@@ -42,6 +44,7 @@ export function GitReviewDiff({
   annotations,
   location,
   lineAction,
+  onAddIssue,
 }: {
   renderSelection?: (index:number,chunk:boolean)=>ReactNode;
   pick?: LinePick;
@@ -53,6 +56,7 @@ export function GitReviewDiff({
   onLocate?: (element: HTMLElement) => void;
   annotations?: DiffAnnotationBinding<AnnotationDraftTarget>;
   location?: DiffLineRange;
+  onAddIssue?: (quote: DiffQuote) => void;
   lineAction?: (side: "old" | "new", line: number) => ReactNode;
 }) {
   const pickControls = useLineControls(model, pick);
@@ -424,18 +428,19 @@ export function GitReviewDiff({
             </span>
           )}
           <DiffLineNumber
-            className={`sticky ${controls ? (virtual ? "left-14" : "left-8") : "left-0"} z-[1] ${annotations ? "w-[max(56px,8ch)]" : "w-[max(48px,6ch)]"} shrink-0 select-none border-r border-line px-2 text-right tabular-nums ${numberGutter}`}
+            className={`sticky ${controls ? (virtual ? "left-14" : "left-8") : "left-0"} z-[1] ${annotations || onAddIssue ? "w-[max(56px,8ch)]" : "w-[max(48px,6ch)]"} shrink-0 select-none border-r border-line px-2 text-right tabular-nums ${numberGutter}`}
             line={line || null}
             side={annotationSide}
             text={text}
-            onAdd={annotation.add}
+            addLabel={onAddIssue ? "提 Issue" : undefined}
+            onAdd={onAddIssue ?? annotation.add}
           />
           <code
             className={`block min-w-0 flex-1 px-3 ${hasWrap ? "whitespace-pre-wrap wrap-anywhere" : "whitespace-pre"}`}
             data-diff-annotation-location={isLocated || undefined}
           >
             <span
-              {...(annotations &&
+              {...((annotations || onAddIssue) &&
                 diffLineProps(
                   side === "old" ? line : null,
                   side === "next" ? line : null,
@@ -583,6 +588,7 @@ export function GitReviewDiff({
         </ActionButton>
       )}
       <DiffAnnotationActions state={annotation} />
+      {onAddIssue && <DiffIssueAction root={ref} onAddIssue={onAddIssue} />}
     </div>
   );
 }

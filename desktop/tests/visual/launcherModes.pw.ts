@@ -515,7 +515,7 @@ for (const side of ["left", "right", "top", "bottom"] as const) {
   });
 }
 
-test("减少动态效果时直接展示工具箱并立即回报收起", async ({ page }) => {
+test("减少动态效果时直接展示贴边工具栏并立即回报收起", async ({ page }) => {
   await page.emulateMedia({ reducedMotion: "reduce" });
   await openLauncher(page, "edge");
   const items = page.locator("#dock-items");
@@ -1354,6 +1354,10 @@ test("默认保留图标，悬停或键盘聚焦显示工具全名，不挤动�
   await openLauncher(page, "edge", "left", 10);
   const json = button(page, "JSON 格式化");
   const hint = page.locator("#dock-hint");
+  const title = page.locator(".dock-title");
+  await expect(title).toBeVisible();
+  await expect(title).toContainText("工具中心");
+  const titleFont = await title.evaluate((el) => getComputedStyle(el).font);
   await expect(page.locator("#dock")).toHaveAttribute(
     "data-show-names",
     "false",
@@ -1369,8 +1373,10 @@ test("默认保留图标，悬停或键盘聚焦显示工具全名，不挤动�
   await json.hover();
   await expect(hint).toHaveText("JSON 格式化");
   await expect(hint).toBeVisible();
+  await expect(hint).toHaveCSS("font", titleFont);
   await button(page, "搜索全部功能").hover();
   await expect(hint).toHaveText("");
+  await expect(title).toBeVisible();
   await json.focus();
   await expect(hint).toHaveText("JSON 格式化");
   await json.press("ArrowRight");

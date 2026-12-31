@@ -42,6 +42,18 @@ export interface CodehubCli {
     iid: number,
     host?: string,
   ): Promise<readonly CodehubThread[]>;
+  createReview(
+    project: string,
+    iid: number,
+    issue: {
+      path: string;
+      startLine?: number;
+      line: number;
+      side: "old" | "new";
+      body: string;
+    },
+    host: string,
+  ): Promise<void>;
 }
 
 export function createCodehubCli(native: CodehubHost): CodehubCli {
@@ -61,15 +73,32 @@ export function createCodehubCli(native: CodehubHost): CodehubCli {
       if (result.failure === "timeout") throw new CodehubError("timeout");
       throw codehubFailure(result.stderr + "\n" + result.stdout, result.code);
     }
+    const stdout = result.stdout.trim();
+    if (
+      args[0] === "review" &&
+      (args[1] === "list" || args[1] === "create") &&
+      !stdout &&
+      !result.stderr.trim()
+    )
+      return [];
     let json: unknown;
     try {
-      json = JSON.parse(result.stdout.trim());
+      json = JSON.parse(stdout);
     } catch {
       const error = codehubFailure(result.stderr + "\n" + result.stdout);
       if (error.kind !== "unknown") throw error;
       throw new Error("codehub-cli 未返回有效的 JSON 数据。");
     }
-    return parse.unwrap(json);
+    const payload = parse.unwrap(json);
+    if (
+      args[0] === "review" &&
+      result.stderr.trim() &&
+      parse.isEmptyReview(payload)
+    ) {
+      const error = codehubFailure(result.stderr);
+      if (error.kind !== "unknown") throw error;
+    }
+    return payload;
   }
   const projectInfo = async (project: string, host?: string) =>
     parse.project(
@@ -147,25 +176,45 @@ export function createCodehubCli(native: CodehubHost): CodehubCli {
         .filter((file) => file.path);
     },
     async threads(project, iid, host) {
-      return parse
-        .rows(
-          await run(
-            [
-              "review",
-              "list",
-              ...target(iid, project),
-              "--limit",
-              "100",
-              "--source",
-              "all",
-            ],
-            host,
-          ),
-          "discussions",
-          "threads",
-          "reviews",
-        )
-        .map(parse.thread);
+      return parse.threads(
+        await run(
+          [
+            "review",
+            "list",
+            ...target(iid, project),
+            "--limit",
+            "100",
+            "--source",
+            "all",
+          ],
+          host,
+        ),
+      );
+    },
+    async createReview(
+      project,
+      iid,
+      { path, startLine, line, side, body },
+      host,
+    ) {
+      await run(
+        [
+          "review",
+          "create",
+          ...target(iid, project),
+          "--body",
+          body,
+          "--path",
+          path,
+          "--line",
+          startLine === undefined || startLine === line
+            ? String(line)
+            : `${startLine}-${line}`,
+          "--side",
+          side,
+        ],
+        host,
+      );
     },
   };
 }
