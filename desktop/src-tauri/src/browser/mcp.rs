@@ -211,6 +211,7 @@ fn registration_tracks_the_replacement_endpoint_and_its_handshake() {
     bind_endpoint(&mut registry, &replacement.endpoint_id, "session", None).unwrap();
     bind_endpoint(&mut registry, &original.endpoint_id, "session", None).unwrap();
     revoke_endpoint(&mut registry, &original.endpoint_id).unwrap();
+    assert_eq!(session_status(&registry, "session"), "active");
     let current = current_registration(&registry, "session").unwrap();
     assert_eq!(current.endpoint_name, replacement.name);
     assert!(!current.handshake_complete);
@@ -221,6 +222,7 @@ fn registration_tracks_the_replacement_endpoint_and_its_handshake() {
             .handshake_complete
     );
     revoke_endpoint(&mut registry, &replacement.endpoint_id).unwrap();
+    assert_eq!(session_status(&registry, "session"), "revoked");
     assert!(current_registration(&registry, "session").is_none());
 }
 
@@ -344,6 +346,16 @@ async fn start_endpoint(
             .insert(endpoint.endpoint_id.clone(), shutdown);
         endpoint
     };
+    crate::diagnostics::log(
+        "info",
+        "browser-mcp",
+        "浏览器 MCP 端点已创建",
+        json!({
+            "endpointId": endpoint.endpoint_id,
+            "endpointName": endpoint.name,
+            "isInspection": is_inspection,
+        }),
+    );
     let registry = state.mcp.clone();
     let endpoint_id = endpoint.endpoint_id.clone();
     tokio::spawn(async move {
@@ -391,8 +403,9 @@ pub fn browser_mcp_bind(
         .filter_map(|root| std::fs::canonicalize(root).ok())
         .filter(|root| root.is_dir() && super::preview::is_local_path(root))
         .collect();
-    let endpoint = {
+    let (endpoint, previous_endpoint_id) = {
         let mut registry = state.mcp.lock().map_err(|_| "BROWSER_LOCK_FAILED")?;
+        let previous = registry.current_endpoints.get(&session_id).cloned();
         bind_endpoint(
             &mut registry,
             &endpoint_id,
@@ -404,8 +417,19 @@ pub fn browser_mcp_bind(
             .get_mut(&endpoint_id)
             .ok_or("ENDPOINT_UNKNOWN")?;
         endpoint.local_roots = roots;
-        endpoint.clone()
+        (endpoint.clone(), previous)
     };
+    crate::diagnostics::log(
+        "info",
+        "browser-mcp",
+        "浏览器 MCP 端点已绑定会话",
+        json!({
+            "sessionId": session_id,
+            "endpointId": endpoint.endpoint_id,
+            "endpointName": endpoint.name,
+            "replacedEndpointId": previous_endpoint_id,
+        }),
+    );
     let _ = tauri::Emitter::emit(
         webview.app_handle(),
         "aaw://browser-mcp-status",
@@ -438,11 +462,30 @@ pub fn browser_mcp_revoke(
     endpoint_id: String,
     state: State<'_, BrowserHost>,
 ) -> Result<McpEndpoint, String> {
-    let endpoint = {
+    let (endpoint, still_active_for_session) = {
         let mut registry = state.mcp.lock().map_err(|_| "BROWSER_LOCK_FAILED")?;
-        revoke_endpoint(&mut registry, &endpoint_id)?
+        let endpoint = revoke_endpoint(&mut registry, &endpoint_id)?;
+        let still_active = endpoint
+            .session_id
+            .as_deref()
+            .is_some_and(|session_id| session_status(&registry, session_id) == "active");
+        (endpoint, still_active)
     };
-    if let Some(session_id) = endpoint.session_id.as_deref() {
+    crate::diagnostics::log(
+        "info",
+        "browser-mcp",
+        "浏览器 MCP 端点已吊销",
+        json!({
+            "sessionId": endpoint.session_id,
+            "endpointId": endpoint.endpoint_id,
+            "endpointName": endpoint.name,
+            "sessionStillActive": still_active_for_session,
+        }),
+    );
+    // 重连时若新端点已绑定到同一会话，吊销旧端点不得误伤新会话的浏览器空间、审批与状态事件。
+    if !still_active_for_session
+        && let Some(session_id) = endpoint.session_id.as_deref()
+    {
         if let Ok(mut runtime) = state.runtime.lock() {
             let _ = runtime.invalidate_session(session_id);
         }
@@ -661,14 +704,34 @@ async fn serve_connection(
                             }
                             match gate {
                                 Ok(()) => handle_rpc(&app, endpoint, request).await,
-                                Err(code) => rpc_error(
-                                    request.get("id").cloned().unwrap_or(Value::Null),
-                                    -32002,
-                                    &code,
-                                ),
+                                Err(code) => {
+                                    crate::diagnostics::log(
+                                        "warn",
+                                        "browser-mcp",
+                                        "浏览器 MCP 请求未通过协议门禁",
+                                        json!({
+                                            "sessionId": endpoint.session_id,
+                                            "endpointId": endpoint.endpoint_id,
+                                            "endpointName": endpoint.name,
+                                            "method": method,
+                                            "reason": code,
+                                        }),
+                                    );
+                                    rpc_error(
+                                        request.get("id").cloned().unwrap_or(Value::Null),
+                                        -32002,
+                                        &code,
+                                    )
+                                }
                             }
                         }
                         Err(code) => {
+                            crate::diagnostics::log(
+                                "warn",
+                                "browser-mcp",
+                                "浏览器 MCP 请求鉴权被拒绝",
+                                json!({ "reason": code }),
+                            );
                             json!({"jsonrpc":"2.0","id":Value::Null,"error":{"code":-32001,"message":code}})
                         }
                     }
@@ -726,17 +789,82 @@ async fn handle_rpc(app: &AppHandle, endpoint: McpEndpoint, request: Value) -> V
                 .and_then(Value::as_str)
                 .unwrap_or(""),
         ) {
-            Ok(version) => json!({"jsonrpc":"2.0","id":id,"result":{
-                "protocolVersion":version,
-                "capabilities":{"tools":{"listChanged":false}},
-                "serverInfo":{"name":endpoint.name,"version":"1.0"}
-            }}),
-            Err(code) => rpc_error(id, -32002, &code),
+            Ok(version) => {
+                crate::diagnostics::log(
+                    "info",
+                    "browser-mcp",
+                    "浏览器 MCP 收到 initialize 握手",
+                    json!({
+                        "sessionId": endpoint.session_id,
+                        "endpointId": endpoint.endpoint_id,
+                        "endpointName": endpoint.name,
+                        "protocolVersion": version,
+                    }),
+                );
+                json!({"jsonrpc":"2.0","id":id,"result":{
+                    "protocolVersion":version,
+                    "capabilities":{"tools":{"listChanged":false}},
+                    "serverInfo":{"name":endpoint.name,"version":"1.0"}
+                }})
+            }
+            Err(code) => {
+                crate::diagnostics::log(
+                    "warn",
+                    "browser-mcp",
+                    "浏览器 MCP 协议版本协商失败",
+                    json!({
+                        "sessionId": endpoint.session_id,
+                        "endpointId": endpoint.endpoint_id,
+                        "endpointName": endpoint.name,
+                        "reason": code,
+                    }),
+                );
+                rpc_error(id, -32002, &code)
+            }
         },
-        "notifications/initialized" => json!({"jsonrpc":"2.0","id":id,"result":{}}),
+        "notifications/initialized" => {
+            crate::diagnostics::log(
+                "info",
+                "browser-mcp",
+                "浏览器 MCP 握手就绪",
+                json!({
+                    "sessionId": endpoint.session_id,
+                    "endpointId": endpoint.endpoint_id,
+                    "endpointName": endpoint.name,
+                }),
+            );
+            json!({"jsonrpc":"2.0","id":id,"result":{}})
+        }
         "tools/list" => match permitted_definitions(app).await {
-            Ok(result) => json!({"jsonrpc":"2.0","id":id,"result":result}),
-            Err(error) => rpc_error(id, -32002, &error),
+            Ok(result) => {
+                let count = result["tools"].as_array().map_or(0, Vec::len);
+                crate::diagnostics::log(
+                    "info",
+                    "browser-mcp",
+                    "浏览器 MCP 返回工具清单",
+                    json!({
+                        "sessionId": endpoint.session_id,
+                        "endpointId": endpoint.endpoint_id,
+                        "endpointName": endpoint.name,
+                        "toolCount": count,
+                    }),
+                );
+                json!({"jsonrpc":"2.0","id":id,"result":result})
+            }
+            Err(error) => {
+                crate::diagnostics::log(
+                    "warn",
+                    "browser-mcp",
+                    "浏览器 MCP 读取工具清单失败",
+                    json!({
+                        "sessionId": endpoint.session_id,
+                        "endpointId": endpoint.endpoint_id,
+                        "endpointName": endpoint.name,
+                        "reason": error,
+                    }),
+                );
+                rpc_error(id, -32002, &error)
+            }
         },
         "tools/call" if endpoint.is_inspection => rpc_error(id, -32601, "INSPECTION_ENDPOINT"),
         "tools/call" => {
