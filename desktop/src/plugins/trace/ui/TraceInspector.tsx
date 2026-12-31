@@ -1,4 +1,5 @@
 import { useId, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { usePanelLocation } from "../../../shared/ui/panelLocation.ts";
 import type { TraceReader } from "../service.ts";
 import {
   toolStatus,
@@ -62,9 +63,29 @@ export function TraceInspector({
   const last = groups.at(-1);
   const latest = last?.round.id ? last : groups.at(-2);
   const fallback = latest ?? groups.at(-1);
-  const [selection, setSelection] = useState(
-    () => fallback && firstSelection(fallback),
-  );
+  const location = usePanelLocation();
+  const [selection, setSelection] = useState(() => {
+    const match = groups.find(
+      (entry) => entry.round.id === location?.read("round"),
+    );
+    if (!match) return fallback && firstSelection(fallback);
+    const step = match.steps.find(
+      (entry) => entry.id === location?.read("step"),
+    );
+    return step
+      ? {
+          round: match.round.id,
+          step: step.id,
+          tool: location?.read("tool") || undefined,
+        }
+      : firstSelection(match);
+  });
+  useLayoutEffect(() => {
+    if (!selection) return;
+    location?.save("round", selection.round);
+    location?.save("step", selection.step ?? "");
+    location?.save("tool", selection.tool ?? "");
+  }, [location, selection]);
   const [seenLatest, setSeenLatest] = useState(latest?.round.id);
   const group = groups.find((entry) => entry.round.id === selection?.round);
   if (!group && fallback) {

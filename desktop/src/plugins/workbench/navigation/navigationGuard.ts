@@ -19,11 +19,12 @@ export function createNavigationGuard(): WorkbenchNavigationGuard & {
   };
   return {
     isActive: () => active,
+    hasUnsaved: (read) => check?.hasUnsaved?.(read) ?? false,
     pending: () => check?.pending() ?? false,
-    async confirm() {
+    async confirm(closing) {
       if (!active) return false;
       const current = check;
-      const allowed = current ? await current.confirm() : true;
+      const allowed = current ? await current.confirm(closing) : true;
       return active && check === current && allowed;
     },
     guard,

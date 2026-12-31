@@ -191,6 +191,7 @@ export function apply(ctx: Context): void {
                 className="absolute inset-0"
               >
                 <PresentationEditor
+                  tabId={entry.id}
                   host={host}
                   path={path}
                   createDraft={entry.data?.createDraft === true}

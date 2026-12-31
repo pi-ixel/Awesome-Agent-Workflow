@@ -108,6 +108,11 @@
     "专用渲染依赖 · @codemirror/state",
     "专用渲染依赖 · @codemirror/view"
   ],
+  "plugins/documents/ui/editorLocation.ts": [
+    "专用渲染依赖 · @codemirror/language",
+    "专用渲染依赖 · @codemirror/state",
+    "专用渲染依赖 · @codemirror/view"
+  ],
   "plugins/documents/ui/file-tree/FileTreeRow.tsx": [
     "FileTreeRow · <canvas>"
   ],

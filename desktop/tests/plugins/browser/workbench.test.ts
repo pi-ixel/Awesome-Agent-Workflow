@@ -70,7 +70,13 @@ describe("TD-024-A02 原生即时接管后的 ACP 后台取消", () => {
         navigation: {
           getState: () => ({ contextPath: "C:/workspace" }),
         },
-        panels: { getState: () => ({ openTab: vi.fn(), collapse: vi.fn() }) },
+        panels: {
+          getState: () => ({
+            scopes: { "c:/workspace": { session: session.activeSessionId } },
+            openTab: vi.fn(),
+            collapse: vi.fn(),
+          }),
+        },
       },
       effect: (callback: () => unknown) => {
         callback();
@@ -143,7 +149,13 @@ describe("TD-026-B01 Browser Workbench 元素引用接线", () => {
         navigation: {
           getState: () => ({ contextPath: "C:/workspace" }),
         },
-        panels: { getState: () => ({ openTab: vi.fn(), collapse: vi.fn() }) },
+        panels: {
+          getState: () => ({
+            scopes: { "c:/workspace": { session: session.activeSessionId } },
+            openTab: vi.fn(),
+            collapse: vi.fn(),
+          }),
+        },
       },
       effect: (callback: () => unknown) => {
         callback();
@@ -165,4 +177,49 @@ describe("TD-026-B01 Browser Workbench 元素引用接线", () => {
       browserElements: [browserElement],
     });
   });
+});
+
+it("只有当前会话的网页可以开关右栏，切到 Git 后迟到的隐藏通知不收起右栏", () => {
+  let receive!: (e: { sessionId: string; visible: boolean }) => void;
+  const collapse = vi.fn();
+  const workspace = "/test";
+  let active = "browser";
+  const ctx = {
+    host: {
+      browser: {
+        onVisibility: (listener: typeof receive) => {
+          receive = listener;
+          return Promise.resolve(() => {});
+        },
+      },
+    },
+    workbench: {
+      navigation: { getState: () => ({ contextPath: workspace }) },
+      panels: {
+        getState: () => ({
+          scopes: { [workspace]: { agent: "a", session: null } },
+          projects: { [workspace]: { active } },
+          collapse,
+        }),
+      },
+    },
+    project: {
+      conversation: {
+        foreground: {
+          session: { getState: () => ({ activeSessionId: null }) },
+        },
+      },
+    },
+    effect: (cb: () => unknown, name: string) => {
+      if (name === "browser:workbench-visibility") cb();
+    },
+  } as unknown as Context;
+  apply(ctx);
+  receive({ sessionId: "manual:" + workspace, visible: false });
+  expect(collapse).not.toHaveBeenCalled();
+  receive({ sessionId: 'draft:["/test","a"]', visible: false });
+  expect(collapse).toHaveBeenCalledWith(workspace);
+  active = "git";
+  receive({ sessionId: 'draft:["/test","a"]', visible: false });
+  expect(collapse).toHaveBeenCalledTimes(1);
 });

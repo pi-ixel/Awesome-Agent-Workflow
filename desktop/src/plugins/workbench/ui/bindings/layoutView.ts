@@ -31,7 +31,7 @@ export function useWorkbenchUiValue<T>(
 }
 
 export function useRightPanelValue<T>(
-  select: (state: Pick<RightPanelState, "projects">) => T,
+  select: (state: Pick<RightPanelState, "projects" | "scopes">) => T,
 ): T {
   return useRegisteredSnapshot(useWorkbenchLayout()?.panels, (state) =>
     select(state ?? emptyRightPanelState),

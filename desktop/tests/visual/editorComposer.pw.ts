@@ -277,3 +277,43 @@ test("原生菜单受抑时右键可用，选区外与空行不会沿用旧选�
   await expect(menu.locator('[data-menu-item="paste"]')).toBeEnabled();
   await expect(menu.locator('[data-menu-item="quote"]')).toBeDisabled();
 });
+
+test("同项目切回原会话精确恢复文件树内的阅读位置", async ({
+  page,
+  baseURL,
+}) => {
+  test.setTimeout(90000);
+  const { button, send } = await openConversation(page, baseURL);
+  await send("修改登录页", "PLAIN");
+  const divider = page.getByRole("separator", { name: "调整右栏宽度" });
+  const position = async () => Math.round((await divider.boundingBox())!.x);
+  const before = await position();
+  await divider.hover();
+  const bounds = (await divider.boundingBox())!;
+  await page.mouse.down();
+  await page.mouse.move(bounds.x + 72, bounds.y + 80, { steps: 8 });
+  await page.mouse.up();
+  await expect.poll(position).toBeGreaterThan(before + 40);
+  const saved = await position();
+  const editor = page.getByLabel("预览区").locator(".cm-editor").first();
+  await expect(editor).toBeVisible();
+  await button("P0-workspace").first().hover();
+  await editor.locator(".cm-line").nth(3).click();
+  await page.keyboard.press("Home");
+  await page.keyboard.press("Shift+End");
+  await button("P0-workspace").first().hover();
+  await button("新建会话").last().click();
+  await expect(page.locator('[data-edge-drawer="right"]')).not.toBeVisible();
+  await send("修改首页", "PLAIN");
+  const project = button("P0-workspace").first();
+  if ((await project.getAttribute("aria-expanded")) === "false")
+    await project.click();
+  await page
+    .locator('.workspace-sidebar [data-selection-key*="fixture-1"]')
+    .click({ timeout: 7000 });
+  await expect(editor.locator(".cm-activeLine")).toContainText("findNext");
+  await expect
+    .poll(async () => Math.abs((await position()) - saved))
+    .toBeLessThan(3);
+  await expect(button("移除本次编辑器引用")).toHaveCount(0);
+});

@@ -1,3 +1,4 @@
+import { usePanelLocation } from "../../../shared/ui/panelLocation.ts";
 import { webviewStorage } from "../../host/service.ts";
 import { IndexIndicator } from "./IndexIndicator.tsx";
 import { ArrowLeftIcon, ArrowRightIcon, FileTreeIcon } from "../../../shared/ui/icons.tsx";
@@ -546,15 +547,19 @@ export function FilePreview({
   );
   const initialAnnotation =
     documents.annotationNavigation.getState()?.annotation;
-  const [mode, setMode] = useState<"preview" | "code">(
+  const location = usePanelLocation();
+  const [mode, setMode] = useState<"preview" | "code">(() =>
     initialAnnotation?.path === path && initialAnnotation.project === project
       ? initialAnnotation.source
         ? "code"
         : "preview"
-      : line
+      : line || location?.read("mode/" + path) === "code"
         ? "code"
         : "preview",
   );
+  useEffect(() => {
+    location?.save("mode/" + path, mode);
+  }, [location, path, mode]);
   const annotationRequest = useStore(documents.annotationNavigation);
   const [lastAnnotationRequest, setLastAnnotationRequest] =
     useState(annotationRequest);
@@ -1138,6 +1143,10 @@ export function FilePreview({
           className={`break-words p-3 text-sm ${fileMissing ? "text-ink-subtlest" : "text-danger-ink"}`}
         >
           {safeError}
+          <ActionButton tone="secondary" size="compact" onClick={()=>{
+            setResult({path});
+            refreshWindow(n=>n+1);
+          }}>重试</ActionButton>
         </p>
       ) : effectiveData ? (
         <RouteCommand.Provider value={routes.command}>

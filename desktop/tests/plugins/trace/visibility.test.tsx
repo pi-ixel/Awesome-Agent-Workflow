@@ -1,5 +1,6 @@
 import { act, fireEvent, render, screen } from "@testing-library/react";
 import { expect, it, vi } from "vitest";
+import { panelSession } from "../../helpers/panelLocation.tsx";
 import type { TraceHost } from "../../../src/contracts/trace/types.ts";
 import type { ProjectService } from "../../../src/plugins/project/service.ts";
 import { openTrace } from "../../../src/plugins/trace/service.ts";
@@ -30,7 +31,8 @@ it("切换工作台标签后保留原先查看的轮次", async () => {
       watch={watch}
     />
   );
-  const view = render(panel(true));
+  const wrapper = panelSession();
+  const view = render(panel(true), { wrapper });
   fireEvent.click(
     await screen.findByRole("button", { name: "第 2 轮 · 你好" }),
   );
@@ -41,6 +43,9 @@ it("切换工作台标签后保留原先查看的轮次", async () => {
   view.rerender(panel(true));
   expect(await screen.findByText("你好！")).toBeVisible();
   expect(read).toHaveBeenCalledTimes(2);
+  view.unmount();
+  render(panel(true), { wrapper });
+  expect(await screen.findByText("你好！")).toBeVisible();
 });
 
 it("打开详情时合并正文读取，思考内容等展开后再读取", async () => {

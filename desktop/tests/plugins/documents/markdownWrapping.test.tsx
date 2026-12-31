@@ -1,4 +1,5 @@
 import { createTestDocuments } from "../../helpers/documents.ts";
+import { panelSession } from "../../helpers/panelLocation.tsx";
 import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { FilePreview } from "../../../src/plugins/documents/ui/FilePreview.tsx";
@@ -14,6 +15,58 @@ beforeEach(() => { documents = createTestDocuments(); });
 afterEach(() => {
   documents.dispose();
   vi.restoreAllMocks();
+});
+
+it("已删除文件留在原处，恢复文件后可直接重试", async () => {
+  vi.spyOn(panelService, "preview")
+    .mockRejectedValueOnce(new Error("文件不存在"))
+    .mockResolvedValue({
+      kind: "text",
+      content: "# Hello",
+      bytes: 7,
+      mime: "text/plain",
+    });
+  vi.spyOn(panelService, "watch").mockResolvedValue(() => {});
+  render(
+    <FilePreview
+      documents={documents}
+      path="D:/wrap/test.md"
+      project="D:/wrap"
+      onOpen={() => {}}
+    />,
+  );
+  await screen.findByRole("alert");
+  fireEvent.click(screen.getByRole("button", { name: "重试" }));
+  expect(await screen.findByText("Hello")).toBeVisible();
+});
+
+it("回到同一标签时继续编辑 Markdown 源码", async () => {
+  vi.spyOn(panelService, "preview").mockResolvedValue({
+    kind: "text",
+    content: "# Test",
+    bytes: 6,
+    mime: "text/plain",
+  });
+  vi.spyOn(panelService, "watch").mockResolvedValue(() => {});
+  const wrapper = panelSession();
+  const open = () =>
+    render(
+      <FilePreview
+        documents={documents}
+        path="D:/wrap/doc.md"
+        project="D:/wrap"
+        onOpen={() => {}}
+      />,
+      { wrapper },
+    );
+  const view = open();
+  fireEvent.click(await screen.findByRole("button", { name: "源码" }));
+  await screen.findByRole("textbox", { name: "Markdown 源码编辑器" });
+  view.unmount();
+  open();
+  expect(
+    await screen.findByRole("textbox", { name: "Markdown 源码编辑器" }),
+  ).toBeVisible();
 });
 
 it("Markdown 预览统计源码行数和正文字符，切到源码时隐藏", async () => {

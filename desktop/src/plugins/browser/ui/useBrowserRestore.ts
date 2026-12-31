@@ -89,9 +89,9 @@ export function useBrowserRestore({
   useEffect(() => {
     if (!hasSpace) return;
     // 只检查读取开始前的标签，读取期间新建的标签会追加在恢复列表后。
-    const hadLiveTabs = liveSpace.current?.tabs.some(
-      (tab) => tab.lifecycle !== "closed",
-    );
+    const spaceAtStart = liveSpace.current;
+    const live =
+      spaceAtStart?.tabs.filter((tab) => tab.lifecycle !== "closed") ?? [];
     let active = true;
     void host
       .readRestore(scope)
@@ -99,14 +99,38 @@ export function useBrowserRestore({
         if (!active) return;
         currentSnapshot.current = saved;
         setSnapshot(saved);
-        if (saved.revision !== null && !hadLiveTabs) {
-          const slots = saved.urls.map((url, index) => ({
+        if (saved.revision !== null) {
+          const slots: RestoredTab[] = saved.urls.map((url, index) => ({
             id: restorePrefix + index,
             url,
           }));
+          // 重新挂载时宿主只持有已加载的网页。先匹配当前页，再逐个匹配
+          // 同 URL 的其他标签，未加载的位置继续按需加载。
+          const selectedId = spaceAtStart?.activeTabId;
+          const selectedIndex = saved.activeIndex ?? 0;
+          for (const tab of live.sort(
+            (a, b) =>
+              Number(b.tabId === selectedId) - Number(a.tabId === selectedId),
+          )) {
+            const index =
+              tab.tabId === selectedId &&
+              slots[selectedIndex]?.url === tab.committedUrl
+                ? selectedIndex
+                : slots.findIndex(
+                    (slot) => !slot.tabId && slot.url === tab.committedUrl,
+                  );
+            // 宿主已导航至其他内容时以实际打开的标签为准。
+            if (index < 0) return;
+            slots[index] = {
+              ...slots[index]!,
+              tabId: tab.tabId,
+              committed: true,
+            };
+          }
           const selected = slots[saved.activeIndex ?? 0] ?? slots[0];
           setRestored(slots);
-          if (selected) setActiveTabId((id) => id ?? selected.id);
+          if (selected && !live.length)
+            setActiveTabId((id) => id ?? selected.id);
           savedPlan.current = JSON.stringify({
             urls: saved.urls,
             activeIndex: selected ? slots.indexOf(selected) : null,

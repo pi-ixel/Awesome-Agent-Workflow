@@ -1,6 +1,76 @@
 import { fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { expect, it, vi } from "vitest";
+import { panelSession } from "../../helpers/panelLocation.tsx";
 import { PresentationEditor } from "../../../src/plugins/office/ui/PresentationEditor.tsx";
+
+it("演示文稿暂时不可用时在原标签重试打开同一份文稿", async () => {
+  const host = {
+    open: vi
+      .fn()
+      .mockRejectedValueOnce(new Error("目录暂时不可用"))
+      .mockResolvedValue({
+        url: "http://127.0.0.1:8123/#token",
+        lease: "abc",
+        readOnly: true,
+      }),
+    release: vi.fn().mockResolvedValue(undefined),
+    readClipboardText: vi.fn(),
+    chooseCopyPath: vi.fn(),
+  };
+  render(
+    <PresentationEditor
+      host={host}
+      path="/doc.pptx"
+      isActive
+      append={() => false}
+    />,
+  );
+  expect(await screen.findByRole("alert")).toHaveTextContent("目录暂时不可用");
+  fireEvent.click(screen.getByRole("button", { name: "重试" }));
+  await screen.findByLabelText("doc.pptx");
+  expect(host.open).toHaveBeenLastCalledWith("/doc.pptx");
+});
+
+it("演示文稿重开时回到上次阅读的幻灯片，忽略其他来源的消息", async () => {
+  const origin = "http://127.0.0.1:8123";
+  const host = {
+    open: vi.fn().mockResolvedValue({
+      url: origin + "/#token",
+      lease: "abc",
+      readOnly: true,
+    }),
+    release: vi.fn().mockResolvedValue(undefined),
+    readClipboardText: vi.fn(),
+    chooseCopyPath: vi.fn(),
+  };
+  const wrapper = panelSession();
+  const open = () =>
+    render(
+      <PresentationEditor
+        host={host}
+        path="/doc.pptx"
+        isActive
+        append={() => false}
+      />,
+      { wrapper },
+    );
+  const view = open();
+  const frame = await screen.findByLabelText<HTMLIFrameElement>("doc.pptx");
+  const visit = (source: string, page: number) =>
+    window.dispatchEvent(
+      new MessageEvent("message", {
+        source: frame.contentWindow,
+        origin: source,
+        data: { kind: "aaw:presentation:page", page },
+      }),
+    );
+  visit(origin, 4);
+  visit("https://other.example", 8);
+  view.unmount();
+  open();
+  const next = await screen.findByLabelText<HTMLIFrameElement>("doc.pptx");
+  expect(new URL(next.src).searchParams.get("slide")).toBe("4");
+});
 
 it("轻拖与松手只同步拖动状态，保留同一个文稿视口", async () => {
   const origin = "http://127.0.0.1:8134";

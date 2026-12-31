@@ -45,6 +45,7 @@ export function selectAutoArchiveCandidates(input: {
   pinnedKeys: readonly string[];
   busySessionIds: ReadonlySet<string>;
   cutoff: number;
+  hasUnsaved?: (project: string, session: string) => boolean;
   agentKey?: string;
 }): SessionArchiveCandidate[] {
   const pinned = new Set(input.pinnedKeys);
@@ -64,7 +65,8 @@ export function selectAutoArchiveCandidates(input: {
       if (
         input.archivedKeys.has(key) ||
         pinned.has(sessionPinKey(workspacePath, session.id, input.agentKey)) ||
-        input.busySessionIds.has(session.id)
+        input.busySessionIds.has(session.id) ||
+        input.hasUnsaved?.(workspacePath, session.id)
       ) {
         continue;
       }
@@ -93,6 +95,7 @@ function scanOnce(
   busySessionIds: (agentKey?: string) => ReadonlySet<string>,
   isActive: () => boolean,
   logger: Logger,
+  hasUnsaved?: (project: string, session: string) => boolean,
 ): void | Promise<void> {
   if (!settings.sessionAutoArchiveEnabled) {
     return;
@@ -105,6 +108,7 @@ function scanOnce(
     archivedKeys: indexes.archive.getState().archivedSessions,
     pinnedKeys: indexes.workspace.getState().pinnedSessions,
     busySessionIds: busySessionIds(catalog.agentKey ?? undefined),
+    hasUnsaved,
     cutoff: Date.now() - days * 86_400_000,
   });
   if (candidates.length === 0) {
@@ -122,7 +126,10 @@ function scanOnce(
     if (write) writes.push(write);
   }
   const report = () => {
-    logger.info("自动归档扫描完成", { count: candidates.length, olderThanDays: days });
+    logger.info("自动归档扫描完成", {
+      count: candidates.length,
+      olderThanDays: days,
+    });
   };
   if (writes.length) return Promise.all(writes).then(report);
   report();
@@ -134,6 +141,7 @@ export function startSessionAutoArchiveScheduler(
   indexes: Pick<DesktopProject, "catalog" | "archive" | "workspace">,
   busySessionIds: (agentKey?: string) => ReadonlySet<string>,
   logger = createLogger("session-archive"),
+  hasUnsaved?: (project: string, session: string) => boolean,
 ): () => void {
   let active = true;
   let scanning = false;
@@ -145,9 +153,10 @@ export function startSessionAutoArchiveScheduler(
       scan();
     }
   };
-  const reportFailure = (error: unknown) => logger.warn("自动归档扫描失败，等待下一轮", {
-    error: error instanceof Error ? error.message : String(error),
-  });
+  const reportFailure = (error: unknown) =>
+    logger.warn("自动归档扫描失败，等待下一轮", {
+      error: error instanceof Error ? error.message : String(error),
+    });
   const scan = () => {
     if (!active) return;
     if (scanning) {
@@ -156,7 +165,14 @@ export function startSessionAutoArchiveScheduler(
     }
     scanning = true;
     try {
-      const writes = scanOnce(settings.getState(), indexes, busySessionIds, () => active, logger);
+      const writes = scanOnce(
+        settings.getState(),
+        indexes,
+        busySessionIds,
+        () => active,
+        logger,
+        hasUnsaved,
+      );
       if (writes) {
         void writes.catch(reportFailure).finally(finish);
         return;

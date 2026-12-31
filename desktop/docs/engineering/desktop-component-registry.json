@@ -3344,7 +3344,8 @@
     "definitions": {
       "布局与操纵": [
         "PanelWorkspace",
-        "ProjectPanel"
+        "ProjectPanel",
+        "TabLocation"
       ]
     },
     "targets": []
@@ -4466,6 +4467,14 @@
     "definitions": {
       "布局与操纵": [
         "MarkdownAppearance"
+      ]
+    },
+    "targets": []
+  },
+  "shared/ui/panelLocation.ts": {
+    "definitions": {
+      "布局与操纵": [
+        "PanelLocationContext"
       ]
     },
     "targets": []

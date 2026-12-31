@@ -12,6 +12,10 @@ import { useRegisteredSnapshot } from "../../../shared/state/useRegisteredSnapsh
 import { pathKey } from "../../../shared/panelPaths.ts";
 import type { ProjectService } from "../../project/service.ts";
 import { ActionButton } from "../../../shared/ui/controls.tsx";
+import {
+  usePanelLocation,
+  usePanelScroll,
+} from "../../../shared/ui/panelLocation.ts";
 import type { HistoryCommand } from "../types.ts";
 import { Disclosure } from "../../../shared/ui/Disclosure.tsx";
 import { GitHistory } from "./GitHistory.tsx";
@@ -119,7 +123,23 @@ export function GitPanel({
     r?.source === "stash"
       ? r.source
       : "changes";
-  const [section, setSection] = useState<Section>(initial(revealRequest));
+  const location = usePanelLocation();
+  const [section, setSection] = useState<Section>(() => {
+    const saved = location?.read("section/" + project);
+    if (
+      !revealRequest &&
+      (saved === "history" ||
+        saved === "branches" ||
+        saved === "stash" ||
+        saved === "trees" ||
+        saved === "remote")
+    )
+      return saved;
+    return initial(revealRequest);
+  });
+  useEffect(() => {
+    location?.save("section/" + project, section);
+  }, [location, project, section]);
   const [current, requestBranch] = useState(revealRequest);
   const [seen, setSeen] = useState(revealRequest);
   if (seen !== revealRequest) {
@@ -129,6 +149,10 @@ export function GitPanel({
   }
   const result = useProjectGit(project, git.query, watchActivity);
   const query = result.query;
+  useEffect(() => {
+    if (location?.read("change/" + project) && query.getSnapshot().data)
+      void query.refresh();
+  }, [location, project, query]);
   const root = result.data?.repoRoot;
   const sessionCatalog = useRegisteredSnapshot(
     section === "trees" ? sessions?.catalog : undefined,
@@ -287,6 +311,7 @@ export function GitPanel({
           root &&
           query.history ? (
           <GitHistory
+            resume={!current}
             inline={full}
             onCommand={query.execute ? send : undefined}
             key={JSON.stringify([project, current?.revision])}
@@ -384,11 +409,17 @@ function GitReview({
   onRefresh: () => Promise<void>;
   annotations?: { project: string; editor: ProjectAnnotationEditor };
 }) {
+  const location = usePanelLocation();
+  const slot = "change/" + project;
+  const [restored] = useState(() =>
+    reveal ? undefined : location?.read(slot),
+  );
   const [seenReveal, setSeenReveal] = useState(reveal);
   const [groups, setGroups] = useState({
     staged: true,
     changes: true,
-    untracked: reveal?.source === "untracked",
+    untracked:
+      reveal?.source === "untracked" || !!restored?.startsWith("untracked:"),
   });
   // 每次审阅入口请求都会递增 revision 并展开对应组。该组的
   // 文件树按波次重挂载并全量展开。工作台注册持有游标，GitPanel 在
@@ -401,7 +432,7 @@ function GitReview({
       : 0,
   );
   const [openedUntracked, setOpenedUntracked] = useState<Set<string>>(
-    new Set(),
+    new Set(restored ? [restored] : []),
   );
   const treeRef = useRef<HTMLElement>(null);
   const { ref: railLayout, narrow: measured } = useNarrowPanel(680);
@@ -440,7 +471,10 @@ function GitReview({
         ?.scrollIntoView?.({ block: "nearest" });
     }
   }, [reveal, revealCursor]);
-  const [expandedKey, setExpanded] = useState<string | null>(null);
+  const [expandedKey, setExpanded] = useState<string | null>(restored || null);
+  useEffect(() => {
+    location?.save(slot, expandedKey ?? "");
+  }, [location, slot, expandedKey]);
   const [, setNavigation] = useState(0);
   const scrollRef = useRef<HTMLDivElement>(null);
   const tracked = useMemo(() => reviewChanges(data, "changes"), [data]);
@@ -480,6 +514,11 @@ function GitReview({
     setCacheState({ data, project, git, cache });
   }
   const entries = useSyncExternalStore(cache.subscribe, cache.getSnapshot);
+  usePanelScroll(
+    scrollRef,
+    slot + "/scroll",
+    !expandedKey || !!entries[expandedKey]?.model,
+  );
   useEffect(() => cache.retain(), [cache]);
   useEffect(() => {
     const selected =
@@ -697,6 +736,26 @@ function GitReview({
           className="min-h-0 min-w-0 flex-1 overflow-auto [scrollbar-gutter:stable]"
           aria-label="Git 变更文件列表"
         >
+          {expandedKey &&
+            !changes.some((item) => changeKey(item) === expandedKey) && (
+              <div role="alert" className="p-3 text-ink-soft">
+                原差异已不存在（{expandedKey}）
+                <ActionButton
+                  tone="secondary"
+                  size="compact"
+                  onClick={() => void onRefresh().catch(() => {})}
+                >
+                  重试
+                </ActionButton>
+                <ActionButton
+                  tone="ghost"
+                  size="compact"
+                  onClick={() => setExpanded(null)}
+                >
+                  关闭
+                </ActionButton>
+              </div>
+            )}
           {!data.repoRoot ? (
             <p className="p-4 text-ink-faint">此项目不是 Git 仓库</p>
           ) : changes.length === 0 ? (

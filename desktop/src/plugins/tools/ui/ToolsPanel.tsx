@@ -1,4 +1,5 @@
 import { useDeferredValue, useEffect, useRef, useState } from "react";
+import { usePanelLocation } from "../../../shared/ui/panelLocation.ts";
 import type { ChangeEvent, MouseEvent as ReactMouseEvent } from "react";
 import { useStore } from "zustand";
 import { pathKey } from "../../../shared/panelPaths.ts";
@@ -158,7 +159,23 @@ export function ToolsPanel({
 }) {
   const tools = useStore(service.state);
   const workshopState = useStore(workshop.state);
-  const [view, setView] = useState<View>({ kind: "library" });
+  const location = usePanelLocation();
+  const [view, setView] = useState<View>(() => {
+    const saved = location?.read("tools");
+    if (saved?.startsWith("manage/"))
+      return { kind: "manage", id: saved.slice(7) };
+    return { kind: saved === "projects" ? "projects" : "library" };
+  });
+  useEffect(() => {
+    location?.save(
+      "tools",
+      view.kind === "manage"
+        ? "manage/" + view.id
+        : view.kind === "preview"
+          ? view.from
+          : view.kind,
+    );
+  }, [view, location]);
   const [search, setSearch] = useState("");
   const [removing, setRemoving] = useState<{ id: string; files: boolean }>();
   const [feedback, setFeedback] = useState<{ text: string; error?: true }>();
