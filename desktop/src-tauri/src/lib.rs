@@ -1,5 +1,7 @@
 // Learn more about Tauri commands at https://tauri.app/develop/calling-rust/
 mod caller_window;
+#[cfg(all(test, windows))]
+mod window_drag_tests;
 mod voice_input;
 
 static PRODUCT_VERSION: std::sync::OnceLock<String> = std::sync::OnceLock::new();

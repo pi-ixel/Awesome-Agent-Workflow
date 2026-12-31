@@ -3656,9 +3656,15 @@ fn handle_user_message<T: UserEvent>(
             let _ = window.set_ignore_cursor_events(ignore);
           }
           WindowMessage::DragWindow => {
+            #[cfg(windows)]
+            undecorated_resizing::start_drag(window.hwnd(), None);
+            #[cfg(not(windows))]
             let _ = window.drag_window();
           }
           WindowMessage::ResizeDragWindow(direction) => {
+            #[cfg(windows)]
+            undecorated_resizing::start_drag(window.hwnd(), Some(direction));
+            #[cfg(not(windows))]
             let _ = window.drag_resize_window(match direction {
               tauri_runtime::ResizeDirection::East => tao::window::ResizeDirection::East,
               tauri_runtime::ResizeDirection::North => tao::window::ResizeDirection::North,
