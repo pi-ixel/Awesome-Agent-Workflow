@@ -459,14 +459,68 @@ pub fn storage_location_read(app: AppHandle) -> Result<StorageLocationStatus, St
     Ok(location.status(&state))
 }
 
+fn normalize_user_directory(raw: &Path) -> Result<PathBuf, String> {
+    let stripped = strip_verbatim_prefix(raw);
+    if !stripped.is_absolute() {
+        return Err("请输入绝对目录路径".into());
+    }
+    let mut normalized = PathBuf::new();
+    for component in stripped.components() {
+        match component {
+            std::path::Component::ParentDir => {
+                return Err("目录路径不能包含上级目录（..）".into());
+            }
+            std::path::Component::CurDir => continue,
+            std::path::Component::Normal(segment) => {
+                let text = segment.to_string_lossy();
+                if text.chars().any(|c| {
+                    c.is_control() || matches!(c, '<' | '>' | ':' | '"' | '|' | '?' | '*')
+                }) || text.ends_with(['.', ' '])
+                {
+                    return Err("目录路径包含无效字符，请检查后重试".into());
+                }
+                normalized.push(segment);
+            }
+            other => normalized.push(other.as_os_str()),
+        }
+    }
+    Ok(normalized)
+}
+
 fn plan_scheduled_target(
     parent: &Path,
     current_root: &Path,
     managed_roots: &[PathBuf],
     name: &str,
 ) -> Result<Option<PathBuf>, String> {
-    if !parent.is_absolute() {
-        return Err("请输入绝对目录路径".into());
+    let parent = normalize_user_directory(parent)?;
+    let current = current_root
+        .canonicalize()
+        .map_err(|e| format!("当前存储目录不可访问：{e}"))?;
+    let canonical_managed: Vec<PathBuf> = managed_roots
+        .iter()
+        .filter_map(|path| path.canonicalize().ok())
+        .collect();
+    if !parent.exists() {
+        let Some(existing) = parent.ancestors().find(|candidate| candidate.exists()) else {
+            return Err("找不到目标磁盘或上级目录，请检查路径".into());
+        };
+        if !existing.is_dir() {
+            return Err("目标路径与已有文件冲突，请选择其他目录".into());
+        }
+        let existing_canonical = existing
+            .canonicalize()
+            .map_err(|e| format!("无法打开所选目录：{e}"))?;
+        let suffix = parent.strip_prefix(existing).unwrap_or(Path::new(""));
+        let planned = existing_canonical.join(suffix);
+        if planned.starts_with(&current)
+            || canonical_managed
+                .iter()
+                .any(|root| planned.starts_with(root))
+        {
+            return Err("请选择当前数据目录以外的文件夹".into());
+        }
+        fs::create_dir_all(&parent).map_err(|e| format!("无法创建所选目录：{e}"))?;
     }
     let canonical_parent = parent
         .canonicalize()
@@ -474,17 +528,13 @@ fn plan_scheduled_target(
     if !canonical_parent.is_dir() {
         return Err("请选择一个目录".into());
     }
-    let current = current_root
-        .canonicalize()
-        .map_err(|e| format!("当前存储目录不可访问：{e}"))?;
     if current == canonical_parent || current == canonical_parent.join(name) {
         return Ok(None);
     }
     if canonical_parent.starts_with(&current)
-        || managed_roots.iter().any(|path| {
-            path.canonicalize()
-                .is_ok_and(|root| canonical_parent.starts_with(root))
-        })
+        || canonical_managed
+            .iter()
+            .any(|root| canonical_parent.starts_with(root))
     {
         return Err("请选择当前数据目录以外的文件夹".into());
     }
@@ -737,6 +787,50 @@ mod tests {
         assert_eq!(
             fs::read(legacy_target.join("configuration/preferences.json")).unwrap(),
             b"ok"
+        );
+    }
+
+    #[test]
+    fn plan_scheduled_target_auto_creates_missing_parent_and_guards_conflicts() {
+        let sandbox = tempfile::tempdir().unwrap();
+        let current = sandbox.path().join("current");
+        fs::create_dir(&current).unwrap();
+
+        let missing_parent = sandbox.path().join("auto-created").join("nested");
+        assert!(!missing_parent.exists());
+        let target = plan_scheduled_target(&missing_parent, &current, &[], "com.aaw.desktop")
+            .unwrap()
+            .expect("scheduled target");
+        assert!(missing_parent.is_dir(), "missing parent should be created");
+        assert_eq!(
+            target,
+            strip_verbatim_prefix(&missing_parent.canonicalize().unwrap()).join("com.aaw.desktop")
+        );
+
+        // 不能在当前数据目录内自动创建目标目录。
+        let inside_current = current.join("nested-inside").join("child");
+        assert!(
+            plan_scheduled_target(&inside_current, &current, &[], "com.aaw.desktop").is_err()
+        );
+        assert!(
+            !current.join("nested-inside").exists(),
+            "must not create directory inside current data root"
+        );
+
+        // 已有文件占用的路径与含 `..` 的路径均应被拒绝。
+        let occupied = sandbox.path().join("occupied.txt");
+        fs::write(&occupied, b"file").unwrap();
+        assert!(
+            plan_scheduled_target(&occupied.join("sub"), &current, &[], "com.aaw.desktop").is_err()
+        );
+        assert!(
+            plan_scheduled_target(
+                &sandbox.path().join("..").join("escape"),
+                &current,
+                &[],
+                "com.aaw.desktop",
+            )
+            .is_err()
         );
     }
 }

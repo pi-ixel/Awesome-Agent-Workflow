@@ -23,7 +23,7 @@ function display(s) {
   if (key !== rendered) {
     rendered = key;
     if (key === "ready")
-      panel.innerHTML = `<h2>${s.update ? "更新" : "安装"} AAW Desktop</h2><label class="field-label" for="path">安装位置 <span>${escape(s.version)}</span></label><button id="path" class="path path-picker" data-action="directory" aria-label="选择安装位置" value="${escape(s.destination)}" ${s.update ? "disabled" : ""}><span>${escape(s.destination)}</span><svg width="18" height="18" viewBox="0 0 24 24" aria-hidden="true"><path d="M3 7V5h6l2 2h10v12H3Z" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linejoin="round"/></svg></button><details><summary>更多选项</summary><label><input id="shortcut" type="checkbox" ${lastShortcut ? "checked" : ""}>创建桌面快捷方式</label></details>${primary(s.update ? "更新" : "安装", "begin")}<p class="fine error-text" id="error"></p>`;
+      panel.innerHTML = `<h2>${s.update ? "更新" : "安装"} AAW Desktop</h2><label class="field-label" for="path">安装位置 <span>${escape(s.version)}</span></label><div class="path-row"><input id="path" class="path path-input" type="text" autocomplete="off" spellcheck="false" aria-label="安装位置" value="${escape(s.destination)}" ${s.update ? "disabled" : ""} /><button id="browse" type="button" class="path path-browse" data-action="directory" aria-label="选择安装位置" title="浏览文件夹" ${s.update ? "disabled" : ""}><svg width="18" height="18" viewBox="0 0 24 24" aria-hidden="true"><path d="M3 7V5h6l2 2h10v12H3Z" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linejoin="round"/></svg></button></div><details><summary>更多选项</summary><label><input id="shortcut" type="checkbox" ${lastShortcut ? "checked" : ""}>创建桌面快捷方式</label></details>${primary(s.update ? "更新" : "安装", "begin")}<p class="fine error-text" id="error"></p>`;
     if (key === "installing")
       panel.innerHTML = `<h2>${s.update ? "正在更新" : "正在安装"}</h2><div class="progress-heading"><span id="stage"></span><span>${escape(s.version)}</span></div><div class="track indeterminate" role="progressbar" aria-label="安装进行中"><div class="fill"></div></div><ol class="steps"><li id="step-prepare"><i>1</i>检查环境</li><li id="step-files"><i>2</i>安装文件</li><li id="step-register"><i>3</i>完成配置</li></ol><p class="fine">${s.update ? "完成后自动打开 AAW Desktop。" : "安装期间请保持窗口开启。"}</p>`;
     if (key === "success")
@@ -107,19 +107,19 @@ panel.addEventListener("click", async (event) => {
   if (action === "retry") await begin(true);
   try {
     if (action === "directory") {
-      const button = document.querySelector("#path");
+      const input = document.querySelector("#path");
+      const browse = document.querySelector("#browse");
       document.querySelector("#error").textContent = "";
-      button.disabled = true;
+      if (browse) browse.disabled = true;
       try {
         const selected = await invoke("installer_pick_directory", {
-          current: button.value,
+          current: input.value,
         });
         if (selected) {
-          button.value = selected;
-          button.querySelector("span").textContent = selected;
+          input.value = selected;
         }
       } finally {
-        button.disabled = false;
+        if (browse) browse.disabled = false;
       }
     }
     if (action === "options") {
@@ -136,6 +136,22 @@ panel.addEventListener("click", async (event) => {
   } catch (error) {
     const note = document.querySelector("#error");
     if (note) note.textContent = String(error);
+  }
+});
+panel.addEventListener("input", (event) => {
+  if (event.target.id === "path") {
+    const note = document.querySelector("#error");
+    if (note) note.textContent = "";
+  }
+});
+panel.addEventListener("keydown", (event) => {
+  if (
+    event.key === "Enter" &&
+    event.target.id === "path" &&
+    !event.target.disabled
+  ) {
+    event.preventDefault();
+    void begin();
   }
 });
 document.querySelector("#titlebar").addEventListener("pointerdown", (event) => {
