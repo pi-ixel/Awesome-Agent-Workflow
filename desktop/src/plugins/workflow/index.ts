@@ -197,9 +197,12 @@ export function apply(ctx: Context): void {
   if (tools) {
     ctx.effect(() => project.sessions.registerSessionTools(tools.provider), "workflow:session-tools");
     ctx.effect(() => {
-      const listening = tools.listen();
+      const listening = tools.listen().catch((error: unknown) => {
+        logger.warn("工作流工具的调用监听失败", { reason: error instanceof Error ? error.message : String(error) });
+        return () => {};
+      });
       return () => {
-        void listening.then((stop) => stop()).catch(() => {});
+        void listening.then((stop) => stop());
         tools.release();
       };
     }, "workflow:tool-calls");

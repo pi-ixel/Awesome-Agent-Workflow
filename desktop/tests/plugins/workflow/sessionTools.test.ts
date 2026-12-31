@@ -8,7 +8,6 @@ import type {
   AgentToolCall,
   AgentToolsHost,
 } from "../../../src/plugins/host/types.ts";
-import type { SessionToolContext } from "../../../src/plugins/project/service.ts";
 import { workflowToolSet } from "../../../src/plugins/workflow/sessionHost/toolDefinitions.ts";
 import {
   createWorkflowTools,
@@ -80,7 +79,7 @@ function setup(
         dispose = listener;
       },
       ...context,
-    } as unknown as SessionToolContext);
+    });
     return {
       servers,
       establish: (id: string) => established?.(id),
