@@ -6,6 +6,7 @@ import { emptyWorkspace } from "../../src/plugins/project/workspace/types.ts";
 import { ToolManagement } from "../../src/plugins/tools/ui/ToolManagement.tsx";
 import { DeskPilotSettings } from "../../src/plugins/deskpilot/ui/Settings.tsx";
 import type { DeskPilotService } from "../../src/plugins/deskpilot/service.ts";
+import { createStorageSettings } from "../../src/plugins/diagnostics/ui/StorageSettings.tsx";
 import "../../src/plugins/tools/ui/tools.css";
 import { sampleTool } from "../fixtures/sampleTool.ts";
 import {
@@ -57,6 +58,24 @@ const tool = {
   },
 };
 const noop = () => {};
+const storageSettings = createStorageSettings(
+  {
+    storage: () => Promise.resolve([]),
+    onStorageCleaned: () => () => {},
+    isNative: () => true,
+    status: () =>
+      Promise.resolve({
+        now: 0,
+        droppedBatches: 0,
+        error: null,
+        observing: false,
+        debugLogging: true,
+        latestId: 0,
+      }),
+    setDebugLogging: (enabled) => Promise.resolve(enabled),
+  },
+  noop,
+);
 
 export function AdditionalSwitchFixture() {
   return (
@@ -81,6 +100,7 @@ export function AdditionalSwitchFixture() {
         busy={false}
       />
       <DeskPilotSettings service={deskPilot} />
+      <storageSettings.Settings active />
     </>
   );
 }

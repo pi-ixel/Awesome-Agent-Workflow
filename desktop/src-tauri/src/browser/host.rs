@@ -1413,6 +1413,119 @@ fn apply_occlusion(
     Err("BROWSER_REGION_FAILED".into())
 }
 
+const MAX_PREVIEW_BYTES: usize = 16 * 1024 * 1024;
+
+fn format_preview_data_url(bytes: &[u8]) -> Result<String, String> {
+    if bytes.is_empty() {
+        return Err("PREVIEW_EMPTY".into());
+    }
+    use base64::{Engine, engine::general_purpose::STANDARD};
+    Ok(format!("data:image/jpeg;base64,{}", STANDARD.encode(bytes)))
+}
+
+#[cfg(windows)]
+fn read_mem_stream(stream: &windows::Win32::System::Com::IStream) -> Result<Vec<u8>, String> {
+    use windows::Win32::System::Com::STREAM_SEEK_SET;
+    unsafe {
+        stream
+            .Seek(0, STREAM_SEEK_SET, None)
+            .map_err(|error| error.to_string())?;
+        let mut bytes = Vec::new();
+        let mut chunk = [0u8; 16 * 1024];
+        loop {
+            let mut read = 0u32;
+            let status = stream.Read(
+                chunk.as_mut_ptr() as *mut core::ffi::c_void,
+                chunk.len() as u32,
+                Some(&mut read),
+            );
+            if status.is_err() {
+                return Err(status.message());
+            }
+            if read == 0 {
+                break;
+            }
+            let count = read as usize;
+            if bytes.len().saturating_add(count) > MAX_PREVIEW_BYTES {
+                return Err("PREVIEW_TOO_LARGE".into());
+            }
+            bytes.extend_from_slice(&chunk[..count]);
+        }
+        Ok(bytes)
+    }
+}
+
+/// 模态弹窗覆盖前截取当前原生视口画面，用于在隐藏 WebView 期间铺底避免白屏。
+#[tauri::command]
+pub async fn browser_capture_preview(
+    app: AppHandle,
+    state: State<'_, BrowserHost>,
+    session_id: String,
+    tab_id: String,
+) -> Result<String, String> {
+    let view = find_webview(&app, &state, &session_id, &tab_id)?;
+    #[cfg(windows)]
+    {
+        use webview2_com::CapturePreviewCompletedHandler;
+        use webview2_com::Microsoft::Web::WebView2::Win32::COREWEBVIEW2_CAPTURE_PREVIEW_IMAGE_FORMAT_JPEG;
+        use windows::Win32::UI::Shell::SHCreateMemStream;
+
+        let (send, receive) = tokio::sync::oneshot::channel();
+        let sender = std::sync::Arc::new(std::sync::Mutex::new(Some(send)));
+        let dispatch_sender = sender.clone();
+        view.with_webview(move |platform| {
+            let Some(stream) = (unsafe { SHCreateMemStream(None) }) else {
+                if let Ok(mut guard) = dispatch_sender.lock()
+                    && let Some(tx) = guard.take()
+                {
+                    let _ = tx.send(Err("PREVIEW_STREAM_FAILED".into()));
+                }
+                return;
+            };
+            let callback_stream = stream.clone();
+            let callback_sender = dispatch_sender.clone();
+            let callback = CapturePreviewCompletedHandler::create(Box::new(move |result| {
+                let payload = match result {
+                    Ok(()) => read_mem_stream(&callback_stream)
+                        .and_then(|bytes| format_preview_data_url(&bytes)),
+                    Err(error) => Err(error.to_string()),
+                };
+                if let Ok(mut guard) = callback_sender.lock()
+                    && let Some(tx) = guard.take()
+                {
+                    let _ = tx.send(payload);
+                }
+                Ok(())
+            }));
+            let started = unsafe {
+                platform.controller().CoreWebView2().and_then(|core| {
+                    core.CapturePreview(
+                        COREWEBVIEW2_CAPTURE_PREVIEW_IMAGE_FORMAT_JPEG,
+                        &stream,
+                        &callback,
+                    )
+                })
+            };
+            if let Err(error) = started
+                && let Ok(mut guard) = dispatch_sender.lock()
+                && let Some(tx) = guard.take()
+            {
+                let _ = tx.send(Err(error.to_string()));
+            }
+        })
+        .map_err(|error| error.to_string())?;
+        tokio::time::timeout(std::time::Duration::from_millis(500), receive)
+            .await
+            .map_err(|_| "PREVIEW_TIMEOUT".to_string())?
+            .map_err(|_| "PREVIEW_CANCELLED".to_string())?
+    }
+    #[cfg(not(windows))]
+    {
+        let _ = view;
+        Err("PREVIEW_UNAVAILABLE".into())
+    }
+}
+
 #[tauri::command]
 pub async fn browser_set_zoom(
     app: AppHandle,
@@ -2787,4 +2900,26 @@ pub async fn browser_cancel_work(
         publish_activity(&app, &state, snapshot)?;
     }
     Ok(cancelled)
+}
+
+#[cfg(test)]
+mod preview_tests {
+    use super::*;
+
+    #[test]
+    fn format_preview_data_url_rejects_empty_and_encodes_jpeg() {
+        assert_eq!(format_preview_data_url(&[]), Err("PREVIEW_EMPTY".into()));
+        let encoded = format_preview_data_url(&[0xff, 0xd8, 0xff, 0xd9]).unwrap();
+        assert!(encoded.starts_with("data:image/jpeg;base64,"));
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn read_mem_stream_round_trips_bytes() {
+        use windows::Win32::UI::Shell::SHCreateMemStream;
+        let sample = b"\xff\xd8\xff\xe0preview-frame";
+        let stream = unsafe { SHCreateMemStream(Some(sample)) }.expect("mem stream");
+        let bytes = read_mem_stream(&stream).expect("read stream");
+        assert_eq!(bytes, sample);
+    }
 }

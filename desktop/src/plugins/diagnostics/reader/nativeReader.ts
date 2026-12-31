@@ -18,6 +18,7 @@ export function createDiagnosticsReader(
   return {
     isNative: () => isActive() && host.isNative(),
     status: () => read("diagnostics_status"),
+    setDebugLogging: (enabled) => read("diagnostics_set_debug", { enabled }),
     snapshot: () => read("diagnostics_snapshot"),
     probeConnection: (id) => read("diagnostics_probe_request", { id }),
     resources: (session) =>

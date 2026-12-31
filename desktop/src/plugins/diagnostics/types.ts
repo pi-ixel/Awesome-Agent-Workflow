@@ -28,6 +28,7 @@ export interface DiagnosticsStatus {
   droppedBatches: number;
   error: string | null;
   observing: boolean;
+  debugLogging?: boolean;
   latestId: number;
 }
 
@@ -86,6 +87,7 @@ export interface DiagnosticsReader {
   onStorageCleaned?: (listener: () => void) => () => void;
   isNative(): boolean;
   status(): Promise<DiagnosticsStatus>;
+  setDebugLogging?(enabled: boolean): Promise<boolean>;
   snapshot(): Promise<DiagnosticsSnapshot | null>;
   probeConnection(id: string): Promise<void>;
   resources(session?: DiagnosticSessionKey): Promise<ResourceSnapshot>;

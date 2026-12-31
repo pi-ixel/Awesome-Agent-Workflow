@@ -122,6 +122,7 @@ export interface BrowserHost {
   ): Promise<void>;
   setVisible(sessionId: string, tabId: string, visible: boolean): Promise<void>;
   setOcclusion?(sessionId: string, tabId: string, overlays: readonly BrowserBounds[]): Promise<void>;
+  capturePreview?(sessionId: string, tabId: string): Promise<string | null>;
   onNativePointer?(receive: (event: { sessionId: string; tabId: string }) => void): Promise<() => void>;
   setZoom(sessionId: string, tabId: string, zoom: number): Promise<void>;
   openBlockedPopup?(sessionId: string, popupId: string): Promise<BrowserTab>;
