@@ -17,11 +17,25 @@ export async function openCodeSettings({ all, click, wait }) {
 
 // 同一文件可能停在实现处。先聚焦可见行，再用键盘回到声明。
 export async function focusSameStart({ click, lines, press }) {
-  await click(() => lines().find(el => {
-    const r = el.getBoundingClientRect();
-    const box = el.closest(".cm-scroller").getBoundingClientRect();
-    return r.top > box.top && r.bottom < box.bottom;
-  }), "focus Same", 10);
+  const dx = 10;
+  await click(() => {
+    const rows = lines();
+    const box = rows[0]?.closest(".cm-scroller")?.getBoundingClientRect();
+    if (!box) return;
+    const middle = box.top + box.height / 2;
+    // 恢复滚动后首行可能被吸顶内容盖住，优先选择视口中间能实际命中的行。
+    let target, distance = Infinity;
+    for (const row of rows) {
+      const r = row.getBoundingClientRect();
+      const y = r.top + r.height / 2;
+      const delta = Math.abs(y - middle);
+      if (r.top <= box.top || r.bottom >= box.bottom || delta >= distance) continue;
+      if (!row.contains(document.elementFromPoint(r.left + dx, y))) continue;
+      target = row;
+      distance = delta;
+    }
+    return target;
+  }, "focus Same", dx);
   await press("Home", "Home", 36, 2);
 }
 
