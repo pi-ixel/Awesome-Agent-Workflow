@@ -3,10 +3,14 @@ import { useEffect, useId, useRef, useState } from "react";
 import { useStore } from "zustand";
 import { useShallow } from "zustand/react/shallow";
 import { createStore } from "zustand/vanilla";
-import { ActionButton } from "../../../shared/ui/controls";
+import { ActionButton, ToggleSwitch } from "../../../shared/ui/controls";
 import { HintSurface } from "../../../shared/ui/controls/HintSurface.tsx";
 import { HardDriveIcon, TriangleAlertIcon, XIcon } from "../../../shared/ui/icons.tsx";
-import { settingsNumberInputClass } from "../../../shared/ui/SettingsPageParts.tsx";
+import {
+  SettingCard,
+  SettingRow,
+  settingsNumberInputClass,
+} from "../../../shared/ui/SettingsPageParts.tsx";
 import type { DiagnosticsReader } from "../types.ts";
 import type { StorageRow } from "../capture/storageRegistry.ts";
 import {
@@ -29,7 +33,8 @@ import {
 
 
 export function createStorageSettings(
-  reader: Pick<DiagnosticsReader, "storage" | "onStorageCleaned">,
+  reader: Pick<DiagnosticsReader, "storage" | "onStorageCleaned"> &
+    Partial<Pick<DiagnosticsReader, "isNative" | "status" | "setDebugLogging">>,
   openStorageSettings: () => void,
   pickStorageDirectory?: () => Promise<string | null>,
 ) {
@@ -158,6 +163,13 @@ export function createStorageSettings(
       <section className="flex min-w-0 flex-col gap-5" aria-label="存储明细">
         {desktopManagedStorage.available() && (
           <StorageLocationSetting pickDirectory={pickStorageDirectory} />
+        )}
+        {reader.isNative?.() && reader.status && reader.setDebugLogging && (
+          <DebugLoggingSetting
+            active={active}
+            readStatus={reader.status}
+            setDebugLogging={reader.setDebugLogging}
+          />
         )}
         {state.readError && (
           <p role="alert" className="text-ui-caption text-danger-ink">
@@ -421,6 +433,81 @@ function ThresholdInput({
       </div>
       {exceeded && <p className="text-xs text-warn-ink">已超过提醒阈值</p>}
     </div>
+  );
+}
+
+function DebugLoggingSetting({
+  active,
+  readStatus,
+  setDebugLogging,
+}: {
+  readonly active: boolean;
+  readonly readStatus: DiagnosticsReader["status"];
+  readonly setDebugLogging: NonNullable<DiagnosticsReader["setDebugLogging"]>;
+}) {
+  const [enabled, setEnabled] = useState(false);
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState("");
+  const switchId = useId();
+
+  useEffect(() => {
+    if (!active) return;
+    let cancelled = false;
+    void readStatus()
+      .then((status) => {
+        if (!cancelled) {
+          setEnabled(Boolean(status.debugLogging));
+          setError("");
+        }
+      })
+      .catch((cause) => {
+        if (!cancelled) setError(String(cause));
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [active, readStatus]);
+
+  async function toggle(next: boolean) {
+    if (busy) return;
+    setBusy(true);
+    setError("");
+    try {
+      const updated = await setDebugLogging(next);
+      setEnabled(updated);
+    } catch (cause) {
+      setError(String(cause));
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  return (
+    <SettingCard label="诊断日志">
+      <SettingRow
+        label="采集 Debug 日志"
+        htmlFor={switchId}
+        desc="默认仅记录 info 及以上级别日志。排查问题时可手动开启，开启后前后端同时记录 debug 级日志；重启应用后自动恢复关闭。"
+        footer={
+          error ? (
+            <p role="alert" className="text-ui-caption text-danger-ink">
+              {error}
+            </p>
+          ) : undefined
+        }
+      >
+        <ToggleSwitch
+          id={switchId}
+          label="采集 Debug 日志"
+          checked={enabled}
+          disabled={busy}
+          pending={busy}
+          onChange={(next) => {
+            void toggle(next);
+          }}
+        />
+      </SettingRow>
+    </SettingCard>
   );
 }
 import {

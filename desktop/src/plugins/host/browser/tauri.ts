@@ -223,6 +223,8 @@ export function createBrowserHost(
     setOcclusion: async (sessionId, tabId, overlays) => {
       await nativeInvoke("browser_set_occlusion", { sessionId, tabId, overlays });
     },
+    capturePreview: async (sessionId, tabId) =>
+      nativeInvoke<string>("browser_capture_preview", { sessionId, tabId }),
     onNativePointer: (receive) => listenBrowserEvent<{ sessionId: string; tabId: string }>(
       "aaw://browser-native-pointer", (event) => receive(event.payload),
     ),

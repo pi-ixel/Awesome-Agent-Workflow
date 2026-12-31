@@ -551,6 +551,23 @@ function BrowserPanelSession({
 
   const nativeTabId = activeTab?.tabId;
   const [nativeOccluded, setNativeOccluded] = useState(false);
+  const [occlusionFrame, setOcclusionFrame] = useState<{
+    readonly tabId: string;
+    readonly url: string | null;
+    readonly hidden: boolean;
+  } | null>(null);
+  const activeOcclusionFrame =
+    nativeOccluded &&
+    visible &&
+    nativeTabId &&
+    occlusionFrame?.tabId === nativeTabId
+      ? occlusionFrame
+      : null;
+  const canCapturePreview = typeof host.capturePreview === "function";
+  const shouldHideNativeForOcclusion =
+    nativeOccluded &&
+    (!canCapturePreview || Boolean(activeOcclusionFrame?.hidden));
+  const occlusionSnapshotUrl = activeOcclusionFrame?.url ?? null;
   useEffect(() => {
     // 被设置窗口等完全挡住时暂停原生定位，重新显示前先同步最终矩形。
     if (!nativeTabId || !visible || nativeOccluded) return;
@@ -718,6 +735,7 @@ function BrowserPanelSession({
         }
       }
       setNativeOccluded(occluded);
+      if (!occluded) setOcclusionFrame(null);
       const next = JSON.stringify(regions);
       if (host.setOcclusion && next !== lastRegions) {
         lastRegions = next;
@@ -770,6 +788,42 @@ function BrowserPanelSession({
   }, [host, nativeTabId, sessionId, visible]);
 
   useEffect(() => {
+    if (!nativeOccluded || !visible || !nativeTabId || !host.capturePreview) {
+      return;
+    }
+    let cancelled = false;
+    let timeoutId: number | null = null;
+    let frameId: number | null = null;
+    const timeout = new Promise<null>((resolve) => {
+      timeoutId = window.setTimeout(() => resolve(null), 300);
+    });
+    void Promise.race([
+      host.capturePreview(sessionId, nativeTabId).catch(() => null),
+      timeout,
+    ]).then((url) => {
+      if (timeoutId !== null) window.clearTimeout(timeoutId);
+      if (cancelled) return;
+      if (url) {
+        setOcclusionFrame({ tabId: nativeTabId, url, hidden: false });
+        // 等浏览器把截图帧提交到屏幕后再隐藏原生 WebView，避免切出瞬间闪白。
+        frameId = window.requestAnimationFrame(() => {
+          frameId = null;
+          if (!cancelled) {
+            setOcclusionFrame({ tabId: nativeTabId, url, hidden: true });
+          }
+        });
+        return;
+      }
+      setOcclusionFrame({ tabId: nativeTabId, url: null, hidden: true });
+    });
+    return () => {
+      cancelled = true;
+      if (timeoutId !== null) window.clearTimeout(timeoutId);
+      if (frameId !== null) window.cancelAnimationFrame(frameId);
+    };
+  }, [host, nativeOccluded, nativeTabId, sessionId, visible]);
+
+  useEffect(() => {
     if (!nativeTabId) return;
     const tabId = nativeTabId;
     const isGone = (cause: unknown) => {
@@ -777,11 +831,11 @@ function BrowserPanelSession({
       return message === "TAB_NOT_FOUND" || message === "SESSION_NOT_FOUND";
     };
     void host
-      .setVisible(sessionId, tabId, visible && !nativeOccluded)
+      .setVisible(sessionId, tabId, visible && !shouldHideNativeForOcclusion)
       .catch((cause) => {
         if (!isGone(cause)) setError(String(cause));
       });
-  }, [host, nativeOccluded, nativeTabId, sessionId, visible]);
+  }, [host, nativeTabId, sessionId, shouldHideNativeForOcclusion, visible]);
 
   useEffect(() => {
     if (!nativeTabId) return;
@@ -1222,24 +1276,19 @@ function BrowserPanelSession({
         {activeTab && activeTab.lifecycle !== "crashed" && nativeOccluded && (
           <div
             data-browser-occluded="true"
-            className="flex h-full flex-col items-center justify-center gap-2 bg-surface px-6 text-center text-ui-sm text-ink-mute"
+            data-browser-occluded-snapshot={
+              occlusionSnapshotUrl ? "true" : undefined
+            }
+            className="absolute inset-0 overflow-hidden bg-base"
           >
-            {activeTab.favicon?.startsWith("data:image/png;base64,") ? (
+            {occlusionSnapshotUrl && (
               <img
-                src={activeTab.favicon}
+                src={occlusionSnapshotUrl}
                 alt=""
-                className="ui-icon-24 shrink-0 object-contain opacity-80"
                 draggable={false}
+                className="pointer-events-none h-full w-full select-none object-fill"
               />
-            ) : (
-              <GlobeIcon aria-hidden="true" className="ui-icon-24 opacity-60" />
             )}
-            <span className="max-w-md truncate font-medium text-ink-soft">
-              {browserTabLabel(activeTab.title, activeTab.committedUrl)}
-            </span>
-            <span className="text-ui-caption text-ink-mute">
-              弹窗覆盖时已暂停显示页面，关闭弹窗后自动恢复
-            </span>
           </div>
         )}
         {!activeTab && (

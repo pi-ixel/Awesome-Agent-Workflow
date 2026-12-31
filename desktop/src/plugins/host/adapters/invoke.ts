@@ -12,7 +12,7 @@ const SLOW_IPC_MS = 1000;
  * 避免淹没「公共日志」与诊断队列；非零退出码、异常或慢调用（>= 1000ms）仍记录告警/错误。
  */
 const QUIET_COMMANDS =
-  /^(acp_stdin_write|pty_write|pty_resize|update_status|set_taskbar_unread|panel_window|panel_stat|panel_watch|panel_unwatch|panel_directory|panel_preview|panel_file_search_|panel_git_(status|branches|commits_since|diff|history|graph|inspect)|path_exists|list_dir_names|read_text_file|supervisor_(docs_|ledger_|home)|session_(record_read|search|tool_calls|quote_find|index_build|recovery_update|snapshot_|metadata_|runtime_)|browser_(set_|clear_viewport|restore_read|restore_save|restore_owners)|tools_panel_layout|agent_tools_(bind|unbind|reply)|turn_changes|codeagent_sdk_(request|subscribe|unsubscribe)|task_trigger_(view|pending|check|status)|deskpilot_(status|takeover_active|list_allowed_apps)|usage_statistics_|storage_)/;
+  /^(acp_stdin_write|pty_write|pty_resize|update_status|set_taskbar_unread|panel_window|panel_stat|panel_watch|panel_unwatch|panel_directory|panel_preview|panel_file_search_|panel_git_(status|branches|commits_since|diff|history|graph|inspect)|path_exists|list_dir_names|read_text_file|supervisor_(docs_|ledger_|home)|session_(record_read|search|tool_calls|quote_find|index_build|recovery_update|snapshot_|metadata_|runtime_)|browser_(set_|capture_preview|clear_viewport|restore_read|restore_save|restore_owners)|tools_panel_layout|agent_tools_(bind|unbind|reply)|turn_changes|codeagent_sdk_(request|subscribe|unsubscribe)|task_trigger_(view|pending|check|status)|deskpilot_(status|takeover_active|list_allowed_apps)|usage_statistics_|storage_)/;
 
 export function isQuietHostCommand(command: string): boolean {
   return QUIET_COMMANDS.test(command);

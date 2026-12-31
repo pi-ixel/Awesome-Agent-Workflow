@@ -420,3 +420,46 @@ it("默认隐藏 ACP 原文，勾选「显示 ACP 原文」后恢复查询", asy
     }),
   );
 });
+
+it("通过「采集 Debug 日志」开关显式切换 debug 日志采集状态", async () => {
+  let debugLogging = false;
+  vi.mocked(invoke).mockImplementation(async (command, args) => {
+    await Promise.resolve();
+    if (command === "diagnostics_status") {
+      return {
+        now: 1000,
+        droppedBatches: 0,
+        error: null,
+        observing: true,
+        debugLogging,
+        latestId: 100,
+      };
+    }
+    if (command === "diagnostics_set_debug") {
+      debugLogging = Boolean((args as { enabled?: boolean } | undefined)?.enabled);
+      return debugLogging;
+    }
+    if (command === "diagnostics_query") return [row];
+    if (command === "diagnostics_snapshot") return null;
+    return undefined;
+  });
+  render(<DiagnosticsWindow reader={reader} />);
+  const toggle = await screen.findByRole("checkbox", {
+    name: "采集 Debug 日志",
+  });
+  expect(toggle).not.toBeChecked();
+  fireEvent.click(toggle);
+  await waitFor(() =>
+    expect(invoke).toHaveBeenCalledWith("diagnostics_set_debug", {
+      enabled: true,
+    }),
+  );
+  await waitFor(() => expect(toggle).toBeChecked());
+  fireEvent.click(toggle);
+  await waitFor(() =>
+    expect(invoke).toHaveBeenCalledWith("diagnostics_set_debug", {
+      enabled: false,
+    }),
+  );
+  await waitFor(() => expect(toggle).not.toBeChecked());
+});

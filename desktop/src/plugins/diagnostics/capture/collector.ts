@@ -12,7 +12,7 @@ import { createDeliveryLane, deliveryTimeoutMs } from "./delivery.ts";
 import { publishCaptureHealth } from "./captureHealth.ts";
 import { createAcpRawCoalescer, type AcpRawRecord } from "./acpRawCoalescer.ts";
 
-/** 主窗口独占采集，原文与脱敏日志分别排队。默认 info 级，诊断窗口打开或显式切换时临时放开 debug。 */
+/** 主窗口独占采集，原文与脱敏日志分别排队。默认 info 级，仅在显式开启 Debug 日志开关时放开 debug。 */
 export function startDiagnosticsCollector(
   host: DiagnosticsHost,
   sink: LogSink,
@@ -20,10 +20,9 @@ export function startDiagnosticsCollector(
 ) {
   const previousLevel = sink.level;
   let baselineLevel: LogLevel = previousLevel === "debug" ? "info" : previousLevel;
-  let explicitDebug = false;
-  let observing = false;
+  let debugLogging = false;
   const syncLevel = () => {
-    const next: LogLevel = observing || explicitDebug ? "debug" : baselineLevel;
+    const next: LogLevel = debugLogging ? "debug" : baselineLevel;
     if (sink.level !== next) {
       sink.setLevel(next);
     }
@@ -135,7 +134,7 @@ export function startDiagnosticsCollector(
     try {
       const status = await pollRequest<DiagnosticsStatus>("diagnostics_status");
       if (!stopped && status !== undefined) {
-        observing = Boolean(status.observing);
+        debugLogging = Boolean(status.debugLogging);
         syncLevel();
       }
       if (!stopped && probeConnection) {
@@ -186,17 +185,17 @@ export function startDiagnosticsCollector(
   let stopping: Promise<void> | undefined;
   return {
     recordRaw,
-    setObserving(next: boolean) {
+    setDebugLogging(enabled: boolean) {
       if (stopped) return;
-      observing = next;
+      debugLogging = enabled;
       syncLevel();
     },
     setExplicitLevel(level: LogLevel) {
       if (stopped) return;
       if (level === "debug") {
-        explicitDebug = true;
+        debugLogging = true;
       } else {
-        explicitDebug = false;
+        debugLogging = false;
         baselineLevel = level;
       }
       syncLevel();
