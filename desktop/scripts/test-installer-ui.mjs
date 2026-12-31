@@ -49,10 +49,20 @@ window.__TAURI_INTERNALS__ = {
 };
 const settle = () => new Promise((resolve) => setTimeout(resolve, 20));
 const click = (selector) => window.document.querySelector(selector).click();
+const setPath = (value) => {
+  const input = window.document.querySelector("#path");
+  input.value = value;
+  input.dispatchEvent(new window.Event("input", { bubbles: true }));
+};
 try {
   window.eval(script);
   await settle();
-  click("#path");
+  assert.equal(
+    window.document.querySelector("#path").tagName,
+    "INPUT",
+    "destination field supports manual editing",
+  );
+  click("#browse");
   await settle();
   assert.equal(
     window.document.querySelector("#path").value,
@@ -60,13 +70,19 @@ try {
     "cancel preserves destination",
   );
   selection = new Error("不能直接安装到磁盘根目录");
-  click("#path");
+  click("#browse");
   await settle();
   assert.equal(window.document.querySelector("#path").value, state.destination);
-  assert.equal(window.document.querySelector("#path").disabled, false);
+  assert.equal(window.document.querySelector("#browse").disabled, false);
   assert.match(window.document.querySelector("#error").textContent, /磁盘根目录/);
+  setPath("D:\\Custom\\NewFolder\\AAW Desktop");
+  assert.equal(
+    window.document.querySelector("#error").textContent,
+    "",
+    "manual typing clears previous error",
+  );
   selection = "D:\\My workspace\\AAW";
-  click("#path");
+  click("#browse");
   await settle();
   assert.equal(window.document.querySelector("#path").value, selection);
   assert.equal(window.document.querySelector("#error").textContent, "");
@@ -107,14 +123,18 @@ try {
   await settle();
   assert.equal(window.document.querySelector("#path").value, selection);
   assert.equal(window.document.querySelector("#shortcut").checked, false);
-  selection = "D:\\Other workspace\\AAW";
-  click("#path");
-  await settle();
-  click('[data-action="begin"]');
+  const manualTarget = "D:\\Typed Workspace\\Sub\\AAW";
+  setPath(manualTarget);
+  window.document
+    .querySelector("#path")
+    .dispatchEvent(
+      new window.KeyboardEvent("keydown", { key: "Enter", bubbles: true }),
+    );
   await settle();
   assert.equal(
     calls.filter((c) => c.command === "installer_begin").at(-1).args.destination,
-    selection,
+    manualTarget,
+    "pressing Enter submits manually typed destination",
   );
   click("#minimize");
   await settle();
@@ -124,7 +144,7 @@ try {
   assert.ok(window.document.querySelector('[data-action="retry"]'));
   assert.equal(window.document.querySelector('[data-action="options"]'), null);
   console.log(
-    "PASS: directory cancel and validation recovery, changing the destination after failure, retry preferences, close guard, failure escaping, minimize",
+    "PASS: manual path input, Enter submit, directory cancel and validation recovery, changing the destination after failure, retry preferences, close guard, failure escaping, minimize",
   );
 } finally {
   window.close();

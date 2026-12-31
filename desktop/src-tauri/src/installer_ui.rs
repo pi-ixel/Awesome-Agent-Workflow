@@ -58,14 +58,51 @@ fn argument(name: &str) -> Option<String> {
     None
 }
 fn valid_destination(value: &str) -> Result<PathBuf, String> {
-    if value.trim().is_empty() || value.chars().any(|c| c.is_control() || c == '"') {
+    let trimmed = value.trim();
+    if trimmed.is_empty() || trimmed.chars().any(|c| c.is_control() || c == '"') {
         return Err("请选择有效的安装位置".into());
     }
-    let path = PathBuf::from(value);
-    if !path.is_absolute() || path.parent().is_none() {
+    let raw = crate::storage_location::strip_verbatim_prefix(std::path::Path::new(trimmed));
+    if !raw.is_absolute() || raw.parent().is_none() {
         return Err("请选择完整的安装目录，不能直接安装到磁盘根目录".into());
     }
-    Ok(path)
+    let mut normalized = PathBuf::new();
+    let mut has_normal = false;
+    for component in raw.components() {
+        match component {
+            std::path::Component::ParentDir => {
+                return Err("安装路径不能包含上级目录（..）".into());
+            }
+            std::path::Component::CurDir => continue,
+            std::path::Component::Normal(segment) => {
+                let text = segment.to_string_lossy();
+                if text
+                    .chars()
+                    .any(|c| matches!(c, '<' | '>' | ':' | '"' | '|' | '?' | '*'))
+                    || text.ends_with(['.', ' '])
+                {
+                    return Err("安装路径包含无效字符，请检查后重试".into());
+                }
+                has_normal = true;
+                normalized.push(segment);
+            }
+            other => normalized.push(other.as_os_str()),
+        }
+    }
+    if !has_normal || normalized.parent().is_none() {
+        return Err("请选择完整的安装目录，不能直接安装到磁盘根目录".into());
+    }
+    Ok(normalized)
+}
+
+fn validate_destination_filesystem(path: &std::path::Path) -> Result<(), String> {
+    let Some(existing) = path.ancestors().find(|candidate| candidate.exists()) else {
+        return Err("找不到目标磁盘或根路径，请检查安装位置".into());
+    };
+    if !existing.is_dir() {
+        return Err("安装路径与已有文件冲突，请更换安装目录".into());
+    }
+    Ok(())
 }
 fn log_line(path: &std::path::Path, message: &str) {
     use std::io::Write;
@@ -93,6 +130,7 @@ fn installer_begin(
     shortcut: bool,
 ) -> Result<(), String> {
     let destination = valid_destination(&destination)?;
+    validate_destination_filesystem(&destination)?;
     let status = state.status.clone();
     let mut snapshot = status.lock().unwrap();
     if snapshot.busy {
@@ -262,7 +300,7 @@ async fn installer_pick_directory(
         }
     }
     tauri::async_runtime::spawn_blocking(move || {
-        let current = PathBuf::from(current);
+        let current = PathBuf::from(current.trim());
         let mut picker = app
             .dialog()
             .file()
@@ -278,9 +316,8 @@ async fn installer_pick_directory(
             .blocking_pick_folder()
             .map(|path| {
                 let path = path.into_path().map_err(|e| e.to_string())?;
-                let destination = path.to_string_lossy().into_owned();
-                valid_destination(&destination)?;
-                Ok(destination)
+                let destination = valid_destination(&path.to_string_lossy())?;
+                Ok(destination.to_string_lossy().into_owned())
             })
             .transpose()
     })
@@ -486,13 +523,43 @@ mod tests {
 
     #[test]
     fn rejects_destination_argument_injection() {
-        for invalid in ["", "relative", "C:\\Apps\" /S", "C:\\Apps\n/UPDATE"] {
-            assert!(valid_destination(invalid).is_err());
+        for invalid in [
+            "",
+            "   ",
+            "relative",
+            "C:\\Apps\" /S",
+            "C:\\Apps\n/UPDATE",
+            "C:\\Apps\\..\\Evil",
+            "C:\\Apps\\bad<name>",
+            "C:\\Apps\\bad|name",
+            "C:\\Apps\\bad*name",
+            "C:\\Apps\\trailing.",
+        ] {
+            assert!(valid_destination(invalid).is_err(), "should reject {invalid:?}");
         }
         #[cfg(windows)]
         {
-            assert!(valid_destination("C:\\Program Files\\AAW Desktop").is_ok());
+            assert_eq!(
+                valid_destination("  C:\\Program Files\\AAW Desktop\\  ").unwrap(),
+                PathBuf::from(r"C:\Program Files\AAW Desktop")
+            );
+            assert_eq!(
+                valid_destination(r"\\?\D:\Custom\NewSub\AAW Desktop").unwrap(),
+                PathBuf::from(r"D:\Custom\NewSub\AAW Desktop")
+            );
             assert!(valid_destination("C:\\").is_err());
         }
+    }
+
+    #[test]
+    fn filesystem_validation_allows_nested_missing_dirs_and_rejects_file_conflicts() {
+        let dir = tempfile::tempdir().unwrap();
+        let nested = dir.path().join("new-parent").join("nested").join("AAW Desktop");
+        assert!(validate_destination_filesystem(&nested).is_ok());
+
+        let file = dir.path().join("occupied.txt");
+        std::fs::write(&file, b"busy").unwrap();
+        assert!(validate_destination_filesystem(&file).is_err());
+        assert!(validate_destination_filesystem(&file.join("AAW Desktop")).is_err());
     }
 }

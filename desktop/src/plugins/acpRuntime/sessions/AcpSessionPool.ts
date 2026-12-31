@@ -13,6 +13,7 @@ export class AcpSessionPool {
   private readonly leases = new WeakMap<AcpSessionPort, AcpChannelLease>();
   private readonly promoted = new WeakSet<AcpSessionPort>();
   private readonly invalidators = new WeakMap<AcpSessionPort, () => void>();
+  private readonly disposers = new WeakMap<AcpSessionPort, () => Promise<void>>();
 
   constructor(
     readonly connections: AcpConnectionPoolPort,
@@ -83,6 +84,7 @@ export class AcpSessionPool {
   ) {
     this.leases.set(session, channel);
     this.invalidators.set(session, () => session.invalidateConnection());
+    this.disposers.set(session, () => session.disposeSessionResources());
     const revision = options.processConfigRevision;
     const acquire = this.connections.acquireChannel?.bind(this.connections);
     if (revision && acquire) {
@@ -161,6 +163,7 @@ export class AcpSessionPool {
     await lease?.release(() => Promise.resolve());
     this.leases.delete(session);
     this.invalidators.delete(session);
+    this.disposers.delete(session);
   }
 
   promote(session: AcpSessionPort): void {
@@ -177,12 +180,25 @@ export class AcpSessionPool {
       this.invalidators.get(session)?.();
       this.leases.delete(session);
       this.invalidators.delete(session);
+      this.disposers.delete(session);
     }
   }
 
   async recover(session: AcpSessionPort): Promise<void> {
-    await this.leases.get(session)?.recover();
-    this.leases.delete(session);
-    this.invalidators.delete(session);
+    try {
+      await this.leases.get(session)?.recover();
+    } finally {
+      this.invalidators.get(session)?.();
+      try {
+        await this.disposers.get(session)?.();
+      } catch (error) {
+        this.logger?.warn("重连释放旧会话附属资源失败", {
+          reason: String(error),
+        });
+      }
+      this.leases.delete(session);
+      this.invalidators.delete(session);
+      this.disposers.delete(session);
+    }
   }
 }

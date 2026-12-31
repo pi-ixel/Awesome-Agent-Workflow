@@ -1231,7 +1231,14 @@ FunctionEnd
 Section Install
   StrCpy $AawStage "files"
   Call AawReportStage
-  SetOutPath $INSTDIR
+  ; 自动递归创建手动输入的不存在安装目录，失败时走统一错误上报。
+  StrCpy $AawStage "file-error:mkdir:-:$INSTDIR"
+  ClearErrors
+  CreateDirectory "$INSTDIR"
+  IfErrors aawFileBlocked
+  SetOutPath "$INSTDIR"
+  IfErrors aawFileBlocked
+  StrCpy $AawStage "files"
 
   !ifmacrodef NSIS_HOOK_PREINSTALL
     !insertmacro NSIS_HOOK_PREINSTALL

@@ -45,3 +45,20 @@ it("#1085 非模态浮层在普通分栏模式同样走区域裁剪，模态遮�
   );
   expect(panel).toContain('data-browser-occluded="true"');
 });
+
+it("#1089 重连须同步释放旧会话浏览器端点，吊销旧端点不得误伤已绑定的新会话", () => {
+  const pool = read("src/plugins/acpRuntime/sessions/AcpSessionPool.ts");
+  expect(pool).toMatch(
+    /async\s+recover\([\s\S]*?await\s+this\.disposers\.get\(session\)\?\.\(\)/,
+  );
+
+  const connections = read("src/plugins/acpRuntime/sessions/connections.ts");
+  expect(connections).toMatch(
+    /async\s+recover\([\s\S]*?this\.sessions\.delete\(session\)/,
+  );
+
+  const mcp = read("src-tauri/src/browser/mcp.rs");
+  expect(mcp).toMatch(
+    /pub fn browser_mcp_revoke[\s\S]*?if !still_active_for_session[\s\S]*?invalidate_session/,
+  );
+});
