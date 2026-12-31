@@ -415,6 +415,7 @@ export interface HostNotifications {
 }
 
 export interface HostStorage {
+  configurationKeys?(): readonly string[];
   readonly managed?: HostManagedStorage;
   getItem(key: string): string | null;
   setItem(key: string, value: string): void;

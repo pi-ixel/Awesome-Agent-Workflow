@@ -11,6 +11,8 @@ import { desktopSettingsKey } from "../configuration/service.ts";
 import type { ProjectOperations } from "./lifecycle/project.ts";
 import { DesktopProject } from "./lifecycle/project.ts";
 import { createProjectOperations } from "./sessions/operations.ts";
+import { projectConversationPageId } from "./workspace/pageIds.ts";
+import { draftBrowserSession } from "../../shared/browser/panelSession.ts";
 import { attachSessionNotifications } from "./sessions/sessionNotifications.ts";
 import { createElicitationQueue } from "./interactions/elicitationStore.ts";
 import { createProjectSessionIndexes } from "./sessions/sessionIndexes.ts";
@@ -20,7 +22,12 @@ import { createMessageImageHistory } from "./conversation/messageImageHistory.ts
 import { createProjectComposer } from "./composer/service.ts";
 import { createWorkspaceStore } from "./workspace/workspaceStore.ts";
 import { createInlineInspection } from "./workspace/inlineEligibility.ts";
-import { parseRemoteProjectPath, projectFolderPath } from "../../shared/panelPaths.ts";
+import {
+  parseRemoteProjectPath,
+  pathKey,
+  projectFolderPath,
+} from "../../shared/panelPaths.ts";
+import { sessionAgentId } from "./sessions/sessionDeletion.ts";
 import { projectPreferenceFields } from "./config.ts";
 import { createProjectPreferences } from "./configuration/preferences.ts";
 import { initializeUsage, usageStorageCategory } from "./usage/service.ts";
@@ -137,6 +144,20 @@ export async function apply(
       getApprovalMode: () => preferences.getState().approvalMode,
       interactionPreferences: preferences,
       navigation: {
+        promoteDraft: (path, agent, id) => {
+          const panels = getLayout()?.panels.getState();
+          if (!panels) return;
+          const draft = panels.closingSession(path, { agent, session: null });
+          if (draft.tabs.some((tab) => tab.kind === "browser"))
+            void ctx.host.browser
+              .adoptSession?.(draftBrowserSession(path, agent), id)
+              .catch((error: unknown) => {
+                loggerFactory("project").warn("无法接管草稿中的网页", {
+                  reason: String(error),
+                });
+              });
+          panels.promoteDraft(path, agent, id);
+        },
         getState: () =>
           getLayout()?.navigation.getState() ?? {
             viewId: null,
@@ -163,6 +184,96 @@ export async function apply(
     ctx.host.exitGate.isExiting,
   );
   ctx.provide(name, project.service);
+  ctx.effect(() => {
+    const layout = getLayout();
+    if (!layout) return () => {};
+    const applyArchive = (key: string, archived: boolean, initial = false) => {
+      const [path, session, owner] = key.split("\u0000");
+      if (!path || !session) return;
+      let agent = agents.selectedId;
+      if (owner) {
+        try {
+          agent = decodeURIComponent(owner);
+        } catch {
+          return;
+        }
+      }
+      layout.panels.getState().setArchived(path, { agent, session }, archived);
+      if (archived && !initial && ctx.host.browser.isAvailable()) {
+        void ctx.host.browser
+          .forgetRestore({ workspaceId: path, sessionId: session })
+          .catch((error: unknown) => {
+            loggerFactory("project").warn("无法清理会话的浏览器恢复记录", {
+              reason: String(error),
+            });
+          });
+      }
+    };
+    for (const key of indexes.archive.getState().archivedSessions)
+      applyArchive(key, true, true);
+    const offArchive = indexes.archive.subscribe((current, old) => {
+      if (current.archivedSessions === old.archivedSessions) return;
+      for (const key of current.archivedSessions)
+        if (!old.archivedSessions.has(key)) applyArchive(key, true);
+      for (const key of old.archivedSessions)
+        if (!current.archivedSessions.has(key)) applyArchive(key, false);
+    });
+    let previousPath: string | null = null;
+    const sync = () => {
+      const { contextPath: path, viewId } = layout.navigation.getState();
+      if (previousPath && previousPath !== path)
+        layout.panels.getState().selectScope(previousPath);
+      previousPath = path;
+      if (!path) return;
+      const panels = layout.panels.getState();
+      if (viewId !== projectConversationPageId) return panels.selectScope(path);
+      const owner = operations.foregroundSessionSource?.(path);
+      if (owner)
+        return panels.selectScope(path, {
+          agent: owner.agentId,
+          session: owner.sessionId,
+        });
+      // 历史正文可先于运行时就绪。只在项目和前台会话已对齐后接管。
+      const state = foreground.view.session.getState();
+      if (
+        !state.openingSessionId &&
+        !state.isDraftPreparing &&
+        state.activeSessionId &&
+        state.agentKey &&
+        pathKey(workspace.store.getState().activePath ?? "") === pathKey(path)
+      )
+        panels.selectScope(path, {
+          agent: sessionAgentId(state.agentKey) ?? state.agentKey,
+          session: state.activeSessionId,
+        });
+    };
+    const offNavigation = layout.navigation.subscribe(sync);
+    const offSession = foreground.view.session.subscribe((state, previous) => {
+      if (state.isDraftPreparing && !previous.isDraftPreparing) {
+        const { contextPath, viewId } = layout.navigation.getState();
+        if (contextPath && viewId === projectConversationPageId)
+          layout.panels
+            .getState()
+            .selectScope(contextPath, {
+              agent: agents.selectedId,
+              session: null,
+            });
+        return;
+      }
+      if (
+        state.activeSessionId !== previous.activeSessionId ||
+        state.openingSessionId !== previous.openingSessionId ||
+        state.agentKey !== previous.agentKey
+      )
+        sync();
+    });
+    sync();
+    return () => {
+      offNavigation();
+      offSession();
+      offArchive();
+    };
+  }, "project:session-panel");
   const protectStorage = createProjectStorageProtection(
     () => operations.runtimeDebugSnapshot(),
     () => workspace.store.getState().activePath,

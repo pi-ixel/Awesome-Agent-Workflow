@@ -1,8 +1,9 @@
 import type { Context } from "cordis";
-import { useCallback, useEffect, useRef } from "react";
+import { useCallback, useEffect } from "react";
 import { createStore, useStore } from "zustand";
 import { DatabaseIcon, GlobeIcon } from "../../../shared/ui/icons.tsx";
-import { isRemoteProjectPath } from "../../../shared/panelPaths.ts";
+import { isRemoteProjectPath, pathKey } from "../../../shared/panelPaths.ts";
+import { draftBrowserSession } from "../../../shared/browser/panelSession.ts";
 import { BrowserPanel, type BrowserOpenTarget } from "./BrowserPanel.tsx";
 import {
   BrowserAgentControlSettings,
@@ -37,17 +38,20 @@ export function apply(ctx: Context): void {
     sessionId: string | undefined,
   ) => JSON.stringify([workspaceId, sessionId]);
 
+  function browserSession(project: string) {
+    const panels = ctx.workbench.panels.getState();
+    const scope = panels.scopes[pathKey(project)];
+    if (!scope) return `manual:${project}`;
+    if (scope.archived) return "archived:" + scope.key;
+    return scope.session ?? draftBrowserSession(project, scope.agent);
+  }
   function useSettingsScope() {
     const workspaceId =
       useStore(ctx.workbench.navigation, (state) => state.contextPath) ??
       undefined;
-    const activeSessionId = useStore(
-      ctx.project.conversation.foreground.session,
-      (state) => state.activeSessionId,
+    const sessionId = useStore(ctx.workbench.panels, () =>
+      workspaceId ? browserSession(workspaceId) : undefined,
     );
-    const sessionId = workspaceId
-      ? (activeSessionId ?? `manual:${workspaceId}`)
-      : undefined;
     const key = scopeKey(workspaceId, sessionId);
     const browser = useStore(sessions, (state) => state.get(key));
     return {
@@ -87,9 +91,7 @@ export function apply(ctx: Context): void {
               kind: target.kind === "url" ? "url" : "html",
               path: target.path,
             },
-            sessionId:
-              ctx.project.conversation.foreground.session.getState()
-                .activeSessionId ?? `manual:${project}`,
+            sessionId: browserSession(project),
           };
           return { id: "browser", kind: "browser", data: { requestId: id } };
         },
@@ -190,18 +192,22 @@ export function apply(ctx: Context): void {
                 ? state.runtime.mcpFailures
                 : undefined,
           );
-          const manualSessionId = `manual:${project}`;
-          const sessionId = activeSessionId ?? manualSessionId;
-          const prevSessionIdRef = useRef<string | null>(null);
+          const sessionId = useStore(ctx.workbench.panels, () =>
+            browserSession(project),
+          );
+          const temporary = useStore(
+            ctx.workbench.panels,
+            (state) => state.scopes[pathKey(project)]?.archived,
+          );
           useEffect(() => {
-            const prev = prevSessionIdRef.current;
-            prevSessionIdRef.current = sessionId;
-            if (prev === manualSessionId && sessionId !== manualSessionId) {
+            if (!temporary) return;
+            return () => {
+              void ctx.host.browser.closeSession(sessionId).catch(() => {});
               void ctx.host.browser
-                .adoptSession?.(manualSessionId, sessionId)
+                .forgetRestore({ workspaceId: project, sessionId })
                 .catch(() => {});
-            }
-          }, [manualSessionId, sessionId]);
+            };
+          }, [temporary, project, sessionId]);
           const publishSettingsSession = useCallback(
             (state: BrowserSettingsSession | null) => {
               sessions.setState((current) => {
@@ -217,7 +223,7 @@ export function apply(ctx: Context): void {
           );
           return (
             <div className="flex h-full min-h-0 flex-col">
-              {activeSessionId && agentKey && (
+              {activeSessionId && activeSessionId === sessionId && agentKey && (
                 <BrowserToolRecovery
                   host={ctx.host.browser}
                   project={ctx.project}
@@ -260,17 +266,12 @@ export function apply(ctx: Context): void {
         const current = ctx.workbench.navigation.getState();
         const project = current.contextPath;
         if (!project) return;
-        const activeSession =
-          ctx.project.conversation.foreground.session.getState()
-            .activeSessionId;
-        if (sessionId !== activeSession && sessionId !== `manual:${project}`)
-          return;
+        if (sessionId !== browserSession(project)) return;
+        const panels = ctx.workbench.panels.getState();
         if (visible) {
-          ctx.workbench.panels
-            .getState()
-            .openTab(project, { id: "browser", kind: "browser" });
-        } else {
-          ctx.workbench.panels.getState().collapse(project);
+          panels.openTab(project, { id: "browser", kind: "browser" });
+        } else if (panels.projects[pathKey(project)]?.active === "browser") {
+          panels.collapse(project);
         }
       })
       .then((release) => {
@@ -321,14 +322,7 @@ export function apply(ctx: Context): void {
         if (!active) return;
         const project = ctx.workbench.navigation.getState().contextPath;
         if (!project) return;
-        const activeSessionId =
-          ctx.project.conversation.foreground.session.getState()
-            .activeSessionId;
-        if (
-          element.sessionId !== activeSessionId &&
-          element.sessionId !== `manual:${project}`
-        )
-          return;
+        if (element.sessionId !== browserSession(project)) return;
         ctx.project.drafts.composer.prefill(
           encodeBrowserElementMessage("", [element]),
         );

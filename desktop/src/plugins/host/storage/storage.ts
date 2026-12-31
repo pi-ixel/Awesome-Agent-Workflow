@@ -272,6 +272,7 @@ async function setConfigurationItems(changes: Readonly<Record<string, string>>):
 }
 
 export const webviewStorage: HostStorage = {
+  configurationKeys: () => configuration.keys(),
   managed: desktopManagedStorage,
   getItem(key) {
     const records = nativeRecords(key);

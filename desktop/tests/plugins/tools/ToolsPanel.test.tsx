@@ -1,4 +1,5 @@
 import { it, expect, vi } from "vitest";
+import { panelSession } from "../../helpers/panelLocation.tsx";
 import {
   render,
   screen,
@@ -69,11 +70,18 @@ it("keeps unsaved settings until leaving the tool is explicitly confirmed", () =
     saveSettings: vi.fn(),
   } satisfies ToolsService;
   const host = { isNative: () => true } as unknown as HostService;
-  render(
-    <ToolsPanel service={service} host={host} workshop={fakeWorkshop()} />,
-  );
+  const wrapper = panelSession();
+  const open = () =>
+    render(
+      <ToolsPanel service={service} host={host} workshop={fakeWorkshop()} />,
+      { wrapper },
+    );
+  const view = open();
   openCardMenu();
   fireEvent.click(screen.getByRole("menuitem", { name: "管理" }));
+  view.unmount();
+  open();
+  expect(service.open).not.toHaveBeenCalled();
   fireEvent.change(screen.getByLabelText(/缩进空格数/), {
     target: { value: "4" },
   });

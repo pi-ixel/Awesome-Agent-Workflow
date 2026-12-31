@@ -546,7 +546,9 @@ describe("新标签页起始页", () => {
     });
     act(releaseWorkflow);
     expect(screen.queryByLabelText("AAW 面板")).not.toBeInTheDocument();
-    expect(screen.getByRole("heading", { name: "新标签页" })).toBeInTheDocument();
+    expect(screen.getByText(/工具暂时不可用/)).toBeVisible();
+    expect(screen.queryByRole("heading", { name: "新标签页" })).toBeNull();
+    expect(screen.getByRole("button", { name: "重试" })).toBeEnabled();
     expect(item("aaw")).toBeNull();
     expect(within(overview).getByText("没有找到标签页。")).toBeInTheDocument();
     act(() => {

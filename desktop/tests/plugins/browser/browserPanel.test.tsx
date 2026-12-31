@@ -122,6 +122,51 @@ function spaceWithTab(): BrowserSpace {
 }
 
 describe("浏览器标签恢复存储", () => {
+  it("切回会话时保留尚未加载的网页，复用当前页且不重复打开", async () => {
+    const fake = host();
+    const live = spaceWithTab();
+    const urls = [
+      "https://first.test/",
+      "https://second.test/",
+      "https://third.test/",
+    ];
+    const current = { ...live.tabs[0]!, committedUrl: urls[1]! };
+    fake.createSpace = vi.fn().mockResolvedValue({
+      ...live,
+      activeTabId: current.tabId,
+      tabs: [current],
+    });
+    fake.readRestore = vi.fn().mockResolvedValue({
+      epoch: "",
+      revision: "saved",
+      urls,
+      activeIndex: 1,
+    });
+    const createTab = vi.fn<BrowserHost["createTab"]>();
+    fake.createTab = createTab;
+    render(
+      <BrowserPanel
+        host={fake}
+        workspaceId="workspace"
+        sessionId="session-a"
+        visible
+      />,
+    );
+    const first = await screen.findByRole("button", { name: "first.test" });
+    const selected = screen.getByRole("button", { current: "page" });
+    const third = screen.getByRole("button", { name: "third.test" });
+    expect(selected).toHaveAccessibleName("second.test");
+    expect(
+      first.compareDocumentPosition(selected) &
+        Node.DOCUMENT_POSITION_FOLLOWING,
+    ).toBeTruthy();
+    expect(
+      selected.compareDocumentPosition(third) &
+        Node.DOCUMENT_POSITION_FOLLOWING,
+    ).toBeTruthy();
+    expect(createTab).not.toHaveBeenCalled();
+  });
+
   it("WebView 配额已满且恢复存储不可用时，浏览器仍可操作", async () => {
     const write = vi.spyOn(Storage.prototype, "setItem").mockImplementation(() => {
       throw new DOMException("QuotaExceededError", "QuotaExceededError");

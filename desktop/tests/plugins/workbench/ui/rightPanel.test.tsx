@@ -2,6 +2,7 @@ import { getByHint } from "../../../helpers/hintQueries.ts";
 import { documentTab } from "../../../../src/plugins/documents/ui/documentTabs.tsx";
 import type { FilePreview } from "../../../../src/plugins/host/types.ts";
 import {
+  bindTestLayout,
   useRightPanelStore,
   useWorkbenchUiStore,
 } from "../../../helpers/layout.ts";
@@ -22,6 +23,7 @@ import { usePanelWatch } from "../../../../src/plugins/documents/ui/usePanelWatc
 import { BrowserPanel } from "../../../../src/plugins/browser/ui/BrowserPanel.tsx";
 import { createTestBrowserHost } from "../../../helpers/browserHost.ts";
 import type { BrowserSpace } from "../../../../src/contracts/browser/types.ts";
+import { usePanelLocation } from "../../../../src/shared/ui/panelLocation.ts";
 
 let fixture: ReturnType<typeof createGitWorkbench>;
 function render(
@@ -50,6 +52,184 @@ beforeEach(() => {
 });
 
 describe("项目右栏", () => {
+  it("归档前的工具响应不能覆盖取消归档后重新打开的内容", ({ onTestFinished }) => {
+    bindTestLayout(fixture.workbench);
+    onTestFinished(() => bindTestLayout(undefined));
+    let finish!: (value: string) => void;
+    function RecordView() {
+      const location = usePanelLocation()!;
+      finish = (value) => location.save("record", value);
+      return <span>{location.read("record") ?? "尚未选择记录"}</span>;
+    }
+    fixture.workbench.register("panels", { id: "records", View: RecordView });
+    const panel = useRightPanelStore.getState();
+    const session = { agent: "codex", session: "late-result" };
+    panel.selectScope("D:/a", session);
+    panel.tool("D:/a", "records");
+    render(
+      <PanelWorkspace project="D:/a" enabled>
+        聊天
+      </PanelWorkspace>,
+    );
+    const oldResponse = finish;
+    act(() => panel.setArchived("D:/a", session, true));
+    act(() => panel.setArchived("D:/a", session, false));
+    act(() => panel.tool("D:/a", "records"));
+    act(() => finish("新记录"));
+    act(() => oldResponse("过期记录"));
+    act(() => panel.selectScope("D:/a"));
+    act(() => panel.selectScope("D:/a", session));
+    expect(screen.getByText("新记录")).toBeVisible();
+  });
+
+  it("缺少工具时保留标签并说明原因，工具就绪后仍显示原对象", async () => {
+    const panel = useRightPanelStore.getState();
+    panel.openTab("D:/a", {
+      kind: "external-tool",
+      id: "external:old",
+      data: { name: "上次查看的记录" },
+    });
+    const view = render(
+      <PanelWorkspace project="D:/a" enabled>
+        聊天
+      </PanelWorkspace>,
+    );
+    expect(screen.getByRole("status")).toHaveTextContent("工具暂时不可用");
+    fireEvent.click(screen.getByRole("button", { name: "重试" }));
+    act(() => {
+      fixture.workbench.register("panels", {
+        id: "external-tool",
+        View: ({ tab }) => <p>{String(tab?.data?.name)}</p>,
+      });
+    });
+    expect(await screen.findByText("上次查看的记录")).toBeVisible();
+    view.unmount();
+  });
+  it("恢复布局时未访问的常驻工具不提前加载", () => {
+    fixture.workbench.register("panels", {
+      id: "persisted",
+      keepMounted: true,
+      View: () => <span>工具已加载</span>,
+    });
+    const panels = useRightPanelStore.getState();
+    panels.tool("D:/a", "persisted");
+    panels.openNewTab("D:/a");
+    render(
+      <PanelWorkspace project="D:/a" enabled>
+        聊天
+      </PanelWorkspace>,
+    );
+    expect(screen.queryByText("工具已加载")).toBeNull();
+    act(() => panels.tool("D:/a", "persisted"));
+    expect(screen.getByText("工具已加载")).toBeVisible();
+  });
+  it("回到文件树时展开与预览无关的目录", async ({ onTestFinished }) => {
+    bindTestLayout(fixture.workbench);
+    onTestFinished(() => bindTestLayout(undefined));
+    vi.mocked(panelService.directory).mockImplementation((path) =>
+      Promise.resolve({
+        entries: path.endsWith(".sdd")
+          ? [
+              {
+                name: "demo.txt",
+                directory: false,
+                symlink: false,
+                path: path + "/demo.txt",
+              },
+            ]
+          : [
+              {
+                name: ".sdd",
+                path: "D:/a/.sdd",
+                directory: true,
+                symlink: false,
+              },
+            ],
+        truncated: false,
+      }),
+    );
+    const panels = useRightPanelStore.getState();
+    panels.tool("D:/a", "files");
+    const view = render(
+      <PanelWorkspace project="D:/a" enabled>
+        聊天
+      </PanelWorkspace>,
+    );
+    fireEvent.click(await screen.findByText(".sdd"));
+    await screen.findByText("demo.txt");
+    view.rerender(
+      <PanelWorkspace project="D:/b" enabled>
+        聊天
+      </PanelWorkspace>,
+    );
+    view.rerender(
+      <PanelWorkspace project="D:/a" enabled>
+        聊天
+      </PanelWorkspace>,
+    );
+    expect(await screen.findByText("demo.txt")).toBeVisible();
+  });
+  it("切走再回到文件树仍预览刚点的文件，不跳回另一个独立标签", async ({
+    onTestFinished,
+  }) => {
+    bindTestLayout(fixture.workbench);
+    onTestFinished(() => bindTestLayout(undefined));
+    useWorkbenchUiStore.getState().openView("project-overview", "D:/a");
+    vi.spyOn(panelService, "stat").mockImplementation((path) =>
+      Promise.resolve({
+        path,
+        name: "login.txt",
+        directory: false,
+        symlink: false,
+      }),
+    );
+    vi.mocked(panelService.directory).mockImplementation((path) =>
+      Promise.resolve({
+        entries: path.endsWith("/src")
+          ? []
+          : ["old.txt", "login.txt", "src"].map((name) => ({
+              name,
+              path: "D:/a/" + name,
+              directory: name === "src",
+              symlink: false,
+            })),
+        truncated: false,
+      }),
+    );
+    vi.spyOn(panelService, "preview").mockImplementation((path) =>
+      Promise.resolve({
+        kind: "text",
+        content: path.endsWith("login.txt") ? "登录正文" : "旧正文",
+        bytes: 12,
+        mime: "",
+      }),
+    );
+    const panel = useRightPanelStore.getState();
+    panel.openTab("D:/a", documentTab("D:/a/old.txt", false));
+    panel.tool("D:/a", "files");
+    const view = render(
+      <PanelWorkspace project="D:/a" enabled>
+        聊天
+      </PanelWorkspace>,
+    );
+    fireEvent.click(await screen.findByText("login.txt"));
+    await screen.findByText("登录正文");
+    fireEvent.click(await screen.findByText("src"));
+    view.rerender(
+      <PanelWorkspace project="D:/b" enabled>
+        聊天
+      </PanelWorkspace>,
+    );
+    view.rerender(
+      <PanelWorkspace project="D:/a" enabled>
+        聊天
+      </PanelWorkspace>,
+    );
+    expect(await screen.findByText("登录正文")).toBeVisible();
+    expect(
+      (await screen.findByText("src")).closest("[aria-selected]"),
+    ).toHaveAttribute("aria-selected", "true");
+  });
   it("保留后台面板状态并统一隐藏未选中的控件", () => {
     fixture.workbench.register("panels", {
       id: "persistent",

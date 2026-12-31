@@ -144,6 +144,7 @@ export class DesktopWorkbench implements WorkbenchService {
       navigation: this.navigation,
       panels: this.panels,
       navigationGuard: {
+        hasUnsaved: (read) => navigationGuard.hasUnsaved?.(read) ?? false,
         isActive: navigationGuard.isActive.bind(navigationGuard),
         pending: navigationGuard.pending.bind(navigationGuard),
         confirm: navigationGuard.confirm.bind(navigationGuard),
@@ -308,8 +309,13 @@ export class DesktopWorkbench implements WorkbenchService {
     const resolvers = this.snapshot.pathResolvers;
     const inspectors = this.snapshot.pathInspectors;
     const scopes = this.snapshot.pathScopes;
-    const active = () => !this.disposed && isCurrent() &&
-      this.snapshot.pathInspectors === inspectors && this.snapshot.pathResolvers === resolvers &&
+    const origin = this.panels.getState().scopes;
+    const active = () =>
+      !this.disposed &&
+      isCurrent() &&
+      this.panels.getState().scopes === origin &&
+      this.snapshot.pathInspectors === inspectors &&
+      this.snapshot.pathResolvers === resolvers &&
       this.snapshot.pathScopes === scopes;
     if (!active() || !resolvers.length) return false;
     try {

@@ -584,3 +584,30 @@ test("工作台保留未保存的代码并允许打开设置和切换文件", as
   await text("SysUserMapper.java").first().click();
   await expect(target).toContainText("Z");
 });
+
+test("会话右栏恢复文件树预览的光标与阅读位置", async ({ page, baseURL }) => {
+  await openWorkspace(page, baseURL);
+  const button = (name: string) =>
+    page.getByRole("button", { name, exact: true });
+  const files = async () => {
+    await button("P0-workspace").first().hover();
+    await button("浏览项目文件").first().click();
+  };
+  await files();
+  await page.getByRole("treeitem", { name: "SysUserMapper.java" }).click();
+  const editor = page.getByLabel("预览区").locator(".cm-editor").first();
+  await editor.locator(".cm-line").nth(5).click();
+  await page.keyboard.press("Control+End");
+  await page.keyboard.press("ArrowUp");
+  await page.keyboard.press("Shift+End");
+  const scroll = () =>
+    editor.locator(".cm-scroller").evaluate((el) => el.scrollTop);
+  await expect.poll(scroll).toBeGreaterThan(200);
+  const last = await scroll();
+  await button("关闭右栏").click();
+  await expect(editor).toHaveCount(0);
+  await files();
+  await expect(editor).toBeVisible();
+  await expect.poll(scroll).toBeGreaterThan(last - 30);
+  await expect(editor.locator(".cm-activeLine")).toContainText("find119");
+});

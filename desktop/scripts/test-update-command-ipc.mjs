@@ -15,6 +15,7 @@ if (process.platform !== "win32")
 const workspaceSwitch = process.argv[2] === "--isolated-workspace-switch";
 const layoutRestore = process.argv[2] === "--isolated-layout-restore";
 const workbenchResume = process.argv[2] === "--isolated-workbench-resume";
+const sessionPanel = process.argv[2] === "--isolated-session-panel";
 const handoff = process.argv[2] === "--isolated-handoff" || workbenchResume;
 const diagnostics = process.argv[2] === "--isolated-diagnostics";
 const sdkFlow = process.argv[2] === "--isolated-sdk-flow";
@@ -28,6 +29,7 @@ const sessionRecovery =
   crashRecovery ||
   process.argv[2] === "--isolated-session-recovery";
 const isolated =
+  sessionPanel ||
   layoutRestore ||
   workspaceSwitch ||
   handoff ||
@@ -270,8 +272,29 @@ try {
   const dialog = `document.querySelector('[role="dialog"][aria-label="关闭确认"]')`;
   const clickDialog = (name) =>
     `[...${dialog}.querySelectorAll('button')].find(b => b.textContent.trim() === '${name}').click()`;
-  if (workbenchResume) {
-    const { seedWorkbench, assertResumedWorkbench } = await import("./verifyWorkbenchResume.mjs");
+  if (sessionPanel) {
+    const { verifySessionPanel } = await import("./verifySessionPanel.mjs");
+    for (const restarted of [false, true]) {
+      if (restarted) {
+        ended = false;
+        socket.close();
+        child = launch();
+        exited = observeExit();
+        socket = await connectPage(desktopPage);
+      }
+      await verifySessionPanel({
+        port,
+        origin: fixture.origin,
+        workspace: fixture.removalProjects[0],
+        restarted,
+      });
+      await Promise.race([exited, delay(15000)]);
+      assert.ok(ended && exitCode === 0, "Desktop did not exit normally");
+    }
+    console.log("PASS: session panel, editor save and full Desktop restart");
+  } else if (workbenchResume) {
+    const { seedWorkbench, assertResumedWorkbench } =
+      await import("./verifyWorkbenchResume.mjs");
     const close = async () => {
       await evaluate(invoke("set_close_to_tray", { enabled: false }));
       await evaluate(click("close"));
@@ -925,7 +948,13 @@ async function prepareIsolatedWindow(handoff) {
   };
   try {
     if (
-      (layoutRestore || workspaceSwitch || isolatedAgent || sessionRecovery || lifecycle || handoff) &&
+      (layoutRestore ||
+        workspaceSwitch ||
+        isolatedAgent ||
+        sessionRecovery ||
+        lifecycle ||
+        handoff ||
+        sessionPanel) &&
       !process.env.AAW_CORDIS_SMOKE_DEV_ORIGIN
     ) {
       const { createServer } = await import("vite");
@@ -965,8 +994,15 @@ async function prepareIsolatedWindow(handoff) {
         sessionAbsent ? "absent" : "retry",
       );
     }
-    if (workbenchResume) {
-      await fs.writeFile(peer, `
+    if (sessionPanel)
+      await fs.writeFile(
+        path.join(removalProjects[0], "entry.txt"),
+        "one\ntwo\nthree\n",
+      );
+    if (workbenchResume || sessionPanel) {
+      await fs.writeFile(
+        peer,
+        `
         import { createInterface } from "node:readline";
         for await (const line of createInterface({ input: process.stdin })) {
           const { id, method, params } = JSON.parse(line);
@@ -975,13 +1011,15 @@ async function prepareIsolatedWindow(handoff) {
             initialize: { protocolVersion: 1, agentInfo: { name: "workbench-resume" }, agentCapabilities: { loadSession: true } },
             "session/new": { sessionId: "aaw-workbench-resume" },
             "session/list": { sessions: params?.cwd?.endsWith("remove-project")
-              ? [{ sessionId: "aaw-workbench-resume", cwd: params.cwd, title: "恢复会话" }] : [] },
+              ? ${sessionPanel ? '["alpha","beta"].map(sessionId => ({sessionId,cwd:params.cwd,title:sessionId}))' : '[{ sessionId: "aaw-workbench-resume", cwd: params.cwd, title: "恢复会话" }]'} : [] },
+            "session/close": {},
             "session/load": {},
           }[method];
           const response = result ? { result } : { error: { code: -32601, message: "Unsupported" } };
           process.stdout.write(JSON.stringify({ jsonrpc: "2.0", id, ...response }) + "\\n");
         }
-      `);
+      `,
+      );
     } else if (promptLatency || sessionRecovery) {
       await fs.copyFile(
         new URL("../tests/fixtures/promptLatencyAgent.mjs", import.meta.url),
@@ -1031,7 +1069,7 @@ async function prepareIsolatedWindow(handoff) {
           {
             ...config.app.windows[0],
             title: "AAW Cordis native smoke",
-            visible: workbenchResume,
+            visible: workbenchResume || sessionPanel,
             focus: false,
           },
         ],
@@ -1070,6 +1108,7 @@ async function prepareIsolatedWindow(handoff) {
     );
     await build(override);
     const environment = { AAW_CORDIS_SMOKE_IDENTIFIER: identifier };
+    if (sessionPanel) environment.AAW_DEV_INSTANCE_DIR = dataDirectory;
     if (isolatedAgent) {
       await fs.mkdir(path.join(agentHome, ".cac"), { recursive: true });
       await fs.writeFile(

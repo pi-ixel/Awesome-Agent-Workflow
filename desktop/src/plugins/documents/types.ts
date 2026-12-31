@@ -78,8 +78,12 @@ export interface DocumentEditor {
   retain(path: string, project?: string): () => void;
   save(path: string, force?: boolean): Promise<boolean>;
   unsaved(project?: string): readonly MarkdownDocument[];
-  confirm(project?: string): Promise<boolean>;
-  guard(action: () => void, project?: string, paths?: readonly string[]): boolean;
+  confirm(project?: string, paths?: readonly string[]): Promise<boolean>;
+  guard(
+    action: () => void,
+    project?: string,
+    paths?: readonly string[],
+  ): boolean;
   settle(choice: "save" | "discard" | "cancel"): Promise<void>;
 }
 

@@ -1,5 +1,6 @@
 import { act, cleanup, fireEvent, render, screen, within } from "@testing-library/react";
 import { afterEach, expect, it, vi } from "vitest";
+import { panelSession } from "../../helpers/panelLocation.tsx";
 import { WorkflowPanel } from "../../../src/plugins/workflow/ui/WorkflowPanel.tsx";
 import type { CanvasSnapshot, RunSummary, WorkflowCatalog } from "../../../src/plugins/workflow/types.ts";
 import { fakeWorkflowService, runSummary, findStep } from "./helpers.ts";
@@ -29,6 +30,25 @@ const linkedSnapshot = (nodes: unknown[], actors: unknown[] = []): CanvasSnapsho
 afterEach(() => {
   cleanup();
   vi.restoreAllMocks();
+});
+
+it("已结束的运行仍回到原详情，不触发再次运行", async () => {
+  const fake = fakeWorkflowService();
+  fake.setRuns([run]);
+  fake.setSnapshot("run-1", linkedSnapshot([]));
+  const wrapper = panelSession();
+  const again = vi.fn();
+  const open = () =>
+    render(<WorkflowPanel service={fake.service} onRunAgain={again} />, {
+      wrapper,
+    });
+  const view = open();
+  await findStep("CodeCheck，未触发");
+  view.unmount();
+  fake.setRuns([{ ...run, status: "completed" }]);
+  open();
+  await findStep("CodeCheck，未触发");
+  expect(again).not.toHaveBeenCalled();
 });
 
 it("renders persisted node state and opens the node's adopted session in the central SessionView", async () => {

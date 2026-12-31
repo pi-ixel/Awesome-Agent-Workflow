@@ -1,10 +1,14 @@
-import type { PanelTab, ProjectPanel, RightPanelState } from "./types.ts";
+import type {
+  ClosingTab,
+  PanelTab,
+  ProjectPanel,
+  RightPanelState,
+} from "./types.ts";
 import type { HostStorage } from "../../host/types.ts";
 import type { PanelLayoutCompatibility, WorkbenchNavigationGuard } from "../types.ts";
-/** 项目右栏仅持有引用和展示偏好，不保存文件正文或执行状态。 */
 import { createStore, type StoreApi } from "zustand";
 import { pathKey } from "../../../shared/panelPaths.ts";
-import { loadPanels, persistPanels } from "./panelStorage.ts";
+import { loadPanels, persistPanels, restorePanels } from "./panelStorage.ts";
 import { createSnapshotView } from "../../../shared/state/readonlySnapshot.ts";
 
 /** 最近关闭栈容量（新→旧）。 */
@@ -16,6 +20,11 @@ export const emptyPanel: ProjectPanel = {
 };
 const noop = () => {};
 export const emptyRightPanelState: RightPanelState = {
+  scopes: {},
+  selectScope: noop,
+  promoteDraft: noop,
+  setArchived: noop,
+  closingSession: (project) => ({ project, tabs: [], remaining: [] }),
   projects: {},
   tool: noop,
   open: noop,
@@ -34,13 +43,80 @@ export const emptyRightPanelState: RightPanelState = {
   fullViewExit: noop,
   setToolView: noop,
 };
+/** 右栏只持有标签、查看位置和展示偏好。正文和运行状态仍由各工具持有。 */
 export function createRightPanelStore(
   storage: HostStorage,
   guard: WorkbenchNavigationGuard,
   compatibility: readonly PanelLayoutCompatibility[] = [],
 ) {
   let active = true;
+  // 旧布局始终属于项目页。projects 向插件提供各项目当前选中的那一套布局。
+  const overviews = loadPanels(storage, compatibility);
+  const sessions = new Map<string, ProjectPanel>();
+  const archived = new Set<string>();
+  // 允许刚卸载的编辑器保存最后的坐标。重新进入或归档后，旧回调不再有效。
+  const visits = new Map<string, number>();
+  let visitSequence = 0;
+  const prefix = "aaw-desktop/layout/session-panel-v1/";
+  const sessionKey = (key: string, agent: string, session: string | null) =>
+    prefix + JSON.stringify([key, agent, session]);
+  function read(key: string, scope: string) {
+    if (!scope) return overviews[key] ?? emptyPanel;
+    if (archived.has(scope)) return emptyPanel;
+    const cached = sessions.get(scope);
+    if (cached) return cached;
+    try {
+      return (
+        restorePanels(storage.getItem(scope), compatibility)[key] ?? emptyPanel
+      );
+    } catch {
+      return emptyPanel;
+    }
+  }
   const store = createStore<RightPanelState>((set, get) => {
+    function views(panel: ProjectPanel, tabs = panel.tabs): ClosingTab[] {
+      const locations = new Map<string, Record<string, string>>();
+      for (const [slot, value] of Object.entries(panel.toolViews ?? {})) {
+        if (!slot.startsWith("tab/") || value === undefined) continue;
+        try {
+          const [id, name] = JSON.parse(slot.slice(4)) as unknown[];
+          if (typeof id !== "string" || typeof name !== "string") continue;
+          const entries =
+            locations.get(id) ??
+            (Object.create(null) as Record<string, string>);
+          entries[name] = value;
+          locations.set(id, entries);
+        } catch {
+          /* 忽略已损坏的标签位置记录。 */
+        }
+      }
+      return tabs.map((tab) => ({ ...tab, locations: locations.get(tab.id) }));
+    }
+    function remainingTabs(
+      key: string,
+      scope: string,
+      remaining: readonly ClosingTab[],
+    ) {
+      const tabs = [...remaining];
+      for (const [path, panel] of Object.entries(overviews))
+        if (path !== key || scope) tabs.push(...views(panel));
+      for (const [id, panel] of sessions)
+        if (id !== scope) tabs.push(...views(panel));
+      // 仅在关闭未保存文件时读取其他会话的引用。重启后尚未访问的会话
+      // 也可能保有这个文件，无需为此加载对应工具。
+      for (const id of storage.configurationKeys?.() ?? Object.keys(storage)) {
+        if (
+          !id.startsWith(prefix) ||
+          id === scope ||
+          sessions.has(id) ||
+          archived.has(id)
+        )
+          continue;
+        const saved = restorePanels(storage.getItem(id), compatibility);
+        for (const panel of Object.values(saved)) tabs.push(...views(panel));
+      }
+      return tabs;
+    }
     const update = (
       project: string,
       fn: (panel: ProjectPanel) => ProjectPanel,
@@ -48,24 +124,66 @@ export function createRightPanelStore(
       onOpened?: () => void,
     ): void => {
       if (!active || !isCurrent()) return;
-      const current = get().projects[pathKey(project)] ?? emptyPanel;
-      const next = fn(current);
-      const removed = current.tabs.filter(
-        (tab) => !next.tabs.some((item) => item.id === tab.id),
-      );
-      const leaving = next.active !== current.active || (current.open && !next.open) || removed.length > 0;
-      if (leaving && !guard.guard(
-        () => update(project, fn, isCurrent, onOpened),
-        undefined,
-        removed.length ? { project, tabs: removed, remaining: next.tabs } : undefined,
-      )) return;
+      const ownerKey = pathKey(project);
+      const scopeKey = get().scopes[ownerKey]?.key ?? "";
+      const current = get().projects[ownerKey] ?? emptyPanel;
+      let next = fn(current);
+      const removed =
+        current.tabs === next.tabs
+          ? []
+          : current.tabs.filter(
+              (tab) => !next.tabs.some((item) => item.id === tab.id),
+            );
+      if (removed.length && next.toolViews) {
+        const prefixes = removed.map(
+          (tab) => "tab/[" + JSON.stringify(tab.id) + ",",
+        );
+        const toolViews = Object.fromEntries(
+          Object.entries(next.toolViews).filter(
+            ([slot]) => !prefixes.some((prefix) => slot.startsWith(prefix)),
+          ),
+        );
+        next = { ...next, toolViews };
+      }
+      const leaving =
+        next.active !== current.active ||
+        (current.open && !next.open) ||
+        removed.length > 0;
+      if (
+        leaving &&
+        !guard.guard(
+          () => {
+            if ((get().scopes[ownerKey]?.key ?? "") === scopeKey)
+              update(project, fn, isCurrent, onOpened);
+          },
+          undefined,
+          removed.length
+            ? {
+                project,
+                tabs: views(current, removed),
+                get remaining() {
+                  return remainingTabs(ownerKey, scopeKey, views(next));
+                },
+              }
+            : undefined,
+        )
+      )
+        return;
       set((state) => {
         const key = pathKey(project);
         const projects = {
           ...state.projects,
           [key]: next,
         };
-        persistPanels(storage, projects, compatibility);
+        const scope = state.scopes[key]?.key;
+        if (scope && !archived.has(scope)) {
+          sessions.set(scope, next);
+          persistPanels(storage, { [key]: next }, compatibility, scope);
+        } else if (!scope) {
+          for (const [path, layout] of Object.entries(projects))
+            if (!state.scopes[path]?.key) overviews[path] = layout;
+          persistPanels(storage, overviews, compatibility);
+        }
         return { projects };
       });
       if (active && isCurrent()) onOpened?.();
@@ -127,18 +245,126 @@ export function createRightPanelStore(
       ].slice(0, RECENTLY_CLOSED_CAP);
     };
     return {
-      projects: loadPanels(storage, compatibility),
+      projects: { ...overviews },
+      scopes: {},
+      selectScope(project, scope) {
+        if (!active) return;
+        const key = pathKey(project);
+        const id = scope ? sessionKey(key, scope.agent, scope.session) : "";
+        if ((get().scopes[key]?.key ?? "") === id) return;
+        if (!get().scopes[key]?.key)
+          overviews[key] = get().projects[key] ?? emptyPanel;
+        const panel = read(key, id);
+        if (id && !archived.has(id)) sessions.set(id, panel);
+        const visit = ++visitSequence;
+        if (id) visits.set(id, visit);
+        set((state) => ({
+          scopes: {
+            ...state.scopes,
+            [key]: scope && { ...scope, key: id, archived: archived.has(id), visit },
+          },
+          projects: { ...state.projects, [key]: panel },
+        }));
+      },
+      closingSession(project, scope) {
+        const key = pathKey(project);
+        const id = sessionKey(key, scope.agent, scope.session);
+        return {
+          project,
+          tabs: views(read(key, id)),
+          get remaining() {
+            return remainingTabs(key, id, []);
+          },
+        };
+      },
+      setArchived(project, scope, value) {
+        if (!active) return;
+        const key = pathKey(project);
+        const id = sessionKey(key, scope.agent, scope.session);
+        if (value) archived.add(id);
+        else archived.delete(id);
+        sessions.delete(id);
+        visits.delete(id);
+        try {
+          if (storage.getItem(id) !== null) storage.removeItem?.(id);
+        } catch {
+          /* 存储暂时不可用时仍要清空内存中的归档记录。 */
+        }
+        if (get().scopes[key]?.key === id) {
+          const visit = ++visitSequence;
+          visits.set(id, visit);
+          set((state) => ({
+            scopes: {
+              ...state.scopes,
+              [key]: { ...scope, key: id, archived: value, visit },
+            },
+            projects: { ...state.projects, [key]: emptyPanel },
+          }));
+        }
+      },
+      promoteDraft(project, agent, session) {
+        if (!active) return;
+        const key = pathKey(project);
+        const draft = sessionKey(key, agent, null);
+        const id = sessionKey(key, agent, session);
+        const panel = read(key, draft);
+        if (panel !== emptyPanel) {
+          sessions.set(id, panel);
+          persistPanels(storage, { [key]: panel }, compatibility, id);
+          sessions.delete(draft);
+          visits.delete(draft);
+          try {
+            storage.removeItem?.(draft);
+          } catch {
+            /* 保留已转正的内存布局。 */
+          }
+        }
+        if (get().scopes[key]?.key === draft)
+          get().selectScope(project, { agent, session });
+      },
       resize: (project, ratio) =>
         update(project, (panel) => ({
           ...panel,
           sizeRatio: Math.min(0.9, Math.max(0.1, ratio)),
         })),
-      setToolView: (project, tool, view) =>
-        update(project, (panel) =>
-          panel.toolViews?.[tool] === view
-            ? panel
-            : { ...panel, toolViews: { ...panel.toolViews, [tool]: view } },
-        ),
+      setToolView: (project, tool, view, owner) => {
+        if (!active) return;
+        if (owner?.scope && visits.get(owner.scope) !== owner.visit) return;
+        const key = pathKey(project);
+        // React 会在目标会话已选中后卸载旧编辑器，最后的视图坐标仍归原标签。
+        if (owner && (get().scopes[key]?.key ?? "") !== owner.scope) {
+          const panel = owner.scope
+            ? sessions.get(owner.scope)
+            : overviews[key];
+          if (
+            !panel?.tabs.some((tab) => tab.id === owner.tab) ||
+            panel.toolViews?.[tool] === view
+          )
+            return;
+          const next = {
+            ...panel,
+            toolViews: { ...panel.toolViews, [tool]: view },
+          };
+          if (owner.scope) {
+            sessions.set(owner.scope, next);
+            persistPanels(storage, { [key]: next }, compatibility, owner.scope);
+          } else {
+            overviews[key] = next;
+            persistPanels(storage, overviews, compatibility);
+          }
+          return;
+        }
+        if (
+          owner &&
+          !get().projects[key]?.tabs.some((tab) => tab.id === owner.tab)
+        )
+          return;
+        if (get().projects[key]?.toolViews?.[tool] === view) return;
+        update(project, (panel) => ({
+          ...panel,
+          toolViews: { ...panel.toolViews, [tool]: view },
+        }));
+      },
       tool: (project, id) => openTab(project, { id, kind: id }),
       open: (project) => update(project, (panel) => ({ ...panel, open: true })),
       collapse: (project) =>

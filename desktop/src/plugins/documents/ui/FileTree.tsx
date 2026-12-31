@@ -11,6 +11,10 @@ import { webviewStorage } from "../../host/service.ts";
 import type { ProjectWorkspace } from "../../project/service.ts";
 import { ColumnResizer } from "../../../shared/ui/controls/ColumnResizer.tsx";
 import { useStore } from "zustand";
+import {
+  usePanelLocation,
+  usePanelScroll,
+} from "../../../shared/ui/panelLocation.ts";
 import type { DocumentsService } from "../service.ts";
 /**
  * 右栏「文件」分段主树（ZCode WorkspaceFileTree + FileManagerPane 的 desktop 移植）：
@@ -195,7 +199,6 @@ export function FileTree({
   const listRef = useRef<HTMLDivElement | null>(null);
   const pendingRevealKeyRef = useRef<string | null>(null);
   const pendingStickyFocus = useRef<string | null>(null);
-  const [selectedKey, setSelectedKey] = useState<string | null>(null);
   const [preview, setPreview] = useState<{
     path: string;
     line?: number;
@@ -249,13 +252,72 @@ export function FileTree({
   }, [external, root, watchActivity]);
 
   const rootKey = tree.rootKey;
+  const location = usePanelLocation();
+  const [selectedKey, setSelectedKey] = useState<string | null>(
+    () => location?.read("selected/" + rootKey) ?? null,
+  );
+  useEffect(() => {
+    if (selectedKey) location?.save("selected/" + rootKey, selectedKey);
+  }, [selectedKey, location, rootKey]);
+  usePanelScroll(scrollRef, "scroll/" + rootKey, tree.rootLoaded);
+  const lastPreview = useMemo(
+    () => location?.read("preview/" + rootKey),
+    [location, rootKey],
+  );
+  const savedTree = useMemo(() => {
+    try {
+      const value: unknown = JSON.parse(
+        location?.read("expanded/" + rootKey) ?? "null",
+      );
+      if (Array.isArray(value))
+        return new Set(
+          value.filter((key): key is string => typeof key === "string"),
+        );
+    } catch {
+      /* 仅忽略损坏的目录状态。 */
+    }
+    return undefined;
+  }, [location, rootKey]);
+  const pendingDirectories = useRef(new Set<string>());
+  useEffect(() => {
+    pendingDirectories.current = new Set(savedTree);
+    if (savedTree) setExpandedKeys(() => savedTree);
+  }, [savedTree, setExpandedKeys]);
+  useEffect(() => {
+    if (!location || !tree.rootLoaded) return;
+    if (pendingDirectories.current.size) {
+      for (const row of tree.rows) {
+        if (
+          row.type === "directory" &&
+          row.expanded &&
+          pendingDirectories.current.delete(row.key)
+        )
+          void loadDirectory(row.path, getChildDepth(rootKey, row.key));
+      }
+    }
+    location.save(
+      "expanded/" + rootKey,
+      JSON.stringify([...tree.expandedKeys]),
+    );
+  }, [
+    location,
+    tree.rootLoaded,
+    tree.rows,
+    tree.expandedKeys,
+    rootKey,
+    loadDirectory,
+  ]);
+  useEffect(() => {
+    if (preview && insidePath(root, preview.path))
+      location?.save("preview/" + rootKey, preview.path);
+  }, [location, preview, root, rootKey]);
   // 换根时在渲染期直接调整本地状态（React 官方推荐的 prop 变化复位模式）：
   // 组件常被外部 key 重挂，这里兜底 prop 换根。
   const [lastRootKey, setLastRootKey] = useState(rootKey);
   const annotationRequest = useStore(documents.annotationNavigation);
   if (lastRootKey !== rootKey) {
     setLastRootKey(rootKey);
-    setSelectedKey(null);
+    setSelectedKey(location?.read("selected/" + rootKey) ?? null);
     setPreview(null);
     setFileSearchQuery("");
     setChangedOnly(false);
@@ -311,19 +373,20 @@ export function FileTree({
     pathKey(annotationRequest.annotation.project) === rootKey
       ? annotationRequest
       : null;
-  const activePreviewPath = navigation?.annotation.path ?? latestFileTabPath ?? null;
+  const activePreviewPath =
+    navigation?.annotation.path ?? lastPreview ?? latestFileTabPath ?? null;
   const navigationLine = navigation?.annotation.source
     ? navigation.annotation.startLine
     : undefined;
   const navigationNonce = navigation?.nonce;
   useEffect(() => {
     if (!activePreviewPath || !insidePath(root, activePreviewPath)) return;
+    setPreview({ path: activePreviewPath, line: navigationLine });
+    if (lastPreview && !navigationNonce && savedTree) return;
     let disposed = false;
     const ancestorDirectories = getAncestorDirectories(root, activePreviewPath);
     pendingRevealKeyRef.current = pathKey(activePreviewPath);
     setSelectedKey(pathKey(activePreviewPath));
-    // store 里最近的文件页签同时恢复并列预览内容（分栏切换回来不丢预览）。
-    setPreview({ path: activePreviewPath, line: navigationLine });
     setExpandedKeys((current) => {
       const next = new Set(current);
       for (const directory of ancestorDirectories) next.add(directory.key);
@@ -340,6 +403,8 @@ export function FileTree({
     };
   }, [
     activePreviewPath,
+    lastPreview,
+    savedTree,
     navigationLine,
     navigationNonce,
     loadDirectory,

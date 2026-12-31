@@ -19,6 +19,10 @@ import {
   XIcon,
 } from "../../../shared/ui/icons.tsx";
 import { useState, useEffect, useRef, useMemo } from "react";
+import {
+  usePanelLocation,
+  usePanelScroll,
+} from "../../../shared/ui/panelLocation.ts";
 import { ColumnResizer } from "../../../shared/ui/controls/ColumnResizer.tsx";
 import { ContextMenu } from "../../../shared/ui/ContextMenu.tsx";
 import { useMenuController } from "../../../shared/ui/useMenuController.ts";
@@ -51,6 +55,7 @@ const colors = [
   "text-code-constant",
 ];
 export function GitHistory({
+  resume,
   inline = false,
   query,
   revision,
@@ -61,6 +66,7 @@ export function GitHistory({
   onCommand,
 }: {
   inline?: boolean;
+  resume?: boolean;
   file?: string;
   initialBranch?: string;
   blame?: boolean;
@@ -77,7 +83,10 @@ export function GitHistory({
   const [branchAnchor, setBranchAnchor] = useState<HTMLElement>();
   const [grouped, group] = useState(false);
   const [graph, setGraph] = useState(true);
-  const [patch, openPatch] = useState<string>();
+  const location = usePanelLocation();
+  const saved = (slot: string) =>
+    (resume && location?.read("history/" + slot)) || undefined;
+  const [patch, openPatch] = useState<string | undefined>(() => saved("patch"));
   const [refreshVersion, refresh] = useState(0);
   const [hidden, hide] = useState(false);
   const [criterion, chooseCriterion] = useState<"path" | "branch" | "author">();
@@ -134,9 +143,20 @@ export function GitHistory({
       ? { path: file, branch: blame ? "HEAD" : "" }
       : initialBranch
         ? { branch: initialBranch }
-        : {},
+        : { branch: saved("branch"), path: saved("path") },
   );
-  const [chosen, setHash] = useState(commit);
+  const [chosen, setHash] = useState(() => {
+    const prior = saved("hash");
+    return (
+      commit ?? (prior && /^[a-f0-9]{4,64}$/i.test(prior) ? prior : undefined)
+    );
+  });
+  useEffect(() => {
+    location?.save("history/hash", chosen ?? "");
+    location?.save("history/patch", patch ?? "");
+    location?.save("history/path", filters.path ?? "");
+    location?.save("history/branch", filters.branch ?? "");
+  }, [location, chosen, patch, filters]);
   const sideBySide = width >= 695;
   const hash = chosen ?? (sideBySide ? page?.rows[0]?.hash : undefined);
   const showDetail = !!hash && !hidden && (sideBySide || !patch);
@@ -183,6 +203,7 @@ export function GitHistory({
   const [top, scroll] = useState(0);
 
   const list = useRef<HTMLDivElement>(null);
+  usePanelScroll(list, "history/scroll", !!page);
   const loaded = useRef(0);
   const publishedRevision = useRef(revision);
   const [seenRevision, setSeenRevision] = useState(revision);

@@ -68,10 +68,10 @@ export function createToolPresentation({
       ? host.toolPanels
       : undefined;
 
-  function closeTabs(toolId: string, keepProject?: string) {
+  function closeTabs(toolId: string) {
     const state = panels.getState();
     for (const tab of toolTabs(state)) {
-      if (tab.toolId === toolId && tab.project !== keepProject) {
+      if (tab.toolId === toolId) {
         state.closeTab(tab.project, runtimeTabId(toolId));
       }
     }
@@ -87,7 +87,6 @@ export function createToolPresentation({
       if (!entry) throw new Error("这个工具已卸载。");
       if (request.target === "tab" && native) {
         const project = pathKey(request.project);
-        closeTabs(toolId, project);
         const state = panels.getState();
         const id = runtimeTabId(toolId);
         const previous = state.projects[project]?.tabs.find(
