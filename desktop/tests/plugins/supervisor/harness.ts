@@ -267,7 +267,6 @@ export function fakeProject() {
         asked.push(question);
         return flags.answer(question);
       },
-      pluginSessionReady: () => Promise.resolve(),
       recoverSession: ({ sessionId }: { readonly sessionId: string }) => {
         recovered.push(sessionId);
         return Promise.resolve();

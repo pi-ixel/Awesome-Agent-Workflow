@@ -13,7 +13,7 @@ import { projectFolderPath } from "../../shared/panelPaths.ts";
  *    ctx.provide("workflow", service)。
  *
  * 感知面与生命周期（ADR 024 §3/§4）：
- * - registerSessionTools：节点会话被（重新）打开时，向引擎要它的结果工具；
+ * - registerSessionTools：每个会话新建时就带上工作流工具（ADR 042），调用转给引擎；
  * - registerWorkspaceHealthCheck：工作流服务、工作流库与节点 Agent 三项
  *   （health/healthChecks.ts）；
  * - 退出闸门：活动运行存在时参与退出（对齐旧 App.tsx 192-252 行语义——
@@ -25,12 +25,13 @@ import type { Context } from "cordis";
 import { WorkflowClient, type WorkflowPlatform } from "./engine/client.ts";
 import { createTrackerTransport } from "./sessionHost/trackerRelay.ts";
 import { attachNodeSessionHost, type NodeSessionPort } from "./sessionHost/nodeSessionHost.ts";
-import { agentSupportsHttpMcp, asResultChannelOffer, resultChannelServer } from "./sessionHost/resultChannel.ts";
+import { createWorkflowTools } from "./sessionHost/sessionTools.ts";
 import { createWorkflowService } from "./status/workflowService.ts";
 import { createNodePlans } from "./status/nodePlans.ts";
 import { attachWorkflowNotifications, openRunFromNotification } from "./status/notifications.ts";
 import type { TrackerStartParamsWire } from "./types.ts";
 import { pathKey, preferredPath } from "../../shared/panelPaths.ts";
+import { isPrivateWorkspace } from "../project/service.ts";
 import type {} from "../mcp/service.ts";
 
 export const name = "workflow";
@@ -130,7 +131,6 @@ export function apply(ctx: Context): void {
   // 节点会话就是普通会话（ADR 037）：宿主经 project 的会话能力打开、发任务说明、订阅轮次。
   const sessions: NodeSessionPort = {
     open: (options) => project.sessions.openPluginSession(options),
-    ready: (target) => project.sessions.pluginSessionReady(target),
     send: (target, message) => project.conversation.send(target, message.text, undefined, { display: message.display }),
     cancel: (target) => project.conversation.cancel(target),
     isRunning: (target) =>
@@ -138,6 +138,28 @@ export function apply(ctx: Context): void {
     watchTurns: (target, listener) => project.sessions.watchTurns(target, listener),
     watchEvents: (target, listener) => project.sessions.watchEvents(target, listener),
   };
+  const tools = host.agentTools
+    ? createWorkflowTools({
+        host: host.agentTools,
+        logger,
+        isExcluded: (path) => isPrivateWorkspace(project.projects.workspace.getState(), path),
+        async call({ workspacePath, sessionId, agentId }, name, args) {
+          // 普通会话里误调用时不为它启动工作流服务。运行列表还没为这个项目加载时
+          // （如应用刚启动就接着用停着的节点会话）说不准，直接问引擎。
+          const links = service.sessionLinks();
+          const isLoaded = links.workspace !== null && pathKey(links.workspace) === pathKey(workspacePath);
+          const isLinked = links.runs.some((run) => run.status !== "completed" && run.links.some((link) => link.sessionId === sessionId));
+          if (isLoaded && !isLinked && !(await client.isServiceRunning()))
+            return { isError: true, content: [{ type: "text", text: "当前没有活动的工作流动作。这组工具只在执行工作流步骤时使用" }] };
+          const cwd = projectFolderPath(workspacePath);
+          const legacy = legacyProject(cwd, [sessionId]);
+          return client.callSessionTool({
+            cwd, sessionId, desktopProject: pathKey(workspacePath), agentId, name, arguments: args,
+            allowLegacy: !!legacy && pathKey(legacy.project) === pathKey(workspacePath) && legacy.agentId === agentId,
+          });
+        },
+      })
+    : undefined;
   // 登记在没结束的运行上的会话（所有项目）：运行停着也一直报它们的状态（ADR 040）。
   const registeredSessions = () => [
     { project: service.sessionLinks().workspace, runs: service.sessionLinks().runs },
@@ -153,6 +175,7 @@ export function apply(ctx: Context): void {
     ? attachNodeSessionHost({
         workflow: client,
         sessions,
+        ...(tools ? { tools } : {}),
         registered: {
           sessions: registeredSessions,
           subscribe: (listener) => service.subscribe((event) => { if (event.type === "runs-changed") listener(); }),
@@ -171,29 +194,16 @@ export function apply(ctx: Context): void {
       reason: error instanceof Error ? error.message : String(error),
     }),
   );
-  // 节点会话被（重新）打开、断线重连时：运行还没结束就装上交结果工具。只问工作流
-  // 认得的会话（当前项目运行的会话关联），不为普通会话启动工作流服务。
-  ctx.effect(
-    () =>
-      project.sessions.registerSessionTools(async ({ workspacePath, sessionId, agent, agentId }) => {
-        if (!sessionId) return [];
-        const links = service.sessionLinks();
-        // 运行列表还没为这个项目加载（如应用刚启动就恢复了上次打开的节点会话）时直接问引擎；
-        // 引擎对不认识的会话不给工具。已加载时只为未完成运行里的会话去问。
-        const loaded = links.workspace !== null && pathKey(links.workspace) === pathKey(workspacePath);
-        const known = links.runs.some((run) => run.status !== "completed" && run.links.some((link) => link.sessionId === sessionId));
-        if (loaded && !known) return [];
-        const cwd = projectFolderPath(workspacePath);
-        const legacy = legacyProject(cwd, [sessionId]);
-        const raw = await client.request("session-tools", {
-          cwd, sessionId, desktopProject: pathKey(workspacePath), agentId,
-          allowLegacy: !!legacy && pathKey(legacy.project) === pathKey(workspacePath) && legacy.agentId === agentId,
-        }).catch(() => null);
-        const offer = asResultChannelOffer(raw);
-        return offer ? [resultChannelServer(offer, agentSupportsHttpMcp(agent))] : [];
-      }),
-    "workflow:session-tools",
-  );
+  if (tools) {
+    ctx.effect(() => project.sessions.registerSessionTools(tools.provider), "workflow:session-tools");
+    ctx.effect(() => {
+      const listening = tools.listen();
+      return () => {
+        void listening.then((stop) => stop()).catch(() => {});
+        tools.release();
+      };
+    }, "workflow:tool-calls");
+  }
 
   ctx.provide(name, service);
   ctx.inject(["mcp"], (scoped) => {
@@ -213,22 +223,19 @@ export function apply(ctx: Context): void {
         }),
       "workflow:authoring-mcp-catalog",
     );
-    scoped.effect(
-      () =>
-        scoped.mcp.registerBuiltin({
-          id: "aaw-workflow-result",
-          name: "工作流结果提交",
-          description: "向工作流引擎提交节点执行结果。",
-          scope: "运行中的工作流节点会话",
-          probe: {
-            transport: "stdio",
-            acquire: () => Promise.resolve({
-              server: { type: "stdio", service: "workflow-result" },
-            }),
-          },
-        }),
-      "workflow:result-mcp-catalog",
-    );
+    if (tools) {
+      scoped.effect(
+        () =>
+          scoped.mcp.registerBuiltin({
+            id: "aaw-workflow-result",
+            name: "工作流执行",
+            description: "执行工作流步骤时查看工单、读取知识和结果、交付本步结果。",
+            scope: "支持 HTTP MCP 的 Desktop 会话",
+            probe: { transport: "http", acquire: tools.probeServer },
+          }),
+        "workflow:result-mcp-catalog",
+      );
+    }
   });
   ctx.effect(() => () => {
     detachHost();

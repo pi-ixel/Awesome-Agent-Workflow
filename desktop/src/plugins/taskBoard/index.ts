@@ -121,7 +121,6 @@ export function apply(ctx: Context) {
       },
       true,
     );
-    await project.sessions.pluginSessionReady(target);
     if (!project.conversation.send(target, prompt))
       throw new Error("消息没有发出，可以打开会话重新发送");
   };

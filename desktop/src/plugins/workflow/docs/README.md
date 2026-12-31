@@ -9,7 +9,8 @@
 - `sessionHost/`：节点会话宿主（ADR 037），应答引擎的拉起 / 开始一轮 / 等结束 / 停止 /
   问题池帧。`nodeSessionHost.ts`：节点会话就是应用的普通会话，经 `project.sessions`
   打开、以插件消息发任务说明、订阅轮次与事件，不自己持有连接，也不转发用户消息；
-  `resultChannel.ts` 按 Agent 能力选择结果工具的连接方式（ADR 024 §9-3）；
+  `sessionTools.ts` 给每个新建的会话带上工作流工具，把 Agent 的调用转给引擎，清单在
+  `toolDefinitions.ts`（ADR 042）；
   `trackerRelay.ts` / `transport.ts` 持有问题池 tracker 进程。
 - `status/`：`workflowService.ts` 是对外服务（工作流库、启动、继续、核验、重试、停止、
   运行列表、画布快照、会话关联）；`library.ts` 解析工作流库返回；`snapshot.ts` 把引擎

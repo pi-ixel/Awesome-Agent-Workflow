@@ -24,7 +24,6 @@ interface ActiveSession {
   readonly events: ToolEvent[];
   cursor: number;
   turnId: string | null;
-  sent: boolean;
 }
 
 type AgentProject = {
@@ -32,7 +31,6 @@ type AgentProject = {
     ProjectService["sessions"],
     | "openPluginSession"
     | "closePluginSession"
-    | "pluginSessionReady"
     | "watchTurns"
     | "watchEvents"
     | "activity"
@@ -164,7 +162,6 @@ export function createToolAgentSessions(
         events: [],
         cursor: 0,
         turnId: null,
-        sent: false,
       };
       const state = session;
       const append = (type: string, fields: Record<string, unknown> = {}) => {
@@ -187,7 +184,6 @@ export function createToolAgentSessions(
               error: event.error?.slice(0, textChunkSize) ?? null,
             });
             state.turnId = null;
-            state.sent = false;
           }
         }),
       );
@@ -261,21 +257,12 @@ export function createToolAgentSessions(
         if (session.turnId) throw new Error("当前轮次仍在进行。");
         const turnId = crypto.randomUUID();
         session.turnId = turnId;
-        session.sent = false;
         try {
-          await project.sessions.pluginSessionReady(target);
-          assertOwner(request);
-          if (active.get(id) !== session) throw new Error("Agent 会话已关闭。");
-          if (session.turnId !== turnId) throw new Error("消息发送已取消。");
-          session.sent = true;
           if (!project.conversation.send(target, text))
             throw new Error("Agent 消息未能发出。");
           return { turnId };
         } catch (error) {
-          if (session.turnId === turnId) {
-            session.turnId = null;
-            session.sent = false;
-          }
+          if (session.turnId === turnId) session.turnId = null;
           throw error;
         }
       }
@@ -310,8 +297,7 @@ export function createToolAgentSessions(
       }
       case "cancel":
         if (!session.turnId) return false;
-        if (session.sent) project.conversation.cancel(target);
-        else session.turnId = null;
+        project.conversation.cancel(target);
         return true;
       case "close":
         await close(id, session);

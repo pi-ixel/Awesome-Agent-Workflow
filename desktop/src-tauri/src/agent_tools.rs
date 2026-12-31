@@ -16,6 +16,8 @@ use tokio::net::{TcpListener, TcpStream};
 use tokio::sync::{Mutex, oneshot};
 
 const CALL_EVENT: &str = "aaw://agent-tool-call";
+/// Agent 读过某个令牌的工具清单：给工具的插件据此知道 Agent 手里真的有工具。
+const LISTED_EVENT: &str = "aaw://agent-tools-listed";
 /// 多数 Agent 等一次工具调用最多 60 秒，要赶在它放弃之前说明原因。
 const CALL_TIMEOUT: Duration = Duration::from_secs(50);
 const FALLBACK_PROTOCOL_VERSION: &str = "2025-06-18";
@@ -149,7 +151,10 @@ async fn serve(mut stream: TcpStream, inner: &Inner, app: &AppHandle) -> Result<
         Some(token) => inner.tokens.lock().await.get(token).cloned(),
         None => None,
     };
-    let request = serde_json::from_slice(&body).unwrap_or(Value::Null);
+    let request: Value = serde_json::from_slice(&body).unwrap_or(Value::Null);
+    if set.is_some() && request["method"] == "tools/list" {
+        let _ = app.emit(LISTED_EVENT, &token);
+    }
     let response = match set {
         None => unauthorized(&request),
         Some(set) => match respond(&request, &set) {

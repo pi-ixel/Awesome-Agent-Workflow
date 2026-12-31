@@ -866,7 +866,12 @@ fn drive_agent_step<H: Host>(
             // 没有 submit_workflow_result，再等多少轮也交付不了——显式失败交人工核验/
             // 授权重试，绝不冒充「等你回复」。工具还没换上的轮次不算。
             let had_tools = tools_from.is_some_and(|first| ended.turn >= first);
-            if had_tools && ended.outcome == TurnOutcome::Completed && !actor.results.tools_listed()? {
+            // Desktop 的会话自带工具，读没读过清单由宿主说（ADR 042）。
+            let listed = match state.tools_listed {
+                Some(listed) => listed,
+                None => actor.results.tools_listed()?,
+            };
+            if had_tools && ended.outcome == TurnOutcome::Completed && !listed {
                 return Err("RESULT_CHANNEL_UNREACHABLE".into());
             }
         }

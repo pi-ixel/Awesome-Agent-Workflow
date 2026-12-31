@@ -107,7 +107,7 @@ mod tests {
     use crate::session_host::{EndedTurn, TurnOutcome};
 
     fn state(seq: u64, running: Option<u64>) -> SessionState {
-        SessionState { seq, running, ended: None }
+        SessionState { seq, running, ..Default::default() }
     }
 
     #[test]
@@ -117,7 +117,7 @@ mod tests {
         assert!(!board.report("s", state(4, None)), "旧的一份丢弃");
         assert!(!board.report("s", state(5, None)), "重复的一份丢弃");
         assert_eq!(board.state("s"), Some(state(5, Some(5))));
-        let ended = SessionState { seq: 7, running: None, ended: Some(EndedTurn { turn: 5, outcome: TurnOutcome::Cancelled, error: None }) };
+        let ended = SessionState { seq: 7, running: None, ended: Some(EndedTurn { turn: 5, outcome: TurnOutcome::Cancelled, error: None }), ..Default::default() };
         assert!(board.report("s", ended.clone()));
         assert_eq!(board.state("s"), Some(ended));
     }

@@ -113,7 +113,7 @@ describe("在会话里发起（ADR 039）", () => {
     } as never;
     const ui = createWorkflowWorkbench(workflow, workbench, { sessions: { openSessionFromEntry } } as never);
     ui.loadEntries();
-    return { ui, start, focusRun, openSessionFromEntry, listeners };
+    return { ui, start, focusRun, listeners };
   }
   const entry = async (ui: ReturnType<typeof launcher>["ui"]) => {
     await vi.waitFor(() => expect(ui.extension.slashEntries.getState()).toHaveLength(1));
@@ -121,7 +121,7 @@ describe("在会话里发起（ADR 039）", () => {
   };
 
   it("一句话装得下的起点是发送对象：用输入框里的文字发起，第一步接着用这个会话，右侧打开运行", async () => {
-    const { ui, start, focusRun } = launcher([{ id: "agent", label: "Agent", status: "pass", message: "", hint: "" }]);
+    const { ui, start, focusRun, listeners } = launcher([{ id: "agent", label: "Agent", status: "pass", message: "", hint: "" }]);
     const command = await entry(ui);
     expect(command.placeholder).toBe("本次需求，Enter 开始运行");
     await command.submit!({ session, text: "给登录页加验证码" });
@@ -130,12 +130,6 @@ describe("在会话里发起（ADR 039）", () => {
       { revision: "rev", acceptedWarnings: [] },
     );
     expect(focusRun).toHaveBeenCalledWith("run-9");
-  });
-
-  it("Agent 接不上发起的会话、第一步开在了新会话时，把它打开到中间", async () => {
-    const { ui, openSessionFromEntry, listeners } = launcher([], (runId) => ({ type: "session-task-sent", runId, sessionId: "s-new" }));
-    await (await entry(ui)).submit!({ session, text: "x" });
-    await vi.waitFor(() => expect(openSessionFromEntry).toHaveBeenCalledWith("D:/p", "s-new"));
     expect(listeners.size).toBe(0);
   });
 

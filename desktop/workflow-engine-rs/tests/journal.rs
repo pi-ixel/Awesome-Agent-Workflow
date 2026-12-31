@@ -727,7 +727,7 @@ fn inactive_startup_failure_does_not_overwrite_owned_or_existing_diagnostics() {
 }
 
 fn state(seq: u64, running: Option<u64>, ended: Option<(u64, TurnOutcome)>) -> SessionState {
-    SessionState { seq, running, ended: ended.map(|(turn, outcome)| EndedTurn { turn, outcome, error: None }) }
+    SessionState { seq, running, ended: ended.map(|(turn, outcome)| EndedTurn { turn, outcome, error: None }), ..Default::default() }
 }
 
 /// 轮次记录（ADR 040）：会话报告照实记进它挂着的那一步，运行停着也记；只算发过

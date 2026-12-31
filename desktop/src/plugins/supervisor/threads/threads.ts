@@ -749,7 +749,6 @@ export function createThreads(deps: {
     },
   ): Promise<ThreadTarget> {
     const target = await open(threadId);
-    await sessions.pluginSessionReady(target);
     // 用户正在说话、它还在回复时，等这一轮结束。
     await whenIdle(target);
     const { text, display } = pluginMessage({
@@ -774,7 +773,6 @@ export function createThreads(deps: {
   /** 用户在界面上点出来的一句话，等于他自己在对话里说；它还在回复时排着，看得到、撤得掉。 */
   async function tell(threadId: string, text: string): Promise<void> {
     const target = await open(threadId);
-    await sessions.pluginSessionReady(target);
     if (!conversation.enqueue(target, text)) throw new Error("消息没有发出");
   }
 

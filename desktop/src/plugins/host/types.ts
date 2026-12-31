@@ -776,6 +776,8 @@ export interface AgentToolsHost {
   unbind(token: string): Promise<void>;
   /** 所有插件的调用都会收到，按令牌认自己的。 */
   listen(receive: (call: AgentToolCall) => void): Promise<() => void>;
+  /** 某个令牌的工具清单被 Agent 读过了（所有插件的都会收到）。 */
+  onListed(receive: (token: string) => void): Promise<() => void>;
   reply(callId: string, text: string, isError: boolean): Promise<void>;
 }
 

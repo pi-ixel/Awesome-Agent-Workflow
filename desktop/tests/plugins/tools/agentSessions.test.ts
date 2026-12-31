@@ -24,9 +24,6 @@ function fixture() {
   const open = vi.fn<Services["sessions"]["openPluginSession"]>(() =>
     Promise.resolve(target),
   );
-  const ready = vi.fn<Services["sessions"]["pluginSessionReady"]>(() =>
-    Promise.resolve(),
-  );
   const send = vi.fn<Services["conversation"]["send"]>(() => true);
   const cancel = vi.fn();
   const getState = () => ({ entries: {}, unreadReplies: {} });
@@ -34,7 +31,6 @@ function fixture() {
     sessions: {
       openPluginSession: open,
       closePluginSession: close,
-      pluginSessionReady: ready,
       activity: {
         getState,
         getInitialState: getState,
@@ -104,7 +100,6 @@ function fixture() {
     open,
     close,
     send,
-    ready,
     cancel,
     call,
     create,
@@ -205,19 +200,9 @@ describe("个人工具 Agent 会话", () => {
     ]);
   });
 
-  it("取消尚在等待会话就绪的发送，且回执失效时释放新会话", async () => {
+  it("回执失效时释放新会话", async () => {
     const f = fixture();
-    const sessionId = await f.create();
-    let finishReady = () => {};
-    const ready = new Promise<void>((resolve) => {
-      finishReady = resolve;
-    });
-    f.ready.mockReturnValueOnce(ready);
-    const pending = f.call("send", { sessionId, text: "不应发送" });
-    expect(await f.call("cancel", { sessionId })).toEqual([true, null]);
-    finishReady();
-    expect(await pending).toEqual([null, "消息发送已取消。"]);
-    expect(f.send).not.toHaveBeenCalled();
+    await f.create();
     f.reply.mockResolvedValueOnce(false);
     await f.call("create");
     expect(f.close).toHaveBeenCalledTimes(1);

@@ -5,7 +5,7 @@ export type BuiltinMcpProbeTarget =
   | McpServerHttp
   | {
       readonly type: "stdio";
-      readonly service: "workflow-authoring" | "workflow-result";
+      readonly service: "workflow-authoring";
     };
 
 export interface McpProfile {

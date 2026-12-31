@@ -372,7 +372,7 @@ export function createWorkflowWorkbench(
       }
       warned.delete(key);
       // 先订阅再启动：第一步的任务可能很快就进到会话。
-      const handover = taskHandover(session.workspacePath, session.sessionId);
+      const handover = taskHandover();
       let runId: string;
       try {
         ({ runId } = await workflow.start(request, {
@@ -389,11 +389,11 @@ export function createWorkflowWorkbench(
       await handover.wait(runId);
     };
   /**
-   * 等第一步的任务进到会话（ADR 039）：进到发起的会话里就完成；兜底开在了新会话里
-   * 就把它打开到中间；第一步之前运行就出错了，把原因交还给输入框。等太久不再拦着
+   * 等第一步的任务进到会话（ADR 039）：进到发起的会话里就完成；第一步之前运行就
+   * 出错了，把原因交还给输入框。等太久不再拦着
    * 用户，运行在右侧照常可看。
    */
-  function taskHandover(projectPath: string, sessionId: string) {
+  function taskHandover() {
     const seen: WorkflowEvent[] = [];
     let settle: ((event: WorkflowEvent) => void) | null = null;
     const stop = workflow.subscribe((event) => {
@@ -414,11 +414,7 @@ export function createWorkflowWorkbench(
         settle = (event) => {
           if (event.runId !== runId) return;
           if (event.type === "session-task-sent") {
-            const target = typeof event.sessionId === "string" ? event.sessionId : sessionId;
-            finish(() => {
-              if (target !== sessionId) openNodeSession(target, projectPath, runId);
-              resolve();
-            });
+            finish(() => resolve());
           } else if (event.type === "run-error") {
             finish(() => reject(new Error(errorLine(event.message ?? "WORKFLOW_RUN_FAILED"))));
           } else {

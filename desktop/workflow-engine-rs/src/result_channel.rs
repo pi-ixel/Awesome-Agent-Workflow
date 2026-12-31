@@ -227,6 +227,18 @@ impl ResultChannel {
             .map_err(|_| "RESULT_CHANNEL_LOCKED")?
             .tools_listed)
     }
+    /// 这个角色此刻是否有一步在等结果。
+    pub fn accepting(&self) -> bool {
+        self.state.lock().is_ok_and(|state| state.accepting)
+    }
+    /// 执行一次工具调用（ADR 042）：Desktop 的会话从新建起就带着这组工具，
+    /// 调用经服务协议 `session-tool-call` 到这里，返回 MCP 工具结果。
+    pub fn call_tool(&self, name: &str, arguments: &Value) -> Value {
+        let request = json!({"id":1,"method":"tools/call","params":{"name":name,"arguments":arguments}});
+        http_rpc(&request, &self.state)
+            .and_then(|mut response| response.get_mut("result").map(Value::take))
+            .unwrap_or_else(|| tool_response(json!({"error":"工作流没有这个工具"})))
+    }
     pub fn has_result(&self) -> Result<bool, String> {
         Ok(self
             .state
@@ -358,6 +370,72 @@ pub(crate) fn validate(value: &Value, schema: &Value) -> bool {
         None => true,
         _ => false,
     }
+}
+
+/// 结果不合要求时告诉 Agent 哪里不对。工具参数是通用格式（各节点要交的字段
+/// 写在工单里），所以要说到字段，Agent 才能自己改对。
+fn result_problem(value: &Value, schema: &Value) -> Option<String> {
+    if validate(value, schema) {
+        return None;
+    }
+    let mut problems = Vec::new();
+    match (value.as_object(), schema["properties"].as_object()) {
+        (Some(object), Some(properties)) => {
+            let missing: Vec<&str> = schema["required"]
+                .as_array()
+                .into_iter()
+                .flatten()
+                .filter_map(Value::as_str)
+                .filter(|name| !object.contains_key(*name))
+                .collect();
+            if !missing.is_empty() {
+                problems.push(format!("缺少 {}", missing.join("、")));
+            }
+            for (name, given) in object {
+                match properties.get(name) {
+                    Some(expected) if !validate(given, expected) => {
+                        problems.push(format!("{name} 应为 {}", expectation(expected)));
+                    }
+                    None if schema["additionalProperties"] == false => {
+                        problems.push(format!("没有 {name} 这个字段"));
+                    }
+                    _ => {}
+                }
+            }
+        }
+        (None, _) if schema["type"] == "object" => problems.push("result 应为对象".into()),
+        _ => {}
+    }
+    let detail = if problems.is_empty() { String::new() } else { format!("：{}", problems.join("；")) };
+    Some(format!("结果不符合当前动作的交付要求{detail}。请按工单里【要交的结果】修改后重新提交"))
+}
+fn expectation(schema: &Value) -> String {
+    if let Some(options) = schema["enum"].as_array() {
+        let options: Vec<String> = options.iter().map(|v| v.as_str().map_or_else(|| v.to_string(), str::to_owned)).collect();
+        return options.join(" / ");
+    }
+    match schema["type"].as_str() {
+        Some("object") => "符合要求的对象",
+        Some("array") => "符合要求的列表",
+        Some("string") => "文字",
+        Some("boolean") => "true 或 false",
+        Some("number") => "数字",
+        Some("integer") => "整数",
+        _ => "工单要求的内容",
+    }
+    .into()
+}
+/// 参数是通用格式时，有的模型会把整个对象写成 JSON 文字：能解析就按对象收。
+fn submitted(value: &Value, schema: &Value) -> Value {
+    if schema["type"] == "object"
+        && let Some(object) = value
+            .as_str()
+            .and_then(|text| serde_json::from_str::<Value>(text).ok())
+            .filter(Value::is_object)
+    {
+        return object;
+    }
+    value.clone()
 }
 
 /// Reject schema constraints this runtime cannot enforce instead of silently
@@ -782,19 +860,17 @@ fn http_rpc(msg: &Value, state: &Mutex<State>) -> Option<Value> {
             }
         }
         Some("tools/call") if msg["params"]["name"] == "submit_workflow_result" => {
-            let result = &msg["params"]["arguments"]["result"];
+            let result = submitted(&msg["params"]["arguments"]["result"], &state.schema);
             let error = if !state.accepting {
-                Some("当前没有等待结果的动作")
+                Some("当前没有等待结果的动作".to_owned())
             } else if state.result.is_some() {
-                Some("本次动作已经提交结果")
-            } else if !validate(result, &state.schema) {
-                Some("结果不符合当前动作的交付要求，请检查工具参数")
+                Some("本次动作已经提交结果".to_owned())
+            } else if let Some(problem) = result_problem(&result, &state.schema) {
+                Some(problem)
+            } else if record_submission(&mut state, &result).is_err() {
+                Some("结果保存失败，尚未提交，请重试".to_owned())
             } else {
-                if record_submission(&mut state, result).is_err() {
-                    Some("结果保存失败，尚未提交，请重试")
-                } else {
-                    None
-                }
+                None
             };
             match error {
                 Some(text) => json!({"isError":true,"content":[{"type":"text","text":text}]}),
@@ -846,16 +922,6 @@ const METHOD_NOT_FOUND: &str = "MCP_METHOD_NOT_FOUND";
 
 /// MCP stdio entry point; stdout contains only JSON-RPC messages.
 pub fn serve_mcp(addr: &str, token: &str) -> Result<(), String> {
-    serve_mcp_connection(addr, token, false)
-}
-
-pub fn serve_mcp_inspection() -> Result<(), String> {
-    // 复用结果通道与 stdio 桥。这个临时通道没有运行、节点或工作目录。
-    let channel = ResultChannel::new(json!({"type":"object"}))?;
-    serve_mcp_connection(&channel.addr, &channel.token, true)
-}
-
-fn serve_mcp_connection(addr: &str, token: &str, is_inspection: bool) -> Result<(), String> {
     let stdin = std::io::stdin();
     let mut out = std::io::stdout().lock();
     for line in stdin.lock().lines() {
@@ -886,7 +952,6 @@ fn serve_mcp_connection(addr: &str, token: &str, is_inspection: bool) -> Result<
             }
             Some("ping") => json!({}),
             Some("tools/list") => call_bridge(addr, token, "tools", Value::Null)?,
-            Some("tools/call") if is_inspection => return Err(METHOD_NOT_FOUND.into()),
             Some("tools/call") if msg["params"]["name"] == "capture_workflow_artifact" => {
                 tool_response(call_bridge(
                     addr,
@@ -1066,6 +1131,26 @@ mod tests {
         assert!(err.contains("other.md") && err.contains("svg-motion.md"), "{err}");
     }
 
+    /// ADR 042：会话里的工具是通用格式，调用经 `call_tool` 进来；交错了要说清
+    /// 是哪个字段，写成 JSON 文字的对象也收；没有等结果的步骤时什么也不改。
+    #[test]
+    fn tool_calls_explain_which_fields_are_wrong() {
+        let schema = json!({"type":"object","properties":{"status":{"enum":["ready"]},"evidence":{"type":"string"}},"required":["status","evidence"],"additionalProperties":false});
+        let channel = ResultChannel::new(schema.clone()).unwrap();
+        let submit = |result: Value| channel.call_tool("submit_workflow_result", &json!({ "result": result }));
+        let idle = submit(json!({"status":"ready","evidence":"x"}));
+        assert_eq!(idle["isError"], true);
+        assert!(!channel.has_result().unwrap());
+        channel.begin(schema).unwrap();
+        let text = submit(json!({"status":"done","note":1}))["content"][0]["text"].as_str().unwrap().to_owned();
+        for part in ["缺少 evidence", "status 应为 ready", "没有 note 这个字段"] {
+            assert!(text.contains(part), "{text}");
+        }
+        assert!(!channel.has_result().unwrap());
+        assert!(submit(json!("{\"status\":\"ready\",\"evidence\":\"x\"}")).get("isError").is_none());
+        assert_eq!(channel.finish().unwrap(), json!({"status":"ready","evidence":"x"}));
+        assert_eq!(channel.call_tool("nope", &json!({}))["isError"], true);
+    }
     #[test]
     fn completed_results_can_be_listed_and_read_without_replacing_them() {
         let channel = ResultChannel::new(json!({"type":"object"})).unwrap();

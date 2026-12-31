@@ -100,10 +100,6 @@ it("交给 Agent：直接发标题和备注，先关联再发消息，任务进�
     vi.spyOn(context.project.sessions, "openPluginSession").mockImplementation(
       open,
     );
-    vi.spyOn(
-      context.project.sessions,
-      "pluginSessionReady",
-    ).mockResolvedValue();
     vi.spyOn(context.project.conversation, "send").mockImplementation(send);
   });
   try {
@@ -140,10 +136,6 @@ it("消息没发出时会话仍挂在任务上", async () => {
     vi.spyOn(context.project.sessions, "openPluginSession").mockResolvedValue(
       target,
     );
-    vi.spyOn(
-      context.project.sessions,
-      "pluginSessionReady",
-    ).mockResolvedValue();
     vi.spyOn(context.project.conversation, "send").mockReturnValue(false);
   });
   try {

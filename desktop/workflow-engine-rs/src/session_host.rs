@@ -127,6 +127,10 @@ pub struct SessionState {
     /// 最近结束的一轮；宿主不知道（例如页面刚重载）时为空。
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub ended: Option<EndedTurn>,
+    /// Agent 有没有读过工作流工具的清单（ADR 042）。宿主确知没读过才报 false；
+    /// 说不准时不报。
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub tools_listed: Option<bool>,
 }
 
 /// 一个已建立、可驱动轮次的节点会话。引擎对会话的感知只有宿主报告的会话

@@ -13,14 +13,12 @@ pub struct NameValue {
 #[serde(rename_all = "kebab-case")]
 pub enum StdioService {
     WorkflowAuthoring,
-    WorkflowResult,
 }
 
 impl StdioService {
     fn argument(self) -> &'static str {
         match self {
             Self::WorkflowAuthoring => "--probe-authoring-mcp",
-            Self::WorkflowResult => "--probe-result-mcp",
         }
     }
 }
@@ -129,20 +127,16 @@ mod tests {
 
     #[test]
     fn stdio_allows_only_the_bundled_workflow_probe_modes() {
-        for (service, expected) in [
-            ("workflow-authoring", "--probe-authoring-mcp"),
-            ("workflow-result", "--probe-result-mcp"),
-        ] {
-            let Target::Stdio { service } = serde_json::from_value(json!({
-                "type": "stdio", "service": service,
-            }))
-            .unwrap() else {
-                panic!("预期 stdio 检测目标");
-            };
-            assert_eq!(service.argument(), expected);
-        }
+        let Target::Stdio { service } = serde_json::from_value(json!({
+            "type": "stdio", "service": "workflow-authoring",
+        }))
+        .unwrap() else {
+            panic!("预期 stdio 检测目标");
+        };
+        assert_eq!(service.argument(), "--probe-authoring-mcp");
         for invalid in [
             json!({"type":"stdio","service":"arbitrary"}),
+            json!({"type":"stdio","service":"workflow-result"}),
             json!({"type":"stdio","service":"workflow-authoring","command":"arbitrary"}),
         ] {
             assert!(serde_json::from_value::<Target>(invalid).is_err());

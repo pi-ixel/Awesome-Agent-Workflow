@@ -78,6 +78,7 @@ const CODES: Readonly<Record<string, Entry>> = {
   SUBFLOW_INPUT_MUST_BE_OBJECT: { title: "子流程输入格式不正确", hint: "请检查工作流源码里调用子流程的输入。" },
   NODE_RESULT_INVALID: { title: "节点提交的结果不符合工作流要求的格式。", hint: "可以在会话里让 Agent 按要求重新提交。" },
   NODE_RESULT_MUST_BE_OBJECT: { title: "节点提交的结果不符合工作流要求的格式。", hint: "可以在会话里让 Agent 按要求重新提交。" },
+  RESULT_CHANNEL_UNREACHABLE: { title: "Agent 没有拿到工作流工具，这一步的结果交不上来。", hint: "请重启应用，再在节点上点「处置…」重跑这一步；仍然失败请把技术详情发给维护者。" },
   EVENT_DELIVERY_FAILED: { title: "运行事件未能送达，请刷新后检查状态" },
   EVIDENCE_REQUIRED: { title: "请写明你核验的依据。" },
   WORKFLOW_EVIDENCE_REQUIRED: { title: "请写明你核验的依据。" },

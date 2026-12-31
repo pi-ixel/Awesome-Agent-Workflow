@@ -80,20 +80,6 @@ export interface TrackerStartParamsWire {
   readonly session: string;
 }
 
-/** 结果通道的可达方式（result_channel.rs ResultChannelOffer 的 serde 形状）。 */
-export interface ResultChannelOfferWire {
-  readonly name: string;
-  readonly stdio: {
-    readonly command: string;
-    readonly args: readonly string[];
-    readonly env: readonly { readonly name: string; readonly value: string }[];
-  };
-  readonly http: {
-    readonly url: string;
-    readonly headers: readonly { readonly name: string; readonly value: string }[];
-  };
-}
-
 /**
  * 引擎→Desktop 的 spawn 请求载荷（session_host.rs SessionRequirement 的
  * serde 形状；字段是信封——动作身份 + 配置，不含会话内容）。
@@ -106,14 +92,8 @@ export interface SpawnRequirementWire {
   /** 按角色指定的模型（ADR 036）；建新会话后经 session/set_model 设置。 */
   readonly model?: string | null;
   readonly profile: string | null;
-  /** 调用方配置的 MCP 清单（标准 ACP 元素，serde_json::Value 原样过线；
-   * 不含结果通道）。sessionHost 经 standardMcpServers 收窄后下发。 */
-  readonly mcp_servers: unknown;
-  /** 结果通道的全部可达方式（ADR 024 §9-3）；宿主握手后按
-   * resultChannel.ts 的唯一规则选定一种追加到 MCP 清单。 */
-  readonly result_channel?: ResultChannelOfferWire | null;
   readonly resume_session_id: string | null;
-  /** resume_session_id 是发起运行的会话（ADR 039）：接不上时改开新会话。 */
+  /** resume_session_id 是发起运行的会话（ADR 039）。 */
   readonly entry_session?: boolean;
   /** 问题池 tracker 启动参数（二期-3；仅 agent 节点的运行携带）。 */
   readonly question_tracker?: TrackerStartParamsWire | null;

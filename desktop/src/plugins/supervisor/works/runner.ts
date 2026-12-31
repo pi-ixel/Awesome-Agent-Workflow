@@ -669,7 +669,6 @@ export function createWorkRunner(deps: RunnerDeps) {
           ),
         );
       await whenIdle(session);
-      await sessions.pluginSessionReady(session);
       const latest = matters.get(matterId);
       const ready = workOf(matterId, workId);
       if (!latest || !isOpen(latest) || ready?.status !== "running") return;
@@ -772,7 +771,6 @@ export function createWorkRunner(deps: RunnerDeps) {
       await link(matter.id, work.id, session);
     }
     await whenIdle(session);
-    await sessions.pluginSessionReady(session);
     const latest = matters.get(matter.id) ?? matter;
     // 上次没能把交代发出去的，这次一起发。
     if (work.isSent) send(session, sayMessage(latest, text));

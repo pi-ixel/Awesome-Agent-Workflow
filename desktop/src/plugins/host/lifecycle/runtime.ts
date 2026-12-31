@@ -381,6 +381,13 @@ export class DesktopHost implements HostService {
                 ({ payload }) => receive(payload),
               );
             }),
+          onListed: (receive) =>
+            this.resources.listen(async () => {
+              const { listen } = await import("@tauri-apps/api/event");
+              return listen<string>("aaw://agent-tools-listed", ({ payload }) =>
+                receive(payload),
+              );
+            }),
         }
       : undefined;
     this.sessionRecords = isTauriEnv()

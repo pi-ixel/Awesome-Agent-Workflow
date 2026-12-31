@@ -403,7 +403,7 @@ impl HostState {
                 }
                 None => previous.ended,
             };
-            let state = SessionState { seq, running: running.then_some(seq), ended };
+            let state = SessionState { seq, running: running.then_some(seq), ended, ..Default::default() };
             states.insert(session.to_owned(), state.clone());
             state
         };
@@ -732,7 +732,7 @@ impl NodeSession for InProcessSession {
         let stop = self.agent.prompt(&request.prompt);
         let (outcome, error) = outcome_of(&stop);
         self.seq += 1;
-        self.state = SessionState { seq: self.seq, running: None, ended: Some(EndedTurn { turn, outcome, error }) };
+        self.state = SessionState { seq: self.seq, running: None, ended: Some(EndedTurn { turn, outcome, error }), ..Default::default() };
         Ok(turn)
     }
     fn wait_state(&mut self, after: u64, cancel: Arc<AtomicBool>) -> Result<SessionState, String> {
