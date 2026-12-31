@@ -1,7 +1,7 @@
 use super::host::NativeBounds;
 use super::native_glass::{
-    NativeGlassBackend, NativeGlassCall, capsule_layout, synchronize_native_glass,
-    visible_capsule_layout,
+    NativeGlassBackend, NativeGlassCall, capsule_layout, should_show_capsule,
+    synchronize_native_glass, visible_capsule_layout,
 };
 
 fn page_bounds() -> NativeBounds {
@@ -84,6 +84,96 @@ fn td_041_u05_capsule_is_clamped_to_visible_parent() {
             height: 52.0,
         }
     );
+}
+
+#[test]
+fn capsule_never_escapes_narrow_or_minimized_parent_window() {
+    let tiny_parent = NativeBounds {
+        x: 0.0,
+        y: 0.0,
+        width: 150.0,
+        height: 40.0,
+    };
+    let clamped = visible_capsule_layout(
+        NativeBounds {
+            x: 500.0,
+            y: 600.0,
+            width: 800.0,
+            height: 600.0,
+        },
+        tiny_parent,
+        96,
+    );
+    assert!(clamped.x >= tiny_parent.x);
+    assert!(clamped.y >= tiny_parent.y);
+    assert!(clamped.x + clamped.width <= tiny_parent.x + tiny_parent.width);
+    assert!(clamped.y + clamped.height <= tiny_parent.y + tiny_parent.height);
+
+    let parent = NativeBounds {
+        x: 0.0,
+        y: 0.0,
+        width: 1200.0,
+        height: 800.0,
+    };
+    assert!(should_show_capsule(
+        page_bounds(),
+        parent,
+        true,
+        true,
+        true,
+        false
+    ));
+    // 最小化、主窗隐藏、页面不可见、或视口完全在主窗外时必须隐藏胶囊。
+    assert!(!should_show_capsule(
+        page_bounds(),
+        parent,
+        true,
+        true,
+        true,
+        true
+    ));
+    assert!(!should_show_capsule(
+        page_bounds(),
+        parent,
+        true,
+        true,
+        false,
+        false
+    ));
+    assert!(!should_show_capsule(
+        page_bounds(),
+        parent,
+        true,
+        false,
+        true,
+        false
+    ));
+    assert!(!should_show_capsule(
+        NativeBounds {
+            x: 1300.0,
+            y: 0.0,
+            width: 400.0,
+            height: 300.0,
+        },
+        parent,
+        true,
+        true,
+        true,
+        false
+    ));
+    assert!(!should_show_capsule(
+        page_bounds(),
+        NativeBounds {
+            x: 0.0,
+            y: 0.0,
+            width: 0.0,
+            height: 0.0,
+        },
+        true,
+        true,
+        true,
+        false
+    ));
 }
 
 #[derive(Default)]

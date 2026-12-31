@@ -7,6 +7,7 @@ import type { ContentBlock } from "../../../../contracts/agent/session.ts";
 import { MessageAttachments } from "./MessageAttachments.tsx";
 import { decodeAnnotationMessage } from "../../composer/annotationMessage.ts";
 import { AnnotationSummary } from "./AnnotationSummary.tsx";
+import { BrowserElementSummary } from "./BrowserElementSummary.tsx";
 import { Fragment, memo } from "react";
 import {
   promptWithEditableSkills,
@@ -85,6 +86,12 @@ function UserMessageBase({
       {annotated && (
         <AnnotationSummary className="" annotations={annotated.annotations} />
       )}
+      {!!annotated?.browserElements.length && (
+        <BrowserElementSummary
+          elements={annotated.browserElements}
+          className="flex max-w-full flex-wrap justify-end gap-1.5"
+        />
+      )}
       {(text.trim() || quotes.length > 0) && (
         <div
           data-user-message-bubble=""
@@ -101,7 +108,11 @@ function UserMessageBase({
           )}
         </div>
       )}
-      {showActions && (text.trim() || quotes.length || annotated?.files?.length) ? (
+      {showActions &&
+      (text.trim() ||
+        quotes.length ||
+        annotated?.files?.length ||
+        annotated?.browserElements.length) ? (
         <div className="flex items-center gap-0.5 opacity-0 transition-opacity focus-within:opacity-100 group-hover:opacity-100 [@media(hover:none)]:opacity-100">
           <IconButton iconSize="compact"
             type="button"

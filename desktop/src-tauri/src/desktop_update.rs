@@ -220,8 +220,12 @@ fn verify(envelope: &Envelope, key: &str) -> Result<Manifest, String> {
     }
     Ok(data)
 }
+pub(super) fn shell_path(path: &Path) -> PathBuf {
+    crate::storage_location::strip_verbatim_prefix(path)
+}
+
 fn folder(app: &AppHandle) -> Result<PathBuf, String> {
-    let path = crate::storage_location::updates_dir(app)?;
+    let path = shell_path(&crate::storage_location::updates_dir(app)?);
     std::fs::create_dir_all(&path).map_err(|e| e.to_string())?;
     Ok(path)
 }
@@ -1451,12 +1455,11 @@ pub async fn update_install(app: AppHandle) -> Result<(), String> {
         installed_location(&app.package_info().name).ok_or("无法确认安装位置，请手动更新")?;
     #[cfg(windows)]
     {
-        use std::os::windows::process::CommandExt;
         // An independent helper waits for this process to fully exit, observes NSIS,
         // and owns restart. Do not exit until it acknowledges the handoff on disk.
-        let destination = nsis_destination(&location)?;
+        let _ = nsis_destination(&location)?;
         incremental::installation_space(&app, &data, 0).await?;
-        let dir = folder(&app)?;
+        let dir = shell_path(&folder(&app)?);
         let helper = dir.join("update-handoff.ps1");
         let ready = dir.join(format!("handoff-{}.ready", std::process::id()));
         let log = dir.join("last-install.log");
@@ -1475,37 +1478,19 @@ pub async fn update_install(app: AppHandle) -> Result<(), String> {
             .map(PathBuf::from)
             .ok_or("无法定位 Windows 系统目录")?
             .join("System32/WindowsPowerShell/v1.0/powershell.exe");
-        let mut child = std::process::Command::new(powershell)
-            .args([
-                "-NoProfile",
-                "-NonInteractive",
-                "-ExecutionPolicy",
-                "Bypass",
-                "-File",
-            ])
-            .arg(&helper)
-            .arg("-ParentPid")
-            .arg(std::process::id().to_string())
-            .arg("-Installer")
-            .arg(&path)
-            .arg("-Destination")
-            .arg(&destination[3..])
-            .arg("-Executable")
-            .arg(location.join("desktop.exe"))
-            .arg("-Ready")
-            .arg(&ready)
-            .arg("-Log")
-            .arg(&log)
-            .arg("-ExpectedSha256")
-            .arg(&data.sha256)
-            .arg("-TargetVersion")
-            .arg(&data.version)
-            .arg("-InstalledShell")
-            .args(env.delta.iter().map(|_| "-Delta"))
-            .current_dir(&dir)
-            .creation_flags(0x0800_0000) // CREATE_NO_WINDOW; independent of the parent console.
-            .spawn()
-            .map_err(|e| format!("启动更新助手失败：{e}"))?;
+        let mut child = handoff_command(
+            &powershell,
+            &dir,
+            &path,
+            &location,
+            &ready,
+            &log,
+            &data.sha256,
+            &data.version,
+            env.delta.is_some(),
+        )?
+        .spawn()
+        .map_err(|e| format!("启动更新助手失败：{e}"))?;
         let mut acknowledged = false;
         for _ in 0..100 {
             if child.try_wait().map_err(|e| e.to_string())?.is_some() {
@@ -1537,12 +1522,78 @@ pub async fn update_install(app: AppHandle) -> Result<(), String> {
     #[allow(unreachable_code)]
     Ok(())
 }
+#[cfg(windows)]
+#[allow(clippy::too_many_arguments)]
+fn handoff_command(
+    powershell: &Path,
+    dir: &Path,
+    installer: &Path,
+    location: &Path,
+    ready: &Path,
+    log: &Path,
+    sha256: &str,
+    version: &str,
+    delta: bool,
+) -> Result<std::process::Command, String> {
+    use std::os::windows::process::CommandExt;
+    let dir = shell_path(dir);
+    let helper = dir.join("update-handoff.ps1");
+    let installer = shell_path(installer);
+    let destination = nsis_destination(location)?;
+    let executable = shell_path(&location.join("desktop.exe"));
+    let ready = shell_path(ready);
+    let log = shell_path(log);
+    for (label, candidate) in [
+        ("更新目录", &dir),
+        ("更新脚本", &helper),
+        ("安装包", &installer),
+        ("应用路径", &executable),
+        ("就绪标记", &ready),
+        ("更新日志", &log),
+    ] {
+        if candidate.to_string_lossy().starts_with(r"\\?\") {
+            return Err(format!("{label}包含 Windows 扩展路径前缀，无法启动更新助手"));
+        }
+    }
+    let mut command = std::process::Command::new(powershell);
+    command
+        .args([
+            "-NoProfile",
+            "-NonInteractive",
+            "-ExecutionPolicy",
+            "Bypass",
+            "-File",
+        ])
+        .arg(&helper)
+        .arg("-ParentPid")
+        .arg(std::process::id().to_string())
+        .arg("-Installer")
+        .arg(&installer)
+        .arg("-Destination")
+        .arg(&destination[3..])
+        .arg("-Executable")
+        .arg(&executable)
+        .arg("-Ready")
+        .arg(&ready)
+        .arg("-Log")
+        .arg(&log)
+        .arg("-ExpectedSha256")
+        .arg(sha256)
+        .arg("-TargetVersion")
+        .arg(version)
+        .arg("-InstalledShell")
+        .args(delta.then_some("-Delta"))
+        .current_dir(&dir)
+        .creation_flags(0x0800_0000); // CREATE_NO_WINDOW; independent of the parent console.
+    Ok(command)
+}
+
 #[tauri::command]
 pub fn update_open_folder(app: AppHandle) -> Result<(), String> {
     #[cfg(windows)]
     {
         std::process::Command::new("explorer.exe")
-            .arg(folder(&app)?)
+            .arg(shell_path(&folder(&app)?))
             .spawn()
             .map_err(|e| e.to_string())?;
     }
@@ -1772,6 +1823,88 @@ mod tests {
         );
         assert!(nsis_destination(Path::new("relative")).is_err());
         assert!(nsis_destination(Path::new("C:\\bad\"path")).is_err());
+    }
+    #[cfg(windows)]
+    #[test]
+    fn handoff_command_strips_verbatim_paths_and_runs_in_windows_powershell() {
+        let verbatim_dir = Path::new(r"\\?\D:\Custom Data\com.aaw.desktop\updates");
+        let command = handoff_command(
+            Path::new(r"C:\Windows\System32\WindowsPowerShell\v1.0\powershell.exe"),
+            verbatim_dir,
+            &verbatim_dir.join("abc.exe"),
+            Path::new(r"\\?\C:\Program Files\AAW Desktop"),
+            &verbatim_dir.join("handoff-1.ready"),
+            &verbatim_dir.join("last-install.log"),
+            &"a".repeat(64),
+            "0.1.140",
+            false,
+        )
+        .unwrap();
+        let args: Vec<String> = command
+            .get_args()
+            .map(|arg| arg.to_string_lossy().into_owned())
+            .collect();
+        assert!(
+            args.iter().all(|arg| !arg.starts_with(r"\\?\")),
+            "PowerShell args leaked verbatim prefix: {args:?}"
+        );
+        assert_eq!(
+            command.get_current_dir(),
+            Some(Path::new(r"D:\Custom Data\com.aaw.desktop\updates"))
+        );
+
+        let device_dir = Path::new(r"\\?\Volume{01234567-89ab-cdef-0123-456789abcdef}\updates");
+        assert!(handoff_command(
+            Path::new(r"C:\Windows\System32\WindowsPowerShell\v1.0\powershell.exe"),
+            device_dir,
+            &device_dir.join("abc.exe"),
+            Path::new(r"C:\Program Files\AAW Desktop"),
+            &device_dir.join("handoff-1.ready"),
+            &device_dir.join("last-install.log"),
+            &"a".repeat(64),
+            "0.1.140",
+            false,
+        )
+        .is_err());
+
+        // 端到端验证：输入经 canonicalize() 得到的真实 \\?\ 路径，Windows PowerShell 5.1 -File 必须能正常启动并落盘。
+        let tmp = tempfile::tempdir().unwrap();
+        let canonical_dir = tmp.path().canonicalize().unwrap();
+        assert!(
+            canonical_dir.to_string_lossy().starts_with(r"\\?\"),
+            "expected canonicalize() to return verbatim path on Windows: {}",
+            canonical_dir.display()
+        );
+        let ready = canonical_dir.join("handoff.ready");
+        let log = canonical_dir.join("last-install.log");
+        std::fs::write(
+            canonical_dir.join("update-handoff.ps1"),
+            "param([int]$ParentPid,[string]$Installer,[string]$Destination,[string]$Executable,[string]$Ready,[string]$Log,[string]$ExpectedSha256,[string]$TargetVersion,[switch]$InstalledShell,[switch]$Delta)\r\n[IO.File]::WriteAllText($Ready, 'ok')\r\n",
+        )
+        .unwrap();
+        let powershell = PathBuf::from(std::env::var_os("SystemRoot").unwrap())
+            .join("System32/WindowsPowerShell/v1.0/powershell.exe");
+        let output = handoff_command(
+            &powershell,
+            &canonical_dir,
+            &canonical_dir.join("setup.exe"),
+            &canonical_dir,
+            &ready,
+            &log,
+            &"a".repeat(64),
+            "0.1.140",
+            false,
+        )
+        .unwrap()
+        .output()
+        .unwrap();
+        assert!(
+            output.status.success(),
+            "PowerShell 5.1 failed: stdout={} stderr={}",
+            String::from_utf8_lossy(&output.stdout),
+            String::from_utf8_lossy(&output.stderr),
+        );
+        assert_eq!(std::fs::read_to_string(&ready).unwrap(), "ok");
     }
     #[test]
     fn offline_voice_pack_checks_content_before_activation() {

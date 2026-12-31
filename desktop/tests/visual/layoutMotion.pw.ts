@@ -1593,7 +1593,7 @@ test("最大化还原为窄窗时，右栏后方遮罩不隐藏浏览器原生�
   await expect.poll(nativeVisible).toBe(true);
 });
 
-test("右栏前方非模态浮层仍隐藏浏览器原生页面，移开后恢复", async ({ page }) => {
+test("右栏前方非模态浮层局部裁剪原生浏览器，模态页遮挡时隐藏并展示占位", async ({ page }) => {
   const nativeVisible = () =>
     page.evaluate(
       () =>
@@ -1602,6 +1602,20 @@ test("右栏前方非模态浮层仍隐藏浏览器原生页面，移开后恢�
             __aawBrowserNativeVisible?: boolean;
           }
         ).__aawBrowserNativeVisible,
+    );
+  const nativeOcclusion = () =>
+    page.evaluate(
+      () =>
+        (
+          window as Window & {
+            __aawBrowserNativeOcclusion?: ReadonlyArray<{
+              x: number;
+              y: number;
+              width: number;
+              height: number;
+            }>;
+          }
+        ).__aawBrowserNativeOcclusion ?? [],
     );
   await page.setViewportSize({ width: 1440, height: 800 });
   await page.goto("/tests/visual/layoutMotionFixture.html?panel-visibility");
@@ -1616,8 +1630,25 @@ test("右栏前方非模态浮层仍隐藏浏览器原生页面，移开后恢�
     overlay.style.cssText = `position:fixed;z-index:60;left:${rect.left + 20}px;top:${rect.top + 20}px;width:120px;height:80px;background:black;`;
     document.body.append(overlay);
   });
-  await expect.poll(nativeVisible).toBe(false);
+  await expect.poll(() => nativeOcclusion().then((regions) => regions.length)).toBe(1);
+  await expect.poll(nativeVisible).toBe(true);
 
   await page.locator("#native-occlusion-probe").evaluate((element) => element.remove());
+  await expect.poll(() => nativeOcclusion().then((regions) => regions.length)).toBe(0);
   await expect.poll(nativeVisible).toBe(true);
+
+  await page.evaluate(() => {
+    const modal = document.createElement("div");
+    modal.id = "native-modal-probe";
+    modal.setAttribute("role", "dialog");
+    modal.setAttribute("aria-modal", "true");
+    modal.style.cssText = "position:fixed;inset:0;z-index:60;background:rgba(0,0,0,0.4);";
+    document.body.append(modal);
+  });
+  await expect.poll(nativeVisible).toBe(false);
+  await expect(page.locator('[data-browser-occluded="true"]')).toBeVisible();
+
+  await page.locator("#native-modal-probe").evaluate((element) => element.remove());
+  await expect.poll(nativeVisible).toBe(true);
+  await expect(page.locator('[data-browser-occluded="true"]')).toHaveCount(0);
 });

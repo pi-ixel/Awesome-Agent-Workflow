@@ -268,9 +268,10 @@ pub fn script_command(script: &str, scope: &Scope<'_>) -> Result<tokio::process:
     if let Some(parent) = scope.script_file.parent() {
         std::fs::create_dir_all(parent).map_err(|error| error.to_string())?;
     }
-    // Windows 自带的 PowerShell 靠 BOM 认出 UTF-8。
-    std::fs::write(&scope.script_file, format!("\u{feff}{script}")).map_err(|error| error.to_string())?;
-    let path = scope.script_file.to_string_lossy().replace('\'', "''");
+    // Windows 自带的 PowerShell 靠 BOM 认出 UTF-8；并剥离 `\\?\` 扩展前缀，避免 PowerShell 5.1 拒绝执行。
+    let script_file = crate::storage_location::strip_verbatim_prefix(&scope.script_file);
+    std::fs::write(&script_file, format!("\u{feff}{script}")).map_err(|error| error.to_string())?;
+    let path = script_file.to_string_lossy().replace('\'', "''");
     let mut process = tokio::process::Command::new(if cfg!(windows) { "powershell.exe" } else { "pwsh" });
     process.args(["-NoLogo", "-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass", "-Command"]).arg(format!(
         "$ErrorActionPreference='Stop'; [Console]::OutputEncoding=[Text.UTF8Encoding]::new($false); & '{path}'; exit $LASTEXITCODE"
@@ -402,6 +403,14 @@ mod tests {
         let script = |script: &str| Source::Script { script: script.into(), minutes: 1 };
         let items = read(&script("@{ id = 'a'; title = '你好' } | ConvertTo-Json -Compress"), &scope).await.unwrap();
         assert_eq!((items[0].id.as_str(), items[0].title.as_str()), ("a", "你好"));
+        // 即使上游传入 canonicalize() 产生的 \\?\ 路径，Windows PowerShell 5.1 也必须能正常执行脚本。
+        let canonical_scope = Scope {
+            cwd: &cwd,
+            header: None,
+            script_file: root.path().canonicalize().unwrap().join("canonical.ps1"),
+        };
+        let canonical_items = read(&script("@{ id = 'b'; title = '通过' } | ConvertTo-Json -Compress"), &canonical_scope).await.unwrap();
+        assert_eq!((canonical_items[0].id.as_str(), canonical_items[0].title.as_str()), ("b", "通过"));
         assert!(read(&script("throw '取不到'"), &scope).await.unwrap_err().contains("取不到"));
         assert_eq!(read(&script("exit 3"), &scope).await.unwrap_err(), "退出码 3");
     }

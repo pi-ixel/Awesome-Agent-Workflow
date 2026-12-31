@@ -9,6 +9,8 @@ import { describe, expect, it, vi } from "vitest";
 import { UserMessage } from "../../../../src/plugins/project/conversation/ui/UserMessage.tsx";
 import { ChatInput } from "../../../../src/plugins/project/conversation/ui/ChatInput.tsx";
 import { restoreStoppedTurns } from "../../../../src/plugins/project/conversation/SessionFactory.ts";
+import { encodeBrowserElementMessage } from "../../../../src/shared/browser/elementReferenceMessage.ts";
+import { browserElement } from "../../../helpers/browserElement.ts";
 
 const ITEM = {
   kind: "user" as const,
@@ -114,6 +116,36 @@ describe("UserMessage 操作行", () => {
     expect(row?.className).toContain("opacity-0");
     expect(row?.className).toContain("focus-within:opacity-100");
     expect(row?.className).toContain("[@media(hover:none)]:opacity-100");
+  });
+
+  it("消息流展示已发送的浏览器元素引用（含仅元素无文本消息）", () => {
+    const withText = {
+      ...ITEM,
+      id: "u-browser-1",
+      text: encodeBrowserElementMessage("看下这个按钮", [browserElement]),
+    };
+    const { rerender } = render(<UserMessage item={withText} />);
+    expect(screen.getByText("看下这个按钮")).toBeInTheDocument();
+    expect(screen.getByText("点击验证")).toBeInTheDocument();
+    expect(screen.getByText("#target")).toBeInTheDocument();
+    expect(
+      screen.queryByRole("button", { name: /删除元素引用/ }),
+    ).not.toBeInTheDocument();
+
+    const elementOnly = {
+      ...ITEM,
+      id: "u-browser-2",
+      text: encodeBrowserElementMessage("", [browserElement]),
+    };
+    rerender(<UserMessage item={elementOnly} />);
+    expect(screen.getByText("点击验证")).toBeInTheDocument();
+    expect(screen.getByText("#target")).toBeInTheDocument();
+    expect(
+      screen.getByRole("button", { name: "填回输入框" }),
+    ).toBeInTheDocument();
+    expect(
+      screen.getByRole("button", { name: "复制消息" }),
+    ).toBeInTheDocument();
   });
 });
 

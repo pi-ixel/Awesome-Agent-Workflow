@@ -43,7 +43,7 @@ it("isolates product logs and diagnostic preferences between actual Desktop root
     expect(JSON.stringify(bLogs)).not.toContain("first-root");
     bCapture.setLogLevel("error");
     bCapture.clearLogs();
-    expect(aCapture.logs.getState().level).toBe("debug");
+    expect(aCapture.logs.getState().level).toBe("info");
     expect(aCapture.logs.getState().entries).toEqual(aLogs);
     expect(bCapture.logs.getState().entries).toEqual([]);
     await first.shutdown();

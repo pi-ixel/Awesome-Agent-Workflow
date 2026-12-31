@@ -651,7 +651,10 @@ function BrowserPanelSession({
       if (sending) return;
       const viewportRect = viewport.getBoundingClientRect();
       const floating = document.querySelector<HTMLElement>('[data-side-pane-full-view-host="floating"]');
-      const canClip = host.setOcclusion && floating && floating.getBoundingClientRect().width > 0;
+      const hasFloating = Boolean(floating && floating.getBoundingClientRect().width > 0);
+      // 只要宿主支持精准窗口区域裁剪（SetWindowRgn），所有非模态浮层（模型菜单、上下文菜单、浮窗等）
+      // 都只挖空相交矩形，不再整块隐藏原生 WebView 造成白屏。
+      const canClip = host.setOcclusion !== undefined;
       const regions: ReturnType<typeof bounds>[] = [];
       const candidates = document.querySelectorAll<HTMLElement>(
         '[aria-modal="true"], .fixed, .absolute, [style*="position: fixed"], [style*="position:fixed"]',
@@ -663,7 +666,7 @@ function BrowserPanelSession({
           viewport.contains(element) ||
           element.contains(viewport) ||
           // 浮窗内部按整个外壳裁剪。由 portal 渲染的菜单保留独立的覆盖区。
-          (canClip && floating !== element && floating.contains(element))
+          (hasFloating && floating !== element && floating?.contains(element))
         )
           continue;
         const style = getComputedStyle(element);
@@ -674,6 +677,7 @@ function BrowserPanelSession({
         if (!layerVisible) continue;
         if (element.getAttribute("aria-modal") === "true") {
           occluded = true;
+          regions.length = 0;
           break;
         }
         const rect = element.getBoundingClientRect();
@@ -700,11 +704,18 @@ function BrowserPanelSession({
         const dpr = window.devicePixelRatio || 1;
         const x = Math.max(0, Math.floor((rect.left - viewportRect.left) * dpr));
         const y = Math.max(0, Math.floor((rect.top - viewportRect.top) * dpr));
-        regions.push({
-          x, y,
-          width: Math.ceil((Math.min(rect.right, viewportRect.right) - viewportRect.left) * dpr) - x,
-          height: Math.ceil((Math.min(rect.bottom, viewportRect.bottom) - viewportRect.top) * dpr) - y,
-        });
+        const width =
+          Math.ceil((Math.min(rect.right, viewportRect.right) - viewportRect.left) * dpr) - x;
+        const height =
+          Math.ceil((Math.min(rect.bottom, viewportRect.bottom) - viewportRect.top) * dpr) - y;
+        if (width > 0 && height > 0) {
+          if (regions.length >= 32) {
+            occluded = true;
+            regions.length = 0;
+            break;
+          }
+          regions.push({ x, y, width, height });
+        }
       }
       setNativeOccluded(occluded);
       const next = JSON.stringify(regions);
@@ -718,8 +729,8 @@ function BrowserPanelSession({
           schedule();
         });
       } else if (
-        canClip &&
-        floating.getAnimations?.().some((animation) => animation.playState === "running")
+        hasFloating &&
+        floating?.getAnimations?.().some((animation) => animation.playState === "running")
       ) {
         // 避让范围随浮窗的高度变化逐帧更新。
         schedule();
@@ -770,13 +781,22 @@ function BrowserPanelSession({
       .catch((cause) => {
         if (!isGone(cause)) setError(String(cause));
       });
+  }, [host, nativeOccluded, nativeTabId, sessionId, visible]);
+
+  useEffect(() => {
+    if (!nativeTabId) return;
+    const tabId = nativeTabId;
+    const isGone = (cause: unknown) => {
+      const message = cause instanceof Error ? cause.message : String(cause);
+      return message === "TAB_NOT_FOUND" || message === "SESSION_NOT_FOUND";
+    };
     return () => {
       void host.setVisible(sessionId, tabId, false).catch((cause) => {
         // 关闭活动标签或会话后的 cleanup 会晚于 WebView 销毁；隐藏已关闭标签是幂等成功。
         if (!isGone(cause)) setError(String(cause));
       });
     };
-  }, [host, nativeOccluded, nativeTabId, sessionId, visible]);
+  }, [host, nativeTabId, sessionId]);
 
   const navigate = async () => {
     if (!userCanControl) {
@@ -1197,6 +1217,29 @@ function BrowserPanelSession({
             >
               恢复页面
             </ActionButton>
+          </div>
+        )}
+        {activeTab && activeTab.lifecycle !== "crashed" && nativeOccluded && (
+          <div
+            data-browser-occluded="true"
+            className="flex h-full flex-col items-center justify-center gap-2 bg-surface px-6 text-center text-ui-sm text-ink-mute"
+          >
+            {activeTab.favicon?.startsWith("data:image/png;base64,") ? (
+              <img
+                src={activeTab.favicon}
+                alt=""
+                className="ui-icon-24 shrink-0 object-contain opacity-80"
+                draggable={false}
+              />
+            ) : (
+              <GlobeIcon aria-hidden="true" className="ui-icon-24 opacity-60" />
+            )}
+            <span className="max-w-md truncate font-medium text-ink-soft">
+              {browserTabLabel(activeTab.title, activeTab.committedUrl)}
+            </span>
+            <span className="text-ui-caption text-ink-mute">
+              弹窗覆盖时已暂停显示页面，关闭弹窗后自动恢复
+            </span>
           </div>
         )}
         {!activeTab && (

@@ -41,17 +41,54 @@ pub struct StorageLocationStatus {
     migration_error: Option<String>,
 }
 
-fn text(path: &Path) -> String {
-    let value = path.to_string_lossy();
-    if cfg!(windows) {
-        if let Some(unc) = value.strip_prefix(r"\\?\UNC\") {
-            return format!(r"\\{unc}");
+impl Location {
+    fn normalize(&mut self) -> bool {
+        let mut changed = false;
+        for slot in [&mut self.active, &mut self.tool_paths_from] {
+            if let Some(path) = slot {
+                let normalized = strip_verbatim_prefix(path);
+                if normalized != *path {
+                    *path = normalized;
+                    changed = true;
+                }
+            }
         }
-        if let Some(local) = value.strip_prefix(r"\\?\") {
-            return local.to_owned();
+        if let Some(pending) = &mut self.pending {
+            let normalized = strip_verbatim_prefix(&pending.target);
+            if normalized != pending.target {
+                pending.target = normalized;
+                changed = true;
+            }
+        }
+        changed
+    }
+}
+
+/// 去掉 Windows `std::fs::canonicalize()` 产生的 `\\?\` / `\\?\UNC\` 扩展前缀。
+/// PowerShell 5.1（`-File`）和 `explorer.exe` 等系统工具拒绝 `\\?\` 路径；
+/// 仅剥离标准盘符与 UNC 路径，保留 `\\?\Volume{...}` 等设备路径避免退化为相对路径。
+pub(crate) fn strip_verbatim_prefix(path: &Path) -> PathBuf {
+    let Some(raw) = path.to_str() else {
+        return path.to_path_buf();
+    };
+    if raw.len() >= 8 && raw[..8].eq_ignore_ascii_case(r"\\?\UNC\") {
+        return PathBuf::from(format!(r"\\{}", &raw[8..]));
+    }
+    if let Some(local) = raw.strip_prefix(r"\\?\") {
+        let bytes = local.as_bytes();
+        if bytes.len() >= 2
+            && bytes[0].is_ascii_alphabetic()
+            && bytes[1] == b':'
+            && (bytes.len() == 2 || bytes[2] == b'\\' || bytes[2] == b'/')
+        {
+            return PathBuf::from(local);
         }
     }
-    value.into_owned()
+    path.to_path_buf()
+}
+
+fn text(path: &Path) -> String {
+    strip_verbatim_prefix(path).to_string_lossy().into_owned()
 }
 
 fn revision() -> String {
@@ -101,6 +138,9 @@ pub fn initialize(app: &AppHandle) -> Result<(), String> {
             Ok(())
         };
         let result = (|| {
+            if state.normalize() {
+                write_record(&control, &state)?;
+            }
             crate::tools::uninstall::recover_at(state.active.as_deref().unwrap_or(&default))?;
             finish_tool_paths(&mut state)?;
             if let Some(pending) = &state.pending {
@@ -108,9 +148,9 @@ pub fn initialize(app: &AppHandle) -> Result<(), String> {
                 let sources = managed_paths(app, state.active.as_deref(), &default)?;
                 migrate(&sources, pending).map_err(|error| error.to_string())?;
                 let next = Location {
-                    active: Some(pending.target.clone()),
+                    active: Some(strip_verbatim_prefix(&pending.target)),
                     pending: None,
-                    tool_paths_from: Some(from.to_path_buf()),
+                    tool_paths_from: Some(strip_verbatim_prefix(from)),
                 };
                 write_record(&control, &next)?;
                 state = next;
@@ -130,7 +170,8 @@ pub fn initialize(app: &AppHandle) -> Result<(), String> {
         lock.unlock().map_err(|e| e.to_string())?;
     }
     lock.lock_shared().map_err(|e| e.to_string())?;
-    let state: Location = read_record(&control)?;
+    let mut state: Location = read_record(&control)?;
+    state.normalize();
     if state.pending.is_some() && error.is_none() {
         error = Some("请退出其他正在运行的 AAW Desktop 实例，再重启应用完成迁移。".into());
     }
@@ -145,8 +186,15 @@ pub fn initialize(app: &AppHandle) -> Result<(), String> {
 }
 
 fn active_dir(app: &AppHandle) -> Option<PathBuf> {
-    app.try_state::<StorageLocation>()
-        .and_then(|location| location.state.lock().unwrap().active.clone())
+    app.try_state::<StorageLocation>().and_then(|location| {
+        location
+            .state
+            .lock()
+            .unwrap()
+            .active
+            .as_deref()
+            .map(strip_verbatim_prefix)
+    })
 }
 
 pub fn data_dir(app: &AppHandle) -> Result<PathBuf, String> {
@@ -159,8 +207,9 @@ pub fn data_dir(app: &AppHandle) -> Result<PathBuf, String> {
 /// 子进程仅从 Desktop 自身的存储位置记录读取配置根，不接受命令行或项目指定的位置。
 pub(crate) fn managed_mcp_data_dir() -> Result<PathBuf, String> {
     let default = dirs::data_local_dir().ok_or("找不到 Desktop 数据目录")?.join("com.aaw.desktop");
-    let state: Location = read_record(&default.join("storage-location.json"))?;
-    Ok(state.active.unwrap_or(default))
+    let mut state: Location = read_record(&default.join("storage-location.json"))?;
+    state.normalize();
+    Ok(strip_verbatim_prefix(&state.active.unwrap_or(default)))
 }
 
 pub(crate) fn migration_data_dir(app: &AppHandle) -> Result<PathBuf, String> {
@@ -361,7 +410,7 @@ fn migrate_with_copy(
             return Err(io::Error::other("目标目录位于当前存储目录内"));
         }
     }
-    if canonical_parent != parent {
+    if strip_verbatim_prefix(&canonical_parent) != strip_verbatim_prefix(parent) {
         return Err(io::Error::other("所选目录的位置已改变，请重新选择"));
     }
     let stage = parent.join(format!(".aaw-storage-{}", revision()));
@@ -410,6 +459,45 @@ pub fn storage_location_read(app: AppHandle) -> Result<StorageLocationStatus, St
     Ok(location.status(&state))
 }
 
+fn plan_scheduled_target(
+    parent: &Path,
+    current_root: &Path,
+    managed_roots: &[PathBuf],
+    name: &str,
+) -> Result<Option<PathBuf>, String> {
+    if !parent.is_absolute() {
+        return Err("请输入绝对目录路径".into());
+    }
+    let canonical_parent = parent
+        .canonicalize()
+        .map_err(|e| format!("无法打开所选目录：{e}"))?;
+    if !canonical_parent.is_dir() {
+        return Err("请选择一个目录".into());
+    }
+    let current = current_root
+        .canonicalize()
+        .map_err(|e| format!("当前存储目录不可访问：{e}"))?;
+    if current == canonical_parent || current == canonical_parent.join(name) {
+        return Ok(None);
+    }
+    if canonical_parent.starts_with(&current)
+        || managed_roots.iter().any(|path| {
+            path.canonicalize()
+                .is_ok_and(|root| canonical_parent.starts_with(root))
+        })
+    {
+        return Err("请选择当前数据目录以外的文件夹".into());
+    }
+    let normalized_parent = strip_verbatim_prefix(&canonical_parent);
+    let mut target = normalized_parent.join(name);
+    let mut number = 2;
+    while target.try_exists().map_err(|e| e.to_string())? {
+        target = normalized_parent.join(format!("{name}-{number}"));
+        number += 1;
+    }
+    Ok(Some(target))
+}
+
 #[tauri::command]
 pub fn storage_location_schedule(
     app: AppHandle,
@@ -429,51 +517,25 @@ pub fn storage_location_schedule(
     let mut state = location.state.lock().map_err(|e| e.to_string())?;
     let pending = if let Some(parent) = parent {
         let parent = PathBuf::from(parent.trim());
-        if !parent.is_absolute() {
-            return Err("请输入绝对目录路径".into());
-        }
-        let parent = parent
-            .canonicalize()
-            .map_err(|e| format!("无法打开所选目录：{e}"))?;
-        if !parent.is_dir() {
-            return Err("请选择一个目录".into());
-        }
         let root = state.active.as_deref().unwrap_or(&location.default);
-        let current = root
-            .canonicalize()
-            .map_err(|e| format!("当前存储目录不可访问：{e}"))?;
-        let name = &app.config().identifier;
-        if current == parent || current == parent.join(name) {
-            None
-        } else {
-            if parent.starts_with(&current)
-                || managed_paths(&app, state.active.as_deref(), &location.default)?
-                    .iter()
-                    .any(|(path, _)| {
-                        path.canonicalize()
-                            .is_ok_and(|root| parent.starts_with(root))
-                    })
-            {
-                return Err("请选择当前数据目录以外的文件夹".into());
-            }
-            let mut target = parent.join(name);
-            let mut number = 2;
-            while target.try_exists().map_err(|e| e.to_string())? {
-                target = parent.join(format!("{name}-{number}"));
-                number += 1;
-            }
-            Some(Pending {
+        let managed_roots: Vec<PathBuf> =
+            managed_paths(&app, state.active.as_deref(), &location.default)?
+                .into_iter()
+                .map(|(path, _)| path)
+                .collect();
+        plan_scheduled_target(&parent, root, &managed_roots, &app.config().identifier)?.map(
+            |target| Pending {
                 target,
                 revision: revision(),
-            })
-        }
+            },
+        )
     } else {
         None
     };
     let next = Location {
-        active: state.active.clone(),
+        active: state.active.as_deref().map(strip_verbatim_prefix),
         pending,
-        tool_paths_from: state.tool_paths_from.clone(),
+        tool_paths_from: state.tool_paths_from.as_deref().map(strip_verbatim_prefix),
     };
     write_record(&location.control, &next)?;
     *state = next;
@@ -580,5 +642,101 @@ mod tests {
         drop(original);
         drop(migrated);
         fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn strip_verbatim_prefix_handles_drive_unc_and_device_paths() {
+        assert_eq!(
+            strip_verbatim_prefix(Path::new(r"\\?\D:\AAW\com.aaw.desktop")),
+            PathBuf::from(r"D:\AAW\com.aaw.desktop")
+        );
+        assert_eq!(
+            strip_verbatim_prefix(Path::new(r"\\?\d:\")),
+            PathBuf::from(r"d:\")
+        );
+        assert_eq!(
+            strip_verbatim_prefix(Path::new(r"\\?\UNC\fileserver\share\aaw")),
+            PathBuf::from(r"\\fileserver\share\aaw")
+        );
+        assert_eq!(
+            strip_verbatim_prefix(Path::new(r"\\?\unc\fileserver\share\aaw")),
+            PathBuf::from(r"\\fileserver\share\aaw")
+        );
+        let volume = Path::new(r"\\?\Volume{01234567-89ab-cdef-0123-456789abcdef}\aaw");
+        assert_eq!(strip_verbatim_prefix(volume), volume);
+        assert_eq!(
+            strip_verbatim_prefix(Path::new(r"D:\AAW\com.aaw.desktop")),
+            PathBuf::from(r"D:\AAW\com.aaw.desktop")
+        );
+        assert_eq!(
+            strip_verbatim_prefix(Path::new("/var/lib/aaw")),
+            PathBuf::from("/var/lib/aaw")
+        );
+    }
+
+    #[test]
+    fn location_normalize_heals_legacy_verbatim_records() {
+        let mut state = Location {
+            active: Some(PathBuf::from(r"\\?\D:\Custom\com.aaw.desktop")),
+            pending: Some(Pending {
+                target: PathBuf::from(r"\\?\E:\Next\com.aaw.desktop"),
+                revision: "1-1".into(),
+            }),
+            tool_paths_from: Some(PathBuf::from(r"\\?\UNC\nas\share\old")),
+        };
+        assert!(state.normalize());
+        assert_eq!(
+            state.active.as_deref(),
+            Some(Path::new(r"D:\Custom\com.aaw.desktop"))
+        );
+        assert_eq!(
+            state.pending.as_ref().map(|p| p.target.as_path()),
+            Some(Path::new(r"E:\Next\com.aaw.desktop"))
+        );
+        assert_eq!(
+            state.tool_paths_from.as_deref(),
+            Some(Path::new(r"\\nas\share\old"))
+        );
+        assert!(!state.normalize());
+    }
+
+    #[test]
+    fn plan_scheduled_target_strips_verbatim_prefix_and_migrates_cleanly() {
+        let sandbox = tempfile::tempdir().unwrap();
+        let current = sandbox.path().join("current");
+        let chosen = sandbox.path().join("chosen");
+        fs::create_dir(&current).unwrap();
+        fs::create_dir(&chosen).unwrap();
+        fs::write(current.join("preferences.json"), b"ok").unwrap();
+
+        let target = plan_scheduled_target(&chosen, &current, &[], "com.aaw.desktop")
+            .unwrap()
+            .expect("scheduled target");
+        assert!(
+            !target.to_string_lossy().starts_with(r"\\?\"),
+            "scheduled target leaked verbatim prefix: {}",
+            target.display()
+        );
+        let pending = Pending {
+            target: target.clone(),
+            revision: revision(),
+        };
+        migrate(&[(current.clone(), "configuration")], &pending).unwrap();
+        assert_eq!(
+            fs::read(target.join("configuration/preferences.json")).unwrap(),
+            b"ok"
+        );
+
+        // 旧版本已持久化的 verbatim pending.target 也能无痛完成迁移。
+        let legacy_target = chosen.canonicalize().unwrap().join("com.aaw.desktop-2");
+        let legacy_pending = Pending {
+            target: legacy_target.clone(),
+            revision: revision(),
+        };
+        migrate(&[(current, "configuration")], &legacy_pending).unwrap();
+        assert_eq!(
+            fs::read(legacy_target.join("configuration/preferences.json")).unwrap(),
+            b"ok"
+        );
     }
 }

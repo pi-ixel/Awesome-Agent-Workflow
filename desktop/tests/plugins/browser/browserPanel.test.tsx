@@ -991,13 +991,51 @@ describe("TD-021 全局浮层与原生页面遮挡", () => {
     }
   });
 
-  it("全局模态出现时隐藏原生页面，删除后恢复", async () => {
+  it("普通分栏下打开模型选择等非模态浮层时仅裁剪相交区域，不隐藏浏览器白屏", async () => {
+    const fake = host();
+    fake.createSpace = vi.fn().mockResolvedValue(spaceWithTab());
+    const setOcclusion = vi.fn().mockResolvedValue(undefined);
+    fake.setOcclusion = setOcclusion;
+    const visible = vi.fn().mockResolvedValue(undefined);
+    fake.setVisible = visible;
+    const view = render(<BrowserPanel host={fake} sessionId="session-a" visible />);
+    const viewport = view.container.querySelector<HTMLElement>("[data-browser-viewport]")!;
+    vi.spyOn(viewport, "getBoundingClientRect").mockReturnValue(new DOMRect(400, 40, 600, 500));
+    await waitFor(() => expect(visible).toHaveBeenCalledWith("session-a", "tab-1", true));
+
+    const menu = document.createElement("div");
+    menu.setAttribute("role", "dialog");
+    menu.setAttribute("aria-label", "模型选择");
+    menu.style.cssText = "position: fixed; z-index: 60; opacity: 1";
+    vi.spyOn(menu, "getBoundingClientRect").mockReturnValue(new DOMRect(300, 200, 260, 220));
+    document.body.append(menu);
+    try {
+      const dpr = window.devicePixelRatio || 1;
+      await waitFor(() =>
+        expect(setOcclusion).toHaveBeenLastCalledWith("session-a", "tab-1", [
+          {
+            x: 0,
+            y: Math.floor(160 * dpr),
+            width: Math.ceil(160 * dpr),
+            height: Math.ceil(380 * dpr) - Math.floor(160 * dpr),
+          },
+        ]),
+      );
+      expect(visible).not.toHaveBeenCalledWith("session-a", "tab-1", false);
+      menu.remove();
+      await waitFor(() => expect(setOcclusion).toHaveBeenLastCalledWith("session-a", "tab-1", []));
+    } finally {
+      menu.remove();
+    }
+  });
+
+  it("全局模态出现时隐藏原生页面并展示柔和占位层，删除后恢复", async () => {
     const fake = host();
     const setVisible = vi.fn().mockResolvedValue(undefined);
     fake.setVisible = setVisible;
     fake.createSpace = vi.fn().mockResolvedValue(spaceWithTab());
     fake.snapshot = vi.fn().mockResolvedValue(spaceWithTab());
-    render(<BrowserPanel host={fake} sessionId="session-a" visible />);
+    const view = render(<BrowserPanel host={fake} sessionId="session-a" visible />);
     await waitFor(() =>
       expect(setVisible).toHaveBeenCalledWith("session-a", "tab-1", true),
     );
@@ -1008,10 +1046,16 @@ describe("TD-021 全局浮层与原生页面遮挡", () => {
       await waitFor(() =>
         expect(setVisible).toHaveBeenCalledWith("session-a", "tab-1", false),
       );
+      expect(
+        view.container.querySelector('[data-browser-occluded="true"]'),
+      ).toBeInTheDocument();
       modal.remove();
       await waitFor(() =>
-        expect(setVisible).toHaveBeenCalledWith("session-a", "tab-1", true),
+        expect(setVisible).toHaveBeenLastCalledWith("session-a", "tab-1", true),
       );
+      expect(
+        view.container.querySelector('[data-browser-occluded="true"]'),
+      ).not.toBeInTheDocument();
     } finally {
       modal.remove();
     }

@@ -108,6 +108,10 @@ const host: typeof adapter = {
     Object.assign(window, { __aawBrowserNativeBounds: bounds });
     return adapter.setBounds(sessionId, tabId, bounds);
   },
+  setOcclusion: (sessionId, tabId, overlays) => {
+    Object.assign(window, { __aawBrowserNativeOcclusion: overlays });
+    return adapter.setOcclusion?.(sessionId, tabId, overlays) ?? Promise.resolve();
+  },
 };
 
 export function BrowserAppearanceFixture({ visible = true } = {}) {

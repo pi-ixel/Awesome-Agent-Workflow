@@ -35,16 +35,44 @@ pub fn visible_capsule_layout(
     let mut layout = capsule_layout(bounds, dpi);
     let scale = f64::from(dpi.max(1)) / 96.0;
     let margin = 16.0 * scale;
+    let parent_w = parent.width.max(1.0);
+    let parent_h = parent.height.max(1.0);
+    layout.width = layout.width.min(parent_w);
+    layout.height = layout.height.min(parent_h);
     let min_x = parent.x + margin;
-    let max_x = parent.x + parent.width - layout.width - margin;
-    let max_y = parent.y + parent.height - layout.height - 24.0 * scale;
+    let max_x = parent.x + parent_w - layout.width - margin;
+    let hard_max_x = (parent.x + parent_w - layout.width).max(parent.x);
+    let max_y = parent.y + parent_h - layout.height - 24.0 * scale;
+    let hard_max_y = (parent.y + parent_h - layout.height).max(parent.y);
     layout.x = if max_x >= min_x {
         layout.x.clamp(min_x, max_x)
     } else {
-        parent.x
+        layout.x.clamp(parent.x, hard_max_x)
     };
-    layout.y = layout.y.clamp(parent.y, max_y.max(parent.y));
+    layout.y = layout.y.clamp(parent.y, max_y.clamp(parent.y, hard_max_y));
     layout
+}
+
+/// 仅当主窗口可见且未最小化、宿主视口与主窗口有有效交集时才展示原生接管胶囊，
+/// 防止窗口最小化、隐藏托盘或视口折叠后胶囊残留在应用之外。
+pub fn should_show_capsule(
+    bounds: NativeBounds,
+    parent: NativeBounds,
+    visible: bool,
+    page_visible: bool,
+    parent_visible: bool,
+    parent_minimized: bool,
+) -> bool {
+    if !visible || !page_visible || !parent_visible || parent_minimized {
+        return false;
+    }
+    if parent.width <= 0.0 || parent.height <= 0.0 || bounds.width <= 0.0 || bounds.height <= 0.0 {
+        return false;
+    }
+    bounds.x < parent.x + parent.width
+        && bounds.x + bounds.width > parent.x
+        && bounds.y < parent.y + parent.height
+        && bounds.y + bounds.height > parent.y
 }
 
 pub fn synchronize_native_glass<B: NativeGlassBackend>(
@@ -68,7 +96,8 @@ pub fn synchronize_native_glass<B: NativeGlassBackend>(
 #[cfg(windows)]
 mod platform {
     use super::{
-        NativeBounds, NativeGlassBackend, synchronize_native_glass, visible_capsule_layout,
+        NativeBounds, NativeGlassBackend, should_show_capsule, synchronize_native_glass,
+        visible_capsule_layout,
     };
     use crate::browser::host::{BrowserHost, find_webview};
     use std::collections::BTreeMap;
@@ -87,13 +116,14 @@ mod platform {
         UI::HiDpi::GetDpiForWindow,
         UI::Input::KeyboardAndMouse::EnableWindow,
         UI::WindowsAndMessaging::{
-            BringWindowToTop, CreateWindowExW, DefWindowProcW, DestroyWindow,
-            EVENT_OBJECT_LOCATIONCHANGE, GA_ROOT, GWLP_USERDATA, GetAncestor, GetClientRect,
-            GetWindowLongPtrW, HWND_TOPMOST, IsWindow, IsWindowVisible, LWA_ALPHA, LWA_COLORKEY,
-            MoveWindow, RegisterClassW, SW_HIDE, SW_SHOW, SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE,
-            SWP_SHOWWINDOW, SetLayeredWindowAttributes, SetWindowLongPtrW, SetWindowPos,
-            ShowWindow, WINEVENT_OUTOFCONTEXT, WM_LBUTTONDOWN, WM_NCDESTROY, WM_PAINT, WNDCLASSW,
-            WS_EX_LAYERED, WS_EX_NOACTIVATE, WS_EX_TOOLWINDOW, WS_EX_TOPMOST, WS_POPUP,
+            CreateWindowExW, DefWindowProcW, DestroyWindow, EVENT_OBJECT_HIDE,
+            EVENT_OBJECT_LOCATIONCHANGE, EVENT_OBJECT_SHOW, EVENT_SYSTEM_MINIMIZEEND,
+            EVENT_SYSTEM_MINIMIZESTART, GA_ROOT, GWLP_USERDATA, GetAncestor, GetClientRect,
+            GetWindowLongPtrW, HWND_TOP, IsIconic, IsWindow, IsWindowVisible, LWA_ALPHA,
+            LWA_COLORKEY, MoveWindow, RegisterClassW, SW_HIDE, SW_SHOW, SWP_NOACTIVATE,
+            SWP_NOMOVE, SWP_NOSIZE, SWP_SHOWWINDOW, SetLayeredWindowAttributes, SetWindowLongPtrW,
+            SetWindowPos, ShowWindow, WINEVENT_OUTOFCONTEXT, WM_LBUTTONDOWN, WM_NCDESTROY,
+            WM_PAINT, WNDCLASSW, WS_EX_LAYERED, WS_EX_NOACTIVATE, WS_EX_TOOLWINDOW, WS_POPUP,
         },
     };
     use windows_core::w;
@@ -193,13 +223,21 @@ mod platform {
                 width: (parent_client.right - parent_client.left) as f64,
                 height: (parent_client.bottom - parent_client.top) as f64,
             };
+            let should_show = should_show_capsule(
+                self.entry.bounds,
+                parent_bounds,
+                self.visible,
+                unsafe { IsWindowVisible(page) }.as_bool(),
+                unsafe { IsWindowVisible(parent) }.as_bool(),
+                unsafe { IsIconic(parent) }.as_bool(),
+            );
+            if !should_show {
+                unsafe {
+                    let _ = ShowWindow(capsule, SW_HIDE);
+                }
+                return Ok(());
+            }
             let layout = visible_capsule_layout(self.entry.bounds, parent_bounds, dpi);
-            let should_show = self.visible && unsafe { IsWindowVisible(page) }.as_bool();
-            let flags = if should_show {
-                SWP_SHOWWINDOW | SWP_NOACTIVATE
-            } else {
-                SWP_NOACTIVATE
-            };
             let mut origin = POINT {
                 x: layout.x.round() as i32,
                 y: layout.y.round() as i32,
@@ -215,22 +253,19 @@ mod platform {
                     true,
                 )
                 .map_err(|_| "NATIVE_GLASS_UNAVAILABLE".to_owned())?;
+                // 胶囊以主窗为 owner（WS_POPUP），使用 HWND_TOP 而非 HWND_TOPMOST，
+                // 既能压在主窗及内嵌 WebView2 之上，又绝不会逃逸悬浮到其他应用程序之上。
                 SetWindowPos(
                     capsule,
-                    Some(HWND_TOPMOST),
+                    Some(HWND_TOP),
                     0,
                     0,
                     0,
                     0,
-                    SWP_NOMOVE | SWP_NOSIZE | flags,
+                    SWP_NOMOVE | SWP_NOSIZE | SWP_SHOWWINDOW | SWP_NOACTIVATE,
                 )
                 .map_err(|_| "NATIVE_GLASS_UNAVAILABLE".to_owned())?;
-                if should_show {
-                    let _ = BringWindowToTop(capsule);
-                    let _ = ShowWindow(capsule, SW_SHOW);
-                } else {
-                    let _ = ShowWindow(capsule, SW_HIDE);
-                }
+                let _ = ShowWindow(capsule, SW_SHOW);
             }
             Ok(())
         }
@@ -253,13 +288,13 @@ mod platform {
         unsafe { IsWindow(Some(handle)) }.as_bool()
     }
 
-    static LOCATION_HOOK: OnceLock<usize> = OnceLock::new();
+    static LOCATION_HOOK: OnceLock<(usize, usize)> = OnceLock::new();
 
     fn ensure_location_hook() -> Result<(), String> {
-        let handle = LOCATION_HOOK.get_or_init(|| {
-            let hook = unsafe {
+        let handles = LOCATION_HOOK.get_or_init(|| {
+            let object_hook = unsafe {
                 SetWinEventHook(
-                    EVENT_OBJECT_LOCATIONCHANGE,
+                    EVENT_OBJECT_SHOW,
                     EVENT_OBJECT_LOCATIONCHANGE,
                     None,
                     Some(location_hook),
@@ -268,13 +303,31 @@ mod platform {
                     WINEVENT_OUTOFCONTEXT,
                 )
             };
-            if hook.is_invalid() {
-                0
-            } else {
-                hook.0 as usize
-            }
+            let minimize_hook = unsafe {
+                SetWinEventHook(
+                    EVENT_SYSTEM_MINIMIZESTART,
+                    EVENT_SYSTEM_MINIMIZEEND,
+                    None,
+                    Some(location_hook),
+                    std::process::id(),
+                    0,
+                    WINEVENT_OUTOFCONTEXT,
+                )
+            };
+            (
+                if object_hook.is_invalid() {
+                    0
+                } else {
+                    object_hook.0 as usize
+                },
+                if minimize_hook.is_invalid() {
+                    0
+                } else {
+                    minimize_hook.0 as usize
+                },
+            )
         });
-        if *handle == 0 {
+        if handles.0 == 0 {
             Err("NATIVE_GLASS_UNAVAILABLE".into())
         } else {
             Ok(())
@@ -290,7 +343,14 @@ mod platform {
         _event_thread: u32,
         _event_time: u32,
     ) {
-        if event != EVENT_OBJECT_LOCATIONCHANGE {
+        if !matches!(
+            event,
+            EVENT_OBJECT_LOCATIONCHANGE
+                | EVENT_OBJECT_HIDE
+                | EVENT_OBJECT_SHOW
+                | EVENT_SYSTEM_MINIMIZESTART
+                | EVENT_SYSTEM_MINIMIZEEND
+        ) {
             return;
         }
         let Ok(registry) = registry().lock() else {
@@ -301,10 +361,8 @@ mod platform {
                 continue;
             }
             let page = hwnd(entry.page);
-            if unsafe { GetAncestor(page, GA_ROOT) } != window
-                || !entry.visible
-                || !unsafe { IsWindowVisible(page) }.as_bool()
-            {
+            let parent = unsafe { GetAncestor(page, GA_ROOT) };
+            if parent != window && page != window {
                 continue;
             }
             reposition_capsule(entry);
@@ -319,14 +377,29 @@ mod platform {
         unsafe {
             let _ = GetClientRect(parent, &mut parent_client);
         }
+        let parent_bounds = NativeBounds {
+            x: 0.0,
+            y: 0.0,
+            width: (parent_client.right - parent_client.left) as f64,
+            height: (parent_client.bottom - parent_client.top) as f64,
+        };
+        let show = should_show_capsule(
+            entry.bounds,
+            parent_bounds,
+            entry.visible,
+            unsafe { IsWindowVisible(page) }.as_bool(),
+            unsafe { IsWindowVisible(parent) }.as_bool(),
+            unsafe { IsIconic(parent) }.as_bool(),
+        );
+        if !show {
+            unsafe {
+                let _ = ShowWindow(capsule, SW_HIDE);
+            }
+            return;
+        }
         let layout = visible_capsule_layout(
             entry.bounds,
-            NativeBounds {
-                x: 0.0,
-                y: 0.0,
-                width: (parent_client.right - parent_client.left) as f64,
-                height: (parent_client.bottom - parent_client.top) as f64,
-            },
+            parent_bounds,
             unsafe { GetDpiForWindow(page) },
         );
         let mut origin = POINT {
@@ -342,6 +415,15 @@ mod platform {
                 layout.width.round() as i32,
                 layout.height.round() as i32,
                 true,
+            );
+            let _ = SetWindowPos(
+                capsule,
+                Some(HWND_TOP),
+                0,
+                0,
+                0,
+                0,
+                SWP_NOMOVE | SWP_NOSIZE | SWP_SHOWWINDOW | SWP_NOACTIVATE,
             );
         }
     }
@@ -367,7 +449,7 @@ mod platform {
         let context = Box::into_raw(context);
         let created = unsafe {
             CreateWindowExW(
-                WS_EX_LAYERED | WS_EX_NOACTIVATE | WS_EX_TOOLWINDOW | WS_EX_TOPMOST,
+                WS_EX_LAYERED | WS_EX_NOACTIVATE | WS_EX_TOOLWINDOW,
                 w!("AAWBrowserAgentGlass"),
                 w!("Agent 正在操作"),
                 WS_POPUP,

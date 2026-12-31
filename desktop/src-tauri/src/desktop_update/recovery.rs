@@ -49,9 +49,60 @@ pub(crate) fn recover_interrupted(app: &tauri::AppHandle) -> Result<(), String> 
     recover_in(&dir, &location)
 }
 
-fn recover_in(dir: &Path, location: &Path) -> Result<(), String> {
+fn recovery_command(
+    shell: &Path,
+    script: &Path,
+    id: &str,
+    location: &Path,
+    ready: &Path,
+    log: &Path,
+) -> Result<std::process::Command, String> {
     let dest = nsis_destination(location)?;
-    let Some(id) = pending(dir, &dest[3..])? else {
+    let script = super::shell_path(script);
+    let executable = super::shell_path(&location.join("desktop.exe"));
+    let ready = super::shell_path(ready);
+    let log = super::shell_path(log);
+    for (label, candidate) in [
+        ("恢复脚本", &script),
+        ("应用路径", &executable),
+        ("就绪标记", &ready),
+        ("更新日志", &log),
+    ] {
+        if candidate.to_string_lossy().starts_with(r"\\?\") {
+            return Err(format!("{label}包含 Windows 扩展路径前缀，无法启动恢复助手"));
+        }
+    }
+    let mut command = std::process::Command::new(shell);
+    command
+        .args([
+            "-NoProfile",
+            "-NonInteractive",
+            "-ExecutionPolicy",
+            "Bypass",
+            "-File",
+        ])
+        .arg(&script)
+        .arg("-RecoverId")
+        .arg(id)
+        .arg("-Destination")
+        .arg(&dest[3..])
+        .arg("-Executable")
+        .arg(&executable)
+        .arg("-ParentPid")
+        .arg(std::process::id().to_string())
+        .arg("-Ready")
+        .arg(&ready)
+        .arg("-Log")
+        .arg(&log)
+        .creation_flags(0x0800_0000);
+    Ok(command)
+}
+
+fn recover_in(dir: &Path, location: &Path) -> Result<(), String> {
+    let dir = super::shell_path(dir);
+    let location = super::shell_path(location);
+    let dest = nsis_destination(&location)?;
+    let Some(id) = pending(&dir, &dest[3..])? else {
         return Ok(());
     };
     // Only the helper's own child may boot while installation holds the lease.
@@ -71,7 +122,7 @@ fn recover_in(dir: &Path, location: &Path) -> Result<(), String> {
     let file = tempfile::Builder::new()
         .prefix("recover-")
         .suffix(".ps1")
-        .tempfile_in(dir)
+        .tempfile_in(&dir)
         .map_err(|e| e.to_string())?;
     let script = file.into_temp_path();
     fs::write(
@@ -86,28 +137,7 @@ fn recover_in(dir: &Path, location: &Path) -> Result<(), String> {
     let log = dir.join("last-install.log");
     let shell = PathBuf::from(std::env::var_os("SystemRoot").ok_or("无法定位系统目录")?)
         .join("System32/WindowsPowerShell/v1.0/powershell.exe");
-    let mut child = std::process::Command::new(shell)
-        .args([
-            "-NoProfile",
-            "-NonInteractive",
-            "-ExecutionPolicy",
-            "Bypass",
-            "-File",
-        ])
-        .arg(script.as_os_str())
-        .arg("-RecoverId")
-        .arg(id)
-        .arg("-Destination")
-        .arg(&dest[3..])
-        .arg("-Executable")
-        .arg(location.join("desktop.exe"))
-        .arg("-ParentPid")
-        .arg(std::process::id().to_string())
-        .arg("-Ready")
-        .arg(&ready)
-        .arg("-Log")
-        .arg(&log)
-        .creation_flags(0x0800_0000)
+    let mut child = recovery_command(&shell, &script, &id, &location, &ready, &log)?
         .spawn()
         .map_err(|e| e.to_string())?;
     for _ in 0..750 {
@@ -141,6 +171,38 @@ fn only_recover_the_current_installation_once() {
     assert_eq!(pending(dir, "d:/app").unwrap(), Some(id));
     fs::write(dir.join(format!("{}.pending", "b".repeat(32))), "D:/App").unwrap();
     assert!(pending(dir, "D:/App").is_err());
+}
+
+#[test]
+fn recovery_command_strips_verbatim_paths() {
+    let dir = Path::new(r"\\?\D:\Custom Data\com.aaw.desktop\updates");
+    let command = recovery_command(
+        Path::new(r"C:\Windows\System32\WindowsPowerShell\v1.0\powershell.exe"),
+        &dir.join("recover-1.ps1"),
+        &"a".repeat(32),
+        Path::new(r"\\?\C:\Program Files\AAW Desktop"),
+        &dir.join("recover-1.ready"),
+        &dir.join("last-install.log"),
+    )
+    .unwrap();
+    let args: Vec<String> = command
+        .get_args()
+        .map(|arg| arg.to_string_lossy().into_owned())
+        .collect();
+    assert!(
+        args.iter().all(|arg| !arg.starts_with(r"\\?\")),
+        "recovery PowerShell args leaked verbatim prefix: {args:?}"
+    );
+    let device = Path::new(r"\\?\Volume{01234567-89ab-cdef-0123-456789abcdef}\updates");
+    assert!(recovery_command(
+        Path::new(r"C:\Windows\System32\WindowsPowerShell\v1.0\powershell.exe"),
+        &device.join("recover-1.ps1"),
+        &"a".repeat(32),
+        Path::new(r"C:\Program Files\AAW Desktop"),
+        &device.join("recover-1.ready"),
+        &device.join("last-install.log"),
+    )
+    .is_err());
 }
 
 #[test]

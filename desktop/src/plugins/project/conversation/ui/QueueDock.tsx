@@ -169,11 +169,16 @@ export function QueueDock(): React.JSX.Element | null {
                 data-hint={parsed?.text ?? content}
               >
                 {(parsed?.text ?? content) ||
-                  (parsed?.files?.length
-                    ? "文件与目录"
-                    : parsed?.quotes.length
-                      ? "回复引用"
-                      : "图片")}
+                  (parsed?.browserElements.length
+                    ? "页面元素引用"
+                    : parsed?.files?.length
+                      ? "文件与目录"
+                      : parsed?.quotes.length
+                        ? "回复引用"
+                        : "图片")}
+                {parsed?.browserElements.length
+                  ? ` · ${parsed.browserElements.length} 个页面元素`
+                  : ""}
                 {parsed?.quotes.length
                   ? ` · 引用 ${parsed.quotes.length} 段回复`
                   : ""}
