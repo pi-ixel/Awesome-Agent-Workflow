@@ -1,10 +1,11 @@
 import { render, screen, fireEvent, waitFor } from "@testing-library/react";
 import { expect, it, vi } from "vitest";
+import { panelSession } from "../../helpers/panelLocation.tsx";
 import { WindowPreview } from "../../../src/plugins/documents/ui/WindowPreview.tsx";
 import type { DocumentsService } from "../../../src/plugins/documents/service.ts";
 import type { WindowAction } from "../../../src/plugins/host/types.ts";
 
-function mount(binary = false) {
+function mount(binary = false, wrapper?: ReturnType<typeof panelSession>) {
   let dirty = false;
   const textWindow = vi.fn(async (_: string, action: WindowAction) => {
     await Promise.resolve();
@@ -14,8 +15,8 @@ function mount(binary = false) {
     return {
       version: "v",
       bytes: 320000,
-      offset: 0,
-      content: btoa("hello\r\n"),
+      offset: action.offset,
+      content: btoa(action.offset ? "tail\r\nsegment two\r\n" : "hello\r\n"),
       edits: [],
       dirty,
     };
@@ -39,9 +40,26 @@ function mount(binary = false) {
       }}
       reload={vi.fn()}
     />,
+    { wrapper },
   );
   return { view, textWindow, documents, pinTab };
 }
+it("回到大文件时恢复原分段及段内滚动位置", async () => {
+  const wrapper = panelSession();
+  const { view } = mount(false, wrapper);
+  await screen.findByText("hello");
+  fireEvent.click(screen.getByText("下一段"));
+  const segment = () => screen.getByLabelText("跳转分段");
+  await waitFor(() => expect(segment()).toHaveValue("1"));
+  const body = screen.getByLabelText("分段预览");
+  body.scrollTop = 360;
+  fireEvent.scroll(body);
+  view.unmount();
+  mount(false, wrapper);
+  await screen.findByText("segment two");
+  expect(segment()).toHaveValue("1");
+  expect(screen.getByLabelText("分段预览").scrollTop).toBe(360);
+});
 it("二进制文件显示路径和大小，不执行程序", () => {
   const { textWindow, documents } = mount(true);
   expect(screen.getByText("C:/demo.exe")).toBeTruthy();

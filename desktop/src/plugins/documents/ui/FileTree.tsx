@@ -36,6 +36,7 @@ import type { DocumentsService } from "../service.ts";
 import {
   useCallback,
   useEffect,
+  useEffectEvent,
   useLayoutEffect,
   useMemo,
   useRef,
@@ -370,7 +371,8 @@ export function FileTree({
 
   const navigation =
     annotationRequest &&
-    pathKey(annotationRequest.annotation.project) === rootKey
+    pathKey(annotationRequest.annotation.project) === pathKey(ownerProject) &&
+    insidePath(root, annotationRequest.annotation.path)
       ? annotationRequest
       : null;
   const activePreviewPath =
@@ -379,7 +381,10 @@ export function FileTree({
     ? navigation.annotation.startLine
     : undefined;
   const navigationNonce = navigation?.nonce;
+  const hasPreview = useEffectEvent(() => preview !== null);
   useEffect(() => {
+    // 旧记录只用于首次恢复，批注高亮结束后不能把已打开的文件换回去。
+    if (navigationNonce === undefined && hasPreview()) return;
     if (!activePreviewPath || !insidePath(root, activePreviewPath)) return;
     setPreview({ path: activePreviewPath, line: navigationLine });
     if (lastPreview && !navigationNonce && savedTree) return;

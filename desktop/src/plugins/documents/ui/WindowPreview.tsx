@@ -16,6 +16,7 @@ import {
 import hljs from "highlight.js/lib/common";
 import { ActionButton, Listbox } from "../../../shared/ui/controls.tsx";
 import { MarkdownView } from "../../../shared/ui/MarkdownView.tsx";
+import { usePanelLocation } from "../../../shared/ui/panelLocation.ts";
 import { describeUnknownError } from "../../../shared/errors.ts";
 import { encodedMark, receiveEncoded, type EncodedTarget } from "../search/encodedHit.ts";
 import { receiveLocation, type Grant } from "../search/textLocation.ts";
@@ -201,8 +202,37 @@ export function WindowPreview({
   }, [grant, encoding, dirty, editing, remote, documents, path, info.version]);
   const generation = useRef(0);
   const anchor = useRef<{ index: number; top: number } | null>(null);
-  const [position, setPosition] = useState(0);
   const total = Math.ceil(info.bytes / blockSize);
+  const panel = usePanelLocation();
+  const slot = "segment/" + path;
+  const [saved] = useState(() => {
+    const [index, offset] = (panel?.read(slot) ?? "").split("/").map(Number);
+    if (index !== undefined && Number.isInteger(index) && index >= 0 && index < total &&
+        offset !== undefined && Number.isFinite(offset) && offset >= 0)
+      return { index, offset };
+  });
+  const resume = useRef(saved);
+  const [position, setPosition] = useState(saved?.index ?? 0);
+  useLayoutEffect(() => {
+    const el = viewport.current;
+    if (!panel || !el || editing) return;
+    const save = () => {
+      const first = el.firstElementChild;
+      if (!first) return;
+      const top = el.getBoundingClientRect().top;
+      const part = Array.from(el.children).find(child =>
+        child.getBoundingClientRect().bottom > top + 1) ?? first;
+      // 滚动缓冲区最多有三段，不能直接复用整个缓冲区的滚动距离。
+      const offset = el.scrollTop + first.getBoundingClientRect().top -
+        part.getBoundingClientRect().top;
+      panel.save(slot, part.getAttribute("data-part") + "/" + Math.max(0, offset));
+    };
+    window.addEventListener("pagehide", save);
+    return () => {
+      window.removeEventListener("pagehide", save);
+      save();
+    };
+  }, [panel, slot, editing]);
 
   const load = useCallback(
     async function request(
@@ -293,7 +323,7 @@ export function WindowPreview({
     jump.current = null;
     const frame = requestAnimationFrame(() => {
       setContext(null);
-      void load(encoded?.index ?? location?.index ?? 0);
+      void load(encoded?.index ?? location?.index ?? resume.current?.index ?? 0);
     });
     return () => {
       cancelAnimationFrame(frame);
@@ -393,7 +423,10 @@ export function WindowPreview({
       const item = el.querySelector('[data-part="' + old.index + '"]');
       if (item) el.scrollTop += item.getBoundingClientRect().top - old.top;
     } else {
-      el.scrollTop = 0;
+      const point = resume.current;
+      resume.current = undefined;
+      el.scrollTop = point && !encoded && !location && pages[0]?.index === point.index
+        ? point.offset : 0;
       const marker=el.querySelector<HTMLElement>("[data-search-hit]");
       if(marker)el.scrollTop=Math.max(0,marker.getBoundingClientRect().top-el.getBoundingClientRect().top-el.clientHeight/3);
     }
@@ -413,7 +446,7 @@ export function WindowPreview({
         selectedTarget.current = encoded;
       }
     }
-  }, [pages, encoded, dirty, editing, grant, documents]);
+  }, [pages, encoded, location, dirty, editing, grant, documents]);
   useEffect(() => {
     const frame = requestAnimationFrame(scroll);
     return () => cancelAnimationFrame(frame);

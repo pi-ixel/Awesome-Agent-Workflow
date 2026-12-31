@@ -377,6 +377,7 @@ function PreviewBody({
           />
         ) : (
           <FileMarkdownPreview
+            path={path}
             text={data.content}
             fileRoot={root}
             fileBase={base}
@@ -426,7 +427,7 @@ function PreviewBody({
       documents={documents}
       toolbar={toolbar}
       editor={isSource || (markdown && mode === "code") ? editor : null}
-      project={project}
+      project={ownerProject}
       scope={scope}
       path={path}
       text={data.content}
@@ -549,7 +550,7 @@ export function FilePreview({
     documents.annotationNavigation.getState()?.annotation;
   const location = usePanelLocation();
   const [mode, setMode] = useState<"preview" | "code">(() =>
-    initialAnnotation?.path === path && initialAnnotation.project === project
+    initialAnnotation?.path === path && initialAnnotation.project === ownerProject
       ? initialAnnotation.source
         ? "code"
         : "preview"
@@ -570,7 +571,7 @@ export function FilePreview({
     setLastAnnotationRequest(annotationRequest);
     if (
       annotationRequest?.annotation.path === path &&
-      annotationRequest.annotation.project === project
+      annotationRequest.annotation.project === ownerProject
     )
       setMode(requestedMode);
   }
@@ -627,7 +628,7 @@ export function FilePreview({
       const navigation = documents.annotationNavigation.getState();
       const nonce =
         navigation?.annotation.path === path &&
-        navigation.annotation.project === project
+        navigation.annotation.project === ownerProject
           ? navigation.nonce
           : null;
       const fetchPreview = async () => {
@@ -724,7 +725,7 @@ export function FilePreview({
       if (
         state?.nonce !== previous?.nonce &&
         state?.annotation.path === path &&
-        state.annotation.project === project
+        state.annotation.project === ownerProject
       )
         load();
     });

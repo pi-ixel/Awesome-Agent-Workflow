@@ -6,6 +6,7 @@ import {
   type ComponentProps,
 } from "react";
 import { MarkdownView } from "../../../shared/ui/MarkdownView.tsx";
+import { useMarkdownReading } from "./useMarkdownReading.ts";
 import { documentTextIndex } from "./documentAnnotationIndex.ts";
 
 const countFormat = new Intl.NumberFormat("zh-CN");
@@ -20,10 +21,12 @@ function sourceLineCount(text: string) {
 /** Keep all text/anchors in the DOM, but let the browser skip offscreen layout.
  * This is deliberately file-preview-only: streaming chat keeps its own layout.
  */
-export function FileMarkdownPreview(
-  props: ComponentProps<typeof MarkdownView>,
-) {
+export function FileMarkdownPreview({
+  path,
+  ...props
+}: ComponentProps<typeof MarkdownView> & { path?: string }) {
   const root = useRef<HTMLDivElement>(null);
+  useMarkdownReading(root, path);
   const [characters, setCharacters] = useState<{
     source: string;
     count: number;

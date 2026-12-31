@@ -45,6 +45,12 @@ const noSubscription = () => () => {};
 const noView = () => undefined;
 const fileTreeId = "files";
 
+function containingRoot(roots: readonly string[], path: string) {
+  return roots
+    .filter((candidate) => insidePath(candidate, path))
+    .sort((a, b) => b.length - a.length)[0];
+}
+
 export function registerDocumentPaths(workbench: WorkbenchService, documents: Pick<DocumentsService, "stat" | "openInFileManager">,
   projectRoots?: (project: string) => readonly string[] | undefined) {
   const pending = new Map<string, ReturnType<DocumentsService["stat"]>>();
@@ -81,9 +87,10 @@ export function registerDocumentPaths(workbench: WorkbenchService, documents: Pi
       !/\.(?:html|pdf|docx?|xlsx?|xlsm|pptx?|mp4|mp3|wav|zip|exe)$/i.test(target.path)),
     resolve(target, project, line) {
       if (target.kind === "directory") {
-        const root = [projectFolderPath(project), ...(projectRoots?.(project) ?? [])]
-          .filter((candidate) => insidePath(candidate, target.path))
-          .sort((a, b) => b.length - a.length)[0];
+        const root = containingRoot(
+          [projectFolderPath(project), ...(projectRoots?.(project) ?? [])],
+          target.path,
+        );
         if (root) return { id: fileTreeId, kind: fileTreeId, data: { root, directory: target.path } };
       }
       return documentTab(target.path, target.kind === "directory", line);
@@ -131,6 +138,14 @@ export function documentPanels(
       const root = props.revealDirectory?.data?.root;
       if (typeof root === "string") select(root);
     }, [props.revealDirectory, select]);
+    const request = useStore(documents.annotationNavigation);
+    const annotationRoot =
+      request && pathKey(request.annotation.project) === pathKey(owner)
+        ? containingRoot(selection.projects, request.annotation.path)
+        : undefined;
+    useEffect(() => {
+      if (annotationRoot) select(annotationRoot);
+    }, [annotationRoot, request, select]);
     const root = selection.project ?? props.root;
     const watchActivity = view?.watchActivity;
     const latestFileTabPath = useStore(panels, (state) => {
