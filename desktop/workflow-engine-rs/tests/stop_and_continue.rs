@@ -138,6 +138,21 @@ impl Service {
         assert!(response.get("error").is_none(), "{method}: {response}");
         response["result"].clone()
     }
+    /// 一次发出多条请求再收应答：Agent 并行调用工具时就是这样。
+    fn requests(&mut self, calls: Vec<(&str, Value)>) -> Vec<Value> {
+        let first = self.next_id + 1;
+        for (method, params) in &calls {
+            self.next_id += 1;
+            writeln!(self.input, "{}", json!({"id":self.next_id,"method":method,"params":params})).unwrap();
+        }
+        let mut answers = std::collections::BTreeMap::new();
+        while answers.len() < calls.len() {
+            let response = next(&self.rx, |v| v["id"].as_u64().is_some_and(|id| id >= first as u64));
+            assert!(response.get("error").is_none(), "{response}");
+            answers.insert(response["id"].as_u64(), response["result"].clone());
+        }
+        answers.into_values().collect()
+    }
     fn until(&self, until: impl Fn(&Value) -> bool) -> Value {
         next(&self.rx, until)
     }
@@ -209,6 +224,12 @@ fn session_tool_calls_reach_the_running_step() {
     // 问题池要等宿主从标准输入回话：引擎一边等，一边还得接着读输入。
     let pool = service.request("session-tool-call", call("aaw_pool_get_status", json!({})));
     assert!(pool["content"].is_array() && pool["isError"] != true, "{pool}");
+    // Agent 会一次并行调好几个工具：前一个还在等宿主时，后面的照常应答，互不等死。
+    let names = ["aaw_pool_get_status", "get_workflow_step", "aaw_pool_get_status", "list_workflow_results"];
+    let answers = service.requests(names.iter().map(|name| ("session-tool-call", call(name, json!({})))).collect());
+    for (name, answer) in names.iter().zip(answers) {
+        assert!(answer["content"].is_array() && answer["isError"] != true, "{name}: {answer}");
+    }
     let wrong = service.request("session-tool-call", call("submit_workflow_result", json!({"result":"做完了"})));
     assert_eq!(wrong["isError"], true, "{wrong}");
     assert!(wrong["content"][0]["text"].as_str().unwrap().contains("应为对象"), "{wrong}");

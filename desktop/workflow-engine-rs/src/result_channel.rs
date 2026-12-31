@@ -528,6 +528,20 @@ fn serve_one(mut stream: TcpStream, secret: &str, state: &Mutex<State>) {
     if msg["token"].as_str() != Some(secret) {
         return;
     }
+    let slow = match msg["method"].as_str() {
+        Some("capture_artifact") => Some(artifact_call(state, "capture", &msg["result"])),
+        Some("read_artifact") => Some(artifact_call(state, "read", &msg["result"])),
+        Some("pool") => Some(call_pool(
+            state,
+            msg["result"]["name"].as_str().unwrap_or(""),
+            msg["result"]["arguments"].clone(),
+        )),
+        _ => None,
+    };
+    if let Some(response) = slow {
+        let _ = writeln!(stream, "{response}");
+        return;
+    }
     let Ok(mut state) = state.lock() else {
         return;
     };
@@ -540,19 +554,12 @@ fn serve_one(mut stream: TcpStream, secret: &str, state: &Mutex<State>) {
         Some("list") => read_result(&state, None, None),
         Some("step") => read_step(&state, &msg["result"]),
         Some("knowledge") => read_knowledge(&state, &msg["result"]),
-        Some("capture_artifact") => artifact_call(&state, "capture", &msg["result"]),
-        Some("read_artifact") => artifact_call(&state, "read", &msg["result"]),
         Some("get") => read_result(
             &state,
             msg["result"]["siteId"].as_str(),
             msg["result"]["ordinal"]
                 .as_u64()
                 .and_then(|n| u32::try_from(n).ok()),
-        ),
-        Some("pool") => call_pool(
-            &state,
-            msg["result"]["name"].as_str().unwrap_or(""),
-            msg["result"]["arguments"].clone(),
         ),
         Some("submit") if !state.accepting => json!({"error":"当前没有等待结果的动作"}),
         Some("submit") if state.result.is_some() => json!({"error":"本次动作已经提交结果"}),
@@ -717,17 +724,27 @@ fn tools(schema: &Value, pool_tools: &[Value]) -> Value {
     list.push(json!({"name":"submit_workflow_result","description":"在 result 参数中交付本次动作的实际结果。","inputSchema":{"type":"object","properties":{"result":schema},"required":["result"],"additionalProperties":false}}));
     Value::Array(list)
 }
-fn artifact_call(state: &State, method: &str, args: &Value) -> Value {
+/// 固定产物、问题池这类调用很慢（下载、等宿主从标准输入回话）：只在取用要调的函数时
+/// 占锁，执行时放开。占着锁等宿主，读标准输入的线程一碰这个通道就会和它互相等死。
+fn while_accepting<T>(state: &Mutex<State>, pick: impl FnOnce(&State) -> T) -> Result<T, Value> {
+    let state = state.lock().map_err(|_| json!({"error":"RESULT_CHANNEL_LOCKED"}))?;
     if !state.accepting {
-        return json!({"error":"当前没有活动的工作流动作"});
+        return Err(json!({"error":"当前没有活动的工作流动作"}));
     }
+    Ok(pick(&state))
+}
+fn artifact_call(state: &Mutex<State>, method: &str, args: &Value) -> Value {
+    let (artifact_capture, artifact_reader) =
+        match while_accepting(state, |state| (state.artifact_capture.clone(), state.artifact_reader.clone())) {
+            Ok(tools) => tools,
+            Err(error) => return error,
+        };
     let result: Result<Value, String> = (|| match method {
         "capture" => {
             let reference = args["reference"]
                 .as_str()
                 .ok_or("ARTIFACT_REFERENCE_REQUIRED")?;
-            state
-                .artifact_capture
+            artifact_capture
                 .as_ref()
                 .ok_or("ARTIFACTS_UNAVAILABLE")?(reference)
         }
@@ -749,8 +766,7 @@ fn artifact_call(state: &State, method: &str, args: &Value) -> Value {
                     .and_then(|n| usize::try_from(n).ok())
             }
             .ok_or("ARTIFACT_READ_INVALID")?;
-            state
-                .artifact_reader
+            artifact_reader
                 .as_ref()
                 .ok_or("ARTIFACTS_UNAVAILABLE")?(uri, offset, length)
         }
@@ -761,15 +777,15 @@ fn artifact_call(state: &State, method: &str, args: &Value) -> Value {
         Err(error) => json!({"error":error}),
     }
 }
-fn call_pool(state: &State, name: &str, args: Value) -> Value {
-    if !state.accepting {
-        return json!({"error":"当前没有活动的工作流动作"});
-    }
+fn call_pool(state: &Mutex<State>, name: &str, args: Value) -> Value {
+    let question_pool = match while_accepting(state, |state| state.question_pool.clone()) {
+        Ok(pool) => pool,
+        Err(error) => return error,
+    };
     let Some(name) = name.strip_prefix("aaw_pool_") else {
         return json!({"error":"未知问题池工具"});
     };
-    match state
-        .question_pool
+    match question_pool
         .as_ref()
         .ok_or("QUESTION_POOL_UNAVAILABLE")
         .and_then(|p| p.call(name, args).map_err(|_| "QUESTION_POOL_CALL_FAILED"))
@@ -791,8 +807,31 @@ fn tool_response(response: Value) -> Value {
     }
 }
 
+/// 不占锁执行的工具；不是这几个时返回 None。
+fn slow_call(msg: &Value, state: &Mutex<State>) -> Option<Value> {
+    let arguments = &msg["params"]["arguments"];
+    match msg["params"]["name"].as_str()? {
+        "capture_workflow_artifact" => Some(tool_response(artifact_call(state, "capture", arguments))),
+        "read_workflow_artifact" => Some(tool_response(artifact_call(state, "read", arguments))),
+        name if name.starts_with("aaw_pool_") => {
+            let response = call_pool(state, name, arguments.clone());
+            Some(if response.get("error").is_some() {
+                tool_response(response)
+            } else {
+                response["value"].clone()
+            })
+        }
+        _ => None,
+    }
+}
+
 fn http_rpc(msg: &Value, state: &Mutex<State>) -> Option<Value> {
     let id = msg.get("id")?;
+    if msg["method"] == "tools/call"
+        && let Some(result) = slow_call(msg, state)
+    {
+        return Some(json!({"jsonrpc":"2.0","id":id,"result":result}));
+    }
     let mut state = state.lock().ok()?;
     let result = match msg["method"].as_str() {
         Some("initialize") => {
@@ -811,32 +850,6 @@ fn http_rpc(msg: &Value, state: &Mutex<State>) -> Option<Value> {
         Some("tools/list") => {
             state.tools_listed = true;
             json!({"tools":tools(&state.schema, &state.pool_tools)})
-        }
-        Some("tools/call") if msg["params"]["name"] == "capture_workflow_artifact" => {
-            tool_response(artifact_call(
-                &state,
-                "capture",
-                &msg["params"]["arguments"],
-            ))
-        }
-        Some("tools/call") if msg["params"]["name"] == "read_workflow_artifact" => {
-            tool_response(artifact_call(&state, "read", &msg["params"]["arguments"]))
-        }
-        Some("tools/call")
-            if msg["params"]["name"]
-                .as_str()
-                .is_some_and(|n| n.starts_with("aaw_pool_")) =>
-        {
-            let response = call_pool(
-                &state,
-                msg["params"]["name"].as_str().unwrap(),
-                msg["params"]["arguments"].clone(),
-            );
-            if response.get("error").is_some() {
-                tool_response(response)
-            } else {
-                response["value"].clone()
-            }
         }
         Some("tools/call") if msg["params"]["name"] == "get_workflow_step" => {
             tool_response(read_step(&state, &msg["params"]["arguments"]))
