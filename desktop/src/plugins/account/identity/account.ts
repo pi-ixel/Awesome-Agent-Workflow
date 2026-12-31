@@ -31,7 +31,6 @@ import {
   SSO_HOST_TIMEOUT_MS,
 } from "../config.ts";
 
-
 // ---------------------------------------------------------------------------
 // SSO 端点解析（构建期内置；自验通道不出现在 UI）
 // ---------------------------------------------------------------------------
@@ -115,7 +114,6 @@ export function getDevUuidFor(
 // 持久化（手写 localStorage + 类型守卫）
 // ---------------------------------------------------------------------------
 
-
 interface AuthPersistRecord {
   readonly version: 1;
   readonly user: UserIdentity | null;
@@ -185,7 +183,8 @@ export function parsePersistedAuth(raw: string | null): {
     const record = parsed as Readonly<Record<string, unknown>>;
     return {
       user: asUserIdentity(record["user"]),
-      toolLibraryOwner: asOptionalString(record["toolLibraryOwner"]) ?? undefined,
+      toolLibraryOwner:
+        asOptionalString(record["toolLibraryOwner"]) ?? undefined,
     };
   } catch {
     return { user: null };
@@ -311,8 +310,13 @@ export function createAccount(
       if (scope) {
         scope.update({ toolLibraryOwner });
       } else {
-        const previous = asRecord(JSON.parse(storage.getItem(accountStorageKey) ?? "null"));
-        storage.setItem(accountStorageKey, JSON.stringify({ ...previous, toolLibraryOwner }));
+        const previous = asRecord(
+          JSON.parse(storage.getItem(accountStorageKey) ?? "null"),
+        );
+        storage.setItem(
+          accountStorageKey,
+          JSON.stringify({ ...previous, toolLibraryOwner }),
+        );
       }
       const managed = storage.managed;
       if (managed?.available()) {
@@ -350,7 +354,8 @@ export function createAccount(
       email: identity.email,
       department: identity.department,
       source: "sso",
-      loggedInAt: previous?.id === id ? previous.loggedInAt : new Date().toISOString(),
+      loggedInAt:
+        previous?.id === id ? previous.loggedInAt : new Date().toISOString(),
     };
     toolLibraryOwner ??= user.id;
     persistAuth(storage, scope, user, toolLibraryOwner, logger);
@@ -387,40 +392,72 @@ export function createAccount(
       const id = crypto.randomUUID();
       attempt = { id, controller };
       const { signal } = controller;
-      const deadline = Date.now() + SSO_TIMEOUT_SECS * 1_000;
+      const trace = logger.child({ attemptId: id });
+      const started = Date.now();
+      let phase = "prepare";
+      let polls = 0;
+      let outcome = "pending";
+      let reportedAt = started;
+      const summary = () => ({
+        phase,
+        polls,
+        outcome,
+        elapsedMs: Date.now() - started,
+      });
+      // 只记录固定分类。错误和响应原文可能包含身份信息。
+      const report = (next: string) => {
+        if (next === outcome && Date.now() - reportedAt < 30_000) return;
+        outcome = next;
+        reportedAt = Date.now();
+        trace.info("SSO 校验进度", summary());
+      };
+      const deadline = started + SSO_TIMEOUT_SECS * 1_000;
       const remaining = () => Math.max(0, deadline - Date.now());
       const wait = <T>(operation: Promise<T>) =>
-        waitForSso(operation, Math.min(remaining(), SSO_HOST_TIMEOUT_MS), signal);
+        waitForSso(
+          operation,
+          Math.min(remaining(), SSO_HOST_TIMEOUT_MS),
+          signal,
+        );
       let unlisten: (() => void) | undefined;
       let lastError: string | undefined;
       const fail = (error?: string): false => {
         const timeout = `SSO 登录超时（${SSO_TIMEOUT_SECS}s）未完成，请重试或改用手动登录`;
         const message =
-          error ?? (lastError ? `${timeout}。最近一次校验：${lastError}` : timeout);
-        logger.warn("SSO 登录失败", { error: message });
+          error ??
+          (lastError ? `${timeout}。最近一次校验：${lastError}` : timeout);
+        trace.warn("SSO 登录失败", {
+          ...summary(),
+          expired: remaining() === 0,
+        });
         set({ ssoError: message });
         return false;
       };
       set({ ssoPending: true, ssoError: null, ssoAttemptId: generation });
-      logger.info("发起 SSO 认证");
+      trace.info("发起 SSO 认证");
       try {
         if (loggingOut) await wait(loggingOut);
         signal.throwIfAborted();
-        const listening = host.listenForSsoClose((closedId) => {
-          if (closedId === id && !signal.aborted) {
-            logger.info("SSO 登录窗口已关闭，结束本次认证");
-            commands.cancelSsoLogin();
-          }
-        }).then((stop) => {
-          if (signal.aborted) stop();
-          else unlisten = stop;
-        });
+        const listening = host
+          .listenForSsoClose((closedId) => {
+            if (closedId === id && !signal.aborted) {
+              trace.info("SSO 登录窗口已关闭，结束本次认证", summary());
+              commands.cancelSsoLogin();
+            }
+          })
+          .then((stop) => {
+            if (signal.aborted) stop();
+            else unlisten = stop;
+          });
         await wait(listening);
         signal.throwIfAborted();
+        phase = "open";
         await wait(host.ssoOpenLogin(loginUrl, id));
         let windowShown = false;
         while (remaining() > 0) {
           signal.throwIfAborted();
+          phase = windowShown ? "interactive" : "silent";
+          polls++;
           const poll = await wait(host.ssoPollLogin(endpoint, id)).catch(
             (error: unknown) => {
               if (
@@ -430,13 +467,14 @@ export function createAccount(
               ) {
                 throw error;
               }
+              report("poll_failed");
               lastError = describeError(error);
               return null;
             },
           );
           signal.throwIfAborted();
           if (poll?.windowClosed) {
-            logger.info("SSO 登录窗口已关闭，结束本次认证");
+            trace.info("SSO 登录窗口已关闭，结束本次认证", summary());
             return false;
           }
           const wire = poll?.fetched;
@@ -445,29 +483,45 @@ export function createAccount(
             try {
               identity = parseSsoIdentity(wire.body);
             } catch (error) {
+              report("invalid_identity");
               if (!windowShown) throw error;
               lastError = describeError(error);
             }
             if (identity) {
               applySsoIdentity(wire, identity);
-              logger.info("SSO 登录成功");
+              trace.info("SSO 登录成功", { ...summary(), outcome: "success" });
               return true;
             }
           } else if (wire) {
+            report(`http_${wire.status}`);
             lastError = describeSsoHttpFailure(wire);
             if (!windowShown && wire.status !== 401) throw new Error(lastError);
+          } else if (poll) {
+            report("no_gateway_cookies");
+            lastError = "未读取到网关 Cookie";
           }
           // 没有 Cookie 或已有会话被拒绝时，唤起 W3 窗口让用户完成登录。
           if (!windowShown) {
+            phase = "show";
             await wait(host.ssoOpenLogin(loginUrl, id));
             windowShown = true;
+            trace.info("SSO 已显示企业登录窗口", summary());
           }
           await sleep(Math.min(remaining(), SSO_POLL_INTERVAL_MS), signal);
         }
         signal.throwIfAborted();
         return fail();
       } catch (error) {
-        if (signal.aborted) return false;
+        if (signal.aborted) {
+          trace.info("SSO 认证已取消", summary());
+          return false;
+        }
+        if (error instanceof SsoHostTimeout) {
+          outcome = "host_timeout";
+          lastError = error.message;
+        } else if (phase === "silent" && outcome === "pending") {
+          outcome = "poll_failed";
+        }
         return fail(remaining() > 0 ? describeError(error) : undefined);
       } finally {
         controller.abort();
@@ -519,7 +573,7 @@ export function createAccount(
         ssoPending: false,
         ssoError: null,
       });
-      logger.info("手动身份登录", { userId: user.id, employeeId });
+      logger.info("手动身份登录");
       return user;
     },
 
@@ -537,9 +591,16 @@ export function createAccount(
         }
         if (disposed) return;
         persistAuth(storage, scope, null, toolLibraryOwner, logger);
-        set({ currentUser: null, profileCheckedAt: undefined, ssoPending: false, ssoError: null });
+        set({
+          currentUser: null,
+          profileCheckedAt: undefined,
+          ssoPending: false,
+          ssoError: null,
+        });
         logger.info("已退出登录");
-      })().finally(() => { loggingOut = undefined; });
+      })().finally(() => {
+        loggingOut = undefined;
+      });
       return loggingOut;
     },
   };
@@ -568,7 +629,8 @@ export function createAccount(
         profileRefreshStarted ||
         previous?.source !== "sso" ||
         get().currentUser !== previous
-      ) return;
+      )
+        return;
       const endpoint = resolveSsoEndpoint(storage);
       const loginUrl = resolveSsoLoginUrl(storage);
       if (!endpoint || !loginUrl) return;
@@ -576,6 +638,8 @@ export function createAccount(
       const controller = new AbortController();
       const id = crypto.randomUUID();
       profileRefresh = { id, controller };
+      const trace = logger.child({ attemptId: id, phase: "profile_refresh" });
+      trace.info("启动时刷新 SSO 资料");
       const { signal } = controller;
       try {
         const opening = host.ssoOpenLogin(loginUrl, id, true).then(() => {
@@ -596,13 +660,14 @@ export function createAccount(
           !wire ||
           wire.status < 200 ||
           wire.status >= 300
-        ) return;
+        )
+          return;
         const identity = parseSsoIdentity(wire.body);
         if (!wire.verifiedSubject && identity.userId !== previous.id) return;
         const user = applySsoIdentity(wire, identity, previous);
         if (user.id !== previous.id) return user;
       } catch {
-        if (!signal.aborted) logger.warn("启动时刷新 SSO 资料失败");
+        if (!signal.aborted) trace.warn("启动时刷新 SSO 资料失败");
       } finally {
         if (profileRefresh?.id === id) cancelProfileRefresh();
       }

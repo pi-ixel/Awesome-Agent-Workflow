@@ -70,7 +70,7 @@ LoginScreen（自动尝试/点击）
      │    WebView2 加载 W3 登录页；再次调用 = 唤起显示（幂等）
      ├▶ 循环（1.5s 间隔，总上限 180s）host.account.ssoPollLogin(endpoint)
      │    Tauri: invoke sso_poll_login ——
-     │      读 WebView cookie（按网关 URL 查询，tauri cookies_for_url）
+     │      按网关 URL 读取 Cookie，Windows 内置网关同时检查 W3 快照
      │      ├ cookie 为空        → { fetched: null }（前端唤起登录窗后继续轮询）
      │      ├ cookie 非空        → 全部拼进 Cookie 头调网关 → { fetched: {status, body} }
      │      └ 登录窗已不存在     → { windowClosed: true }（用户放弃，静默取消）
@@ -88,9 +88,52 @@ LoginScreen（自动尝试/点击）
 - **契约解析只有一处**：`src/plugins/account/identity/identity.ts` 的 `parseSsoIdentity`，两条
   通路共用、vitest 直接可测。宿主返回形状经 `asSsoLoginPollWire` 守卫，
   绝不带病进入状态。
-- **cookie 安全**：诊断日志只记 cookie 数量 / 名字 / 持久占比（channel
-  `sso-native`，供观察 Issue #247 §六的 session vs persistent），**绝不记
-  cookie 值**；轮询返回值同样不含 cookie 原文。
+- Windows 内置网关优先使用 W3 快照的网关 Cookie，即使第一次原生读取为空也检查快照。
+  快照超时（1 秒）、出错或没有网关 Cookie 时沿用原生结果。两份数据不合并，
+  登录页或首页专属 Cookie 不会转发。仅保存实际通过网关校验的快照。
+
+## Windows 企业网关代理规则（#1150）
+
+交互登录和启动资料刷新共用原生轮询。保存前的 Cookie 轮换复核、浏览器会话变更校验、
+静默续期也通过同一个 `fetch_with_cookie` 发起认证请求，各自保留原有超时和身份检查。
+登录网页、续期导航和头像资源由 WebView2 负责，注销在本地清理登录态。
+
+Windows 上，reqwest 的系统代理匹配器在 `NO_PROXY` 非空时忽略系统代理例外。
+仅对内置 HTTPS 认证网关，在 Windows 手动代理开启、`NO_PROXY` 非空且没有显式
+`HTTPS_PROXY` 或 `ALL_PROXY` 时，额外检查当前用户的 `ProxyOverride`。
+精确域名、`*.域名`（子域边界）及其 `:443` 形式命中时，本次单独的网关客户端直连。
+其余情形使用 reqwest 默认代理选择，不改进程环境、系统设置或其他服务的请求。
+保留系统证书验证和禁止跟随重定向的限制，失败时不切换代理重发。
+
+## 登录卡住时如何定位
+
+进入工作台后在「帮助 → 打开诊断 → 日志」选择全部级别，搜索 `SSO`，按
+`attemptId` 关联同一次尝试。无需开启 Debug。手动入口在 45 秒出现，提交
+手动身份会取消企业认证，因此可能没有 180 秒超时记录。
+
+| 通道                  | 字段和判断                                                                                                                                                                                               |
+| --------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `auth`                | `phase` 标识准备、开窗、静默校验、显示窗口或交互校验。`polls` 是轮次，`elapsedMs` 是累计毫秒。结果变化时记录，重复等待约每 30 秒记录一次。                                                               |
+| `sso-native` 读取结果 | `count` 为原生读取数量，读取异常为 null。`persistent` 为其中有过期时间的数量。`snapshot` 是快照状态，`snapshotHasHeader` 表示快照能否提供网关请求头。`source` 为 snapshot、native、none 或 read_failed。 |
+| `sso-native` 会话范围 | 快照成功时，`profileHasAuth` 表示三个 W3 地址中发现已知认证标记，`gatewayHasAuth` 表示在网关范围内发现。前者为真、后者为假时检查作用域。两者都不能证明登录有效。                                         |
+| `sso-native` 网关校验 | 查看 `httpStatus`、收到响应头的 `headersMs` 和整次请求的 `requestMs`。401 表示该次请求未获认可。无状态码时看 `failure`，区分请求构造、连接、超时、响应读取等错误。                                       |
+| `auth` 结果           | `no_gateway_cookies` 表示没有可转发的 Cookie，`invalid_identity` 表示 2xx 但无法解析身份，`poll_failed` 表示轮询调用失败，`host_timeout` 表示宿主未按时返回。                                            |
+| `w3-session`          | 保存失败影响后续会话恢复，不单独决定本次登录是否成功。                                                                                                                                                   |
+
+网关日志的 `phase` 为 `poll`（通过 `attemptId` 关联登录或 `profile_refresh`）、
+`save`（保存前复核）、`observe`（会话变化）或 `renew`（续期）。
+`route.defaultWouldProxy` 表示默认匹配器是否会选择代理，非实测连接路径。
+若为 true 且 `route.policy=windows_exception`，本次请求已按系统例外改为直连。
+`reqwest_default` 表示保留默认选择。可结合 `explicitProxy`、`noProxyPresent`、
+`manualEnabled`、`settingsReadable`、`windowsException` 判断原因，不记录代理地址和规则内容。
+
+诊断只需提供时间、阶段、数量、状态码和耗时。不要分享 Cookie、身份信息或响应正文。
+0.1.139 只能按时间查「SSO 登录 cookie 就绪」和「SSO 登录失败」等旧记录。
+前者只证明原生读取非空，缺少这条记录不能直接判定 Cookie 丢失。
+旧版可用 `pwsh -File ./scripts/inspect-sso-login.ps1` 只读筛选最近 24 小时的记录，
+在桌面生成脱敏报告（无桌面路径时写入临时目录），不会自动上传。
+自定义存储时用 `-LogDirectory` 指定数据目录下的 `logs/diagnostics`，用 `-Since` 指定起始时间。
+若本机策略禁用脚本，直接在诊断窗口筛选即可。
 
 ## Rust 侧要点（src-tauri/src/sso_login.rs）
 
@@ -128,11 +171,6 @@ W3 会话 cookie 是 session 还是 persistent 尚未实机确认：
 
 - **persistent**（有具体过期时间）→ 落地后跨进程有效，启动即无感恢复；
 - **session**（进程级）→ 客户端关闭后失效，每次启动重新弹登录窗。
-
-现场确认方法：登录后打开诊断窗口，查 channel `sso-native` 的
-「SSO 登录 cookie 就绪」记录，`persistent` 字段为 cookie 里带过期时间
-的条数（0 = 全部 session cookie）。两种情况下流程都有兜底：cookie 失效
-→ 网关 401 → 显示登录窗，用户可在窗口里重新登录。
 
 ## 持久化
 
