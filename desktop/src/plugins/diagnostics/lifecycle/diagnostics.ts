@@ -41,6 +41,7 @@ export class DesktopDiagnostics {
   readonly reader: DiagnosticsService["reader"];
   private opening?: Promise<void>;
   private writeRaw?: AcpRawWriter;
+  private collector?: ReturnType<typeof startDiagnosticsCollector>;
   private stopCapture?: () => Promise<void>;
   private disposal?: Promise<void>;
   private disposed = false;
@@ -57,7 +58,10 @@ export class DesktopDiagnostics {
     this.createLogger = logSink.createLogger;
     this.logOwner = createLogStore(logSink);
     this.logs = this.logOwner.view;
-    this.setLogLevel = this.logOwner.setLevel;
+    this.setLogLevel = (level) => {
+      this.logOwner.setLevel(level);
+      this.collector?.setExplicitLevel(level);
+    };
     this.clearLogs = this.logOwner.clear;
     const reader = createDiagnosticsReader(host, saveFile, () => !this.disposed);
     const requestStorage = async (request: StorageRequest) => {
@@ -129,6 +133,9 @@ export class DesktopDiagnostics {
     }
     this.opening = this.host
       .request<void>("diagnostics_open")
+      .then(() => {
+        if (!this.disposed) this.collector?.setObserving(true);
+      })
       .catch((error: unknown) => {
         if (this.disposed) return;
         this.createLogger("diagnostics").error("打开诊断窗口失败", { error: String(error) });
@@ -158,12 +165,14 @@ export class DesktopDiagnostics {
         })
       : undefined;
     const unregisterFlush = collector && registerExit((entry) => collector.flush(entry));
+    this.collector = collector;
     this.writeRaw = collector?.recordRaw;
     const stopGuard = installGlobalErrorGuard(this.createLogger("crash"));
     this.memoryOwner.start();
     let stopping: Promise<void> | undefined;
     return (this.stopCapture = () =>
       (stopping ??= (async () => {
+        this.collector = undefined;
         this.writeRaw = undefined;
         this.memoryOwner.dispose();
         stopGuard();

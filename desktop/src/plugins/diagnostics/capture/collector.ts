@@ -1,32 +1,34 @@
 import type {
-  AcpRawDirection,
   AcpRawWriter,
   DiagnosticsStatus,
 } from "../types.ts";
 import type { DiagnosticsCommand, DiagnosticsHost } from "../../host/types.ts";
 import { withDeadline } from "../../../shared/asyncDeadline.ts";
 import type { LogSink } from "./logSink.ts";
-import type { LogEntry } from "../../../shared/logging/types.ts";
+import type { LogEntry, LogLevel } from "../../../shared/logging/types.ts";
 import type { DiagnosticsCapture } from "../config.ts";
 import { redactAcpRaw } from "../../../shared/logging/logPrivacy.ts";
 import { createDeliveryLane, deliveryTimeoutMs } from "./delivery.ts";
 import { publishCaptureHealth } from "./captureHealth.ts";
+import { createAcpRawCoalescer, type AcpRawRecord } from "./acpRawCoalescer.ts";
 
-interface AcpRawRecord {
-  readonly line: string;
-  readonly connectionId: string;
-  readonly direction: AcpRawDirection;
-  readonly at: number;
-}
-
-/** 主窗口独占采集，原文与脱敏日志分别排队。 */
+/** 主窗口独占采集，原文与脱敏日志分别排队。默认 info 级，诊断窗口打开或显式切换时临时放开 debug。 */
 export function startDiagnosticsCollector(
   host: DiagnosticsHost,
   sink: LogSink,
   { snapshot, cursor, probeConnection }: DiagnosticsCapture,
 ) {
   const previousLevel = sink.level;
-  sink.setLevel("debug");
+  let baselineLevel: LogLevel = previousLevel === "debug" ? "info" : previousLevel;
+  let explicitDebug = false;
+  let observing = false;
+  const syncLevel = () => {
+    const next: LogLevel = observing || explicitDebug ? "debug" : baselineLevel;
+    if (sink.level !== next) {
+      sink.setLevel(next);
+    }
+  };
+  syncLevel();
   let stopped = false;
   let retired = false;
   let flushTask: Promise<void> | undefined;
@@ -47,20 +49,35 @@ export function startDiagnosticsCollector(
   });
   const raw = createDeliveryLane<AcpRawRecord>({
     epoch,
-    batchSize: 1,
+    batchSize: 25,
     byteLimit: 64 * 1024 * 1024,
     recordByteLimit: 32 * 1024 * 1024,
+    batchByteLimit: 16 * 1024 * 1024,
     timeoutMs: 5000,
-    send: ([record], delivery) =>
-      host.request("diagnostics_acp_append", { record, delivery }),
+    send: (records, delivery) =>
+      records.length === 1
+        ? host.request("diagnostics_acp_append", {
+            record: records[0],
+            delivery,
+          })
+        : host.request("diagnostics_acp_append_batch", {
+            records,
+            delivery,
+          }),
+  });
+  const coalescer = createAcpRawCoalescer({
+    emit: (record) => {
+      const safeLine = redactAcpRaw(record.line);
+      raw.push(
+        { ...record, line: safeLine },
+        encoder.encode(safeLine).length,
+      );
+    },
   });
   const recordRaw: AcpRawWriter = (line, connectionId, direction) => {
     if (stopped) return;
-    line = redactAcpRaw(line);
-    raw.push(
-      { line, connectionId, direction, at: Date.now() },
-      encoder.encode(line).length,
-    );
+    const safeLine = redactAcpRaw(line);
+    coalescer.push({ line: safeLine, connectionId, direction, at: Date.now() });
   };
   function bounded(entry: LogEntry): LogEntry {
     if (encoder.encode(JSON.stringify(entry)).length <= 16 * 1024) return entry;
@@ -79,11 +96,13 @@ export function startDiagnosticsCollector(
     raw: raw.status(),
   }));
   const drain = async (deadline: number) => {
+    coalescer.flushAll();
     while (
       !retired &&
-      (logs.pending() || raw.pending()) &&
+      (coalescer.hasPending() || logs.pending() || raw.pending()) &&
       Date.now() < deadline
     ) {
+      coalescer.flushAll();
       await Promise.all([raw.flush(100), logs.flush()]);
       if (!retired && Date.now() < deadline) {
         await new Promise((resolve) => setTimeout(resolve, 10));
@@ -91,8 +110,9 @@ export function startDiagnosticsCollector(
     }
   };
   const writeTimer = setInterval(() => {
+    coalescer.flushDue(Date.now());
     void logs.flush();
-    void raw.flush(100);
+    void raw.flush(20);
   }, 250);
   const pollRequests = new Set<DiagnosticsCommand>();
   async function pollRequest<T>(
@@ -114,6 +134,10 @@ export function startDiagnosticsCollector(
     polling = true;
     try {
       const status = await pollRequest<DiagnosticsStatus>("diagnostics_status");
+      if (!stopped && status !== undefined) {
+        observing = Boolean(status.observing);
+        syncLevel();
+      }
       if (!stopped && probeConnection) {
         try {
           const ids = await pollRequest<string[]>("diagnostics_probe_take");
@@ -162,6 +186,21 @@ export function startDiagnosticsCollector(
   let stopping: Promise<void> | undefined;
   return {
     recordRaw,
+    setObserving(next: boolean) {
+      if (stopped) return;
+      observing = next;
+      syncLevel();
+    },
+    setExplicitLevel(level: LogLevel) {
+      if (stopped) return;
+      if (level === "debug") {
+        explicitDebug = true;
+      } else {
+        explicitDebug = false;
+        baselineLevel = level;
+      }
+      syncLevel();
+    },
     async flush(finalEntry?: LogEntry) {
       const needsFinalEntry = stopped && finalEntry !== undefined;
       await flushToDisk();

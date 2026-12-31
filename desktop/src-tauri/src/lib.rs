@@ -447,6 +447,7 @@ pub fn run_with_context(context: tauri::Context<tauri::Wry>) {
             diagnostics::diagnostics_open,
             diagnostics::diagnostics_append,
             diagnostics::diagnostics_acp_append,
+            diagnostics::diagnostics_acp_append_batch,
             diagnostics::diagnostics_raw,
             diagnostics::diagnostics_flush,
             diagnostics::diagnostics_query,

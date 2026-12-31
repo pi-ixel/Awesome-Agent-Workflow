@@ -7,8 +7,8 @@ use std::{
     io::Write,
     path::PathBuf,
     sync::{
-        Arc, Mutex, OnceLock,
-        atomic::{AtomicU64, Ordering},
+        Arc, Condvar, Mutex, OnceLock,
+        atomic::{AtomicBool, AtomicU64, Ordering},
         mpsc,
     },
     time::{Duration, SystemTime, UNIX_EPOCH},
@@ -58,14 +58,93 @@ struct Store {
     day: u64,
 }
 struct Service {
-    sender: mpsc::SyncSender<WriteRequest>,
+    queue: Arc<(Mutex<WriterQueue>, Condvar)>,
     store: Arc<Mutex<Store>>,
     dropped: AtomicU64,
     raw_pending_bytes: AtomicU64,
+    observing_debug: AtomicBool,
     error: Arc<Mutex<Option<String>>>,
     snapshot: Mutex<Value>,
     probes: Mutex<VecDeque<String>>,
     receipts: Mutex<DeliveryReceipts>,
+}
+
+enum LogWork {
+    Tracked(Input, u64, DeliveryMonitor),
+    Append(String, Vec<Input>),
+}
+
+struct RawWork {
+    source: String,
+    records: Vec<AcpRawInput>,
+    bytes: u64,
+}
+
+enum WriterWork {
+    Log(LogWork),
+    Raw(RawWork),
+    Flush(mpsc::Sender<()>),
+}
+
+struct WriterQueue {
+    logs: VecDeque<LogWork>,
+    raw: VecDeque<RawWork>,
+    flushes: VecDeque<mpsc::Sender<()>>,
+    log_capacity: usize,
+    raw_capacity: usize,
+}
+
+impl WriterQueue {
+    fn new(log_capacity: usize) -> Self {
+        Self {
+            logs: VecDeque::new(),
+            raw: VecDeque::new(),
+            flushes: VecDeque::new(),
+            log_capacity,
+            raw_capacity: log_capacity.max(256),
+        }
+    }
+}
+
+fn push_log_work(service: &Service, work: LogWork) -> Result<(), String> {
+    let (lock, cv) = &*service.queue;
+    let mut queue = lock.lock().map_err(|e| e.to_string())?;
+    if queue.logs.len() >= queue.log_capacity {
+        service.dropped.fetch_add(1, Ordering::Relaxed);
+        return Err("日志写入队列已满".into());
+    }
+    queue.logs.push_back(work);
+    cv.notify_one();
+    Ok(())
+}
+
+fn push_raw_work(service: &Service, work: RawWork) -> Result<(), String> {
+    let (lock, cv) = &*service.queue;
+    let mut queue = lock.lock().map_err(|e| e.to_string())?;
+    if queue.raw.len() >= queue.raw_capacity {
+        service.dropped.fetch_add(1, Ordering::Relaxed);
+        return Err("ACP 原文写入队列已满".into());
+    }
+    queue.raw.push_back(work);
+    cv.notify_one();
+    Ok(())
+}
+
+fn pop_writer_work(shared: &(Mutex<WriterQueue>, Condvar)) -> WriterWork {
+    let (lock, cv) = shared;
+    let mut queue = lock.lock().unwrap();
+    loop {
+        if let Some(work) = queue.logs.pop_front() {
+            return WriterWork::Log(work);
+        }
+        if let Some(work) = queue.raw.pop_front() {
+            return WriterWork::Raw(work);
+        }
+        if let Some(done) = queue.flushes.pop_front() {
+            return WriterWork::Flush(done);
+        }
+        queue = cv.wait(queue).unwrap();
+    }
 }
 
 #[derive(Deserialize)]
@@ -179,21 +258,15 @@ impl DeliveryMonitor {
             message: message.into(),
             context,
         };
-        if service
-            .sender
-            .try_send(WriteRequest::Tracked(entry, sequence, self.clone()))
-            .is_err()
+        if push_log_work(
+            service,
+            LogWork::Tracked(entry, sequence, self.clone()),
+        )
+        .is_err()
         {
-            service.dropped.fetch_add(1, Ordering::Relaxed);
             self.lost(sequence, "queue");
         }
     }
-}
-enum WriteRequest {
-    Tracked(Input, u64, DeliveryMonitor),
-    Append(String, Vec<Input>),
-    Raw(String, AcpRawInput),
-    Flush(mpsc::Sender<()>),
 }
 
 fn clean_text(value: &str) -> String {
@@ -304,7 +377,7 @@ impl Store {
         Ok(files)
     }
     fn append(&mut self, source: &str, inputs: Vec<Input>) -> std::io::Result<()> {
-        self.append_impl(source, inputs, None)
+        self.append_entries(source, inputs.into_iter().map(|item| (item, None)).collect())
     }
     fn append_impl(
         &mut self,
@@ -312,9 +385,20 @@ impl Store {
         inputs: Vec<Input>,
         raw: Option<String>,
     ) -> std::io::Result<()> {
+        let items = inputs
+            .into_iter()
+            .map(|item| (item, raw.clone()))
+            .collect();
+        self.append_entries(source, items)
+    }
+    fn append_entries(
+        &mut self,
+        source: &str,
+        inputs: Vec<(Input, Option<String>)>,
+    ) -> std::io::Result<()> {
         let mut bytes = Vec::new();
         let mut records = Vec::new();
-        for input in inputs {
+        for (input, raw) in inputs {
             self.last = (self.last + 1).max(now() * 1000);
             let mut record = Record {
                 id: self.last,
@@ -338,8 +422,8 @@ impl Store {
                     json!({"operationId": record.context.get("operationId"), "truncated": true});
                 line = serde_json::to_vec(&record)?;
             }
-            if let Some(ref original) = raw {
-                record.raw = Some(original.clone());
+            if let Some(original) = raw {
+                record.raw = Some(original);
                 line = serde_json::to_vec(&record)?;
             }
             line.push(b'\n');
@@ -420,19 +504,63 @@ pub fn start(app: &tauri::AppHandle) -> Result<(), String> {
     start_writer(root, 128)
 }
 
+fn build_raw_entry(requests: &mut SessionRequests, record: AcpRawInput) -> (Input, Option<String>) {
+    let metadata = serde_json::from_str::<Value>(&record.line).unwrap_or(Value::Null);
+    let kind = if metadata.get("method").is_some() {
+        if metadata.get("id").is_some() {
+            "request"
+        } else {
+            "notification"
+        }
+    } else if metadata.get("id").is_some() {
+        "response"
+    } else {
+        "invalid"
+    };
+    let mut context = json!({
+        "connectionId": record.connection_id,
+        "direction": record.direction,
+        "capturedAt": record.at,
+        "kind": kind,
+        "operationId": metadata.get("id").map(|id| format!("acp-{}-{}", record.connection_id, id.as_str().map(str::to_owned).unwrap_or_else(|| id.to_string()))),
+        "requestId": metadata.get("id"),
+        "method": metadata.get("method"),
+        "sessionId": requests.resolve(&record.connection_id, &record.direction, &metadata),
+        "bytes": record.line.len()
+    });
+    if let Some(count) = metadata
+        .pointer("/params/_coalesced/count")
+        .and_then(Value::as_u64)
+        && let Some(obj) = context.as_object_mut()
+    {
+        obj.insert("chunkCount".into(), json!(count));
+    }
+    (
+        Input {
+            level: "debug".into(),
+            channel: "acp-raw".into(),
+            message: "ACP 原始报文".into(),
+            context,
+        },
+        Some(record.line),
+    )
+}
+
 pub(crate) fn start_writer(root: PathBuf, capacity: usize) -> Result<(), String> {
     let store = Arc::new(Mutex::new(Store::new(root).map_err(|e| e.to_string())?));
     let error = Arc::new(Mutex::new(None));
-    let (sender, receiver) = mpsc::sync_channel::<WriteRequest>(capacity);
+    let queue = Arc::new((Mutex::new(WriterQueue::new(capacity)), Condvar::new()));
+    let worker_queue = queue.clone();
     let writer = store.clone();
     let writer_error = error.clone();
     SERVICE
         .set(Service {
-            sender,
+            queue,
             store,
-            error,
             dropped: AtomicU64::new(0),
             raw_pending_bytes: AtomicU64::new(0),
+            observing_debug: AtomicBool::new(false),
+            error,
             snapshot: Mutex::new(Value::Null),
             probes: Mutex::new(VecDeque::new()),
             receipts: Mutex::new(DeliveryReceipts::default()),
@@ -441,8 +569,8 @@ pub(crate) fn start_writer(root: PathBuf, capacity: usize) -> Result<(), String>
     std::thread::spawn(move || {
         let mut requests = SessionRequests::default();
         loop {
-            let result = match receiver.recv() {
-                Ok(WriteRequest::Tracked(entry, sequence, monitor)) => {
+            let result = match pop_writer_work(&worker_queue) {
+                WriterWork::Log(LogWork::Tracked(entry, sequence, monitor)) => {
                     let gap = monitor
                         .0
                         .lock()
@@ -471,52 +599,26 @@ pub(crate) fn start_writer(root: PathBuf, capacity: usize) -> Result<(), String>
                     }
                     result
                 }
-                Ok(WriteRequest::Append(source, batch)) => {
+                WriterWork::Log(LogWork::Append(source, batch)) => {
                     writer.lock().unwrap().append(&source, batch)
                 }
-                Ok(WriteRequest::Raw(source, record)) => {
-                    let raw_bytes = record.line.len() as u64;
-                    let metadata =
-                        serde_json::from_str::<Value>(&record.line).unwrap_or(Value::Null);
-                    let kind = if metadata.get("method").is_some() {
-                        if metadata.get("id").is_some() {
-                            "request"
-                        } else {
-                            "notification"
-                        }
-                    } else if metadata.get("id").is_some() {
-                        "response"
-                    } else {
-                        "invalid"
-                    };
-                    let context = json!({"connectionId": record.connection_id, "direction": record.direction,
-                        "capturedAt": record.at, "kind": kind,
-                        "operationId": metadata.get("id").map(|id| format!("acp-{}-{}", record.connection_id, id.as_str().map(str::to_owned).unwrap_or_else(|| id.to_string()))), "requestId": metadata.get("id"),
-                        "method": metadata.get("method"), "sessionId": requests.resolve(&record.connection_id, &record.direction, &metadata),
-                        "bytes": record.line.len()});
-
-                    let result = writer.lock().unwrap().append_impl(
-                        &source,
-                        vec![Input {
-                            level: "debug".into(),
-                            channel: "acp-raw".into(),
-                            message: "ACP 原始报文".into(),
-                            context,
-                        }],
-                        Some(record.line),
-                    );
-                    SERVICE
-                        .get()
-                        .unwrap()
-                        .raw_pending_bytes
-                        .fetch_sub(raw_bytes, Ordering::Relaxed);
+                WriterWork::Raw(work) => {
+                    let entries = work
+                        .records
+                        .into_iter()
+                        .map(|record| build_raw_entry(&mut requests, record))
+                        .collect();
+                    let result = writer.lock().unwrap().append_entries(&work.source, entries);
+                    if let Some(svc) = SERVICE.get() {
+                        svc.raw_pending_bytes
+                            .fetch_sub(work.bytes, Ordering::Relaxed);
+                    }
                     result
                 }
-                Ok(WriteRequest::Flush(done)) => {
+                WriterWork::Flush(done) => {
                     let _ = done.send(());
                     continue;
                 }
-                Err(_) => break,
             };
             *writer_error.lock().unwrap() = result.err().map(|e| e.to_string());
         }
@@ -555,30 +657,30 @@ fn enqueue(source: String, entries: Vec<Input>) -> Result<(), String> {
     if entries.is_empty() {
         return Ok(());
     }
-    service
-        .sender
-        .try_send(WriteRequest::Append(source, entries))
-        .map_err(|_| {
-            service.dropped.fetch_add(1, Ordering::Relaxed);
-            "日志写入队列已满".into()
-        })
+    push_log_work(service, LogWork::Append(source, entries))
+}
+fn flush_service(service: &Service, timeout: Duration) -> Result<(), String> {
+    let (sender, receiver) = mpsc::channel();
+    {
+        let (lock, cv) = &*service.queue;
+        let mut queue = lock.lock().map_err(|e| e.to_string())?;
+        queue.flushes.push_back(sender);
+        cv.notify_one();
+    }
+    receiver.recv_timeout(timeout).map_err(|e| e.to_string())
 }
 #[tauri::command]
 pub async fn diagnostics_flush() -> Result<(), String> {
-    tauri::async_runtime::spawn_blocking(|| {
-        let (sender, receiver) = mpsc::channel();
-        service()?
-            .sender
-            .try_send(WriteRequest::Flush(sender))
-            .map_err(|e| e.to_string())?;
-        receiver
-            .recv_timeout(Duration::from_secs(2))
-            .map_err(|e| e.to_string())
-    })
-    .await
-    .map_err(|e| e.to_string())?
+    tauri::async_runtime::spawn_blocking(|| flush_service(service()?, Duration::from_secs(2)))
+        .await
+        .map_err(|e| e.to_string())?
 }
 pub fn log(level: &str, channel: &str, message: &str, context: Value) {
+    if level == "debug"
+        && service().is_ok_and(|svc| !svc.observing_debug.load(Ordering::Relaxed))
+    {
+        return;
+    }
     let _ = enqueue(
         "native".into(),
         vec![Input {
@@ -638,17 +740,53 @@ pub fn diagnostics_acp_append(
     delivery: Option<DeliveryId>,
 ) -> Result<(), String> {
     require_main_view(webview.label(), "只有主窗口可以记录 ACP 原文")?;
-    if record.line.len() > 32 * 1024 * 1024 || !["in", "out"].contains(&record.direction.as_str()) {
-        return Err("ACP 原文过大或方向无效".into());
-    }
+    validate_raw_record(&record)?;
     let service = service()?;
     submit_delivery(service, true, delivery, || {
-        enqueue_raw(service, webview.label(), record)
+        enqueue_raw_batch(service, webview.label(), vec![record])
     })
 }
 
-fn enqueue_raw(service: &Service, label: &str, record: AcpRawInput) -> Result<(), String> {
-    let bytes = record.line.len() as u64;
+#[tauri::command]
+pub fn diagnostics_acp_append_batch(
+    webview: tauri::Webview,
+    records: Vec<AcpRawInput>,
+    delivery: Option<DeliveryId>,
+) -> Result<(), String> {
+    require_main_view(webview.label(), "只有主窗口可以记录 ACP 原文")?;
+    if records.is_empty() {
+        return Ok(());
+    }
+    if records.len() > 100 {
+        return Err("ACP 原文批次过大".into());
+    }
+    let mut total_bytes: u64 = 0;
+    for record in &records {
+        validate_raw_record(record)?;
+        total_bytes = total_bytes
+            .checked_add(record.line.len() as u64)
+            .filter(|total| *total <= 32 * 1024 * 1024)
+            .ok_or("ACP 原文批次过大")?;
+    }
+    let service = service()?;
+    submit_delivery(service, true, delivery, || {
+        enqueue_raw_batch(service, webview.label(), records)
+    })
+}
+
+fn validate_raw_record(record: &AcpRawInput) -> Result<(), String> {
+    if record.line.len() > 32 * 1024 * 1024 || !["in", "out"].contains(&record.direction.as_str()) {
+        return Err("ACP 原文过大或方向无效".into());
+    }
+    Ok(())
+}
+
+fn enqueue_raw_batch(
+    service: &Service,
+    label: &str,
+    records: Vec<AcpRawInput>,
+) -> Result<(), String> {
+    let bytes: u64 = records.iter().map(|r| r.line.len() as u64).sum();
     service
         .raw_pending_bytes
         .fetch_update(Ordering::Relaxed, Ordering::Relaxed, |pending| {
@@ -657,16 +795,19 @@ fn enqueue_raw(service: &Service, label: &str, record: AcpRawInput) -> Result<()
                 .filter(|total| *total <= 64 * 1024 * 1024)
         })
         .map_err(|_| "ACP 原文待写数据超过 64MB".to_string())?;
-    service
-        .sender
-        .try_send(WriteRequest::Raw(label.into(), record))
-        .map_err(|_| {
-            service
-                .raw_pending_bytes
-                .fetch_sub(bytes, Ordering::Relaxed);
-            service.dropped.fetch_add(1, Ordering::Relaxed);
-            "ACP 原文写入队列已满".to_string()
-        })
+    push_raw_work(
+        service,
+        RawWork {
+            source: label.into(),
+            records,
+            bytes,
+        },
+    )
+    .inspect_err(|_| {
+        service
+            .raw_pending_bytes
+            .fetch_sub(bytes, Ordering::Relaxed);
+    })
 }
 #[tauri::command]
 pub async fn diagnostics_raw(id: u64) -> Result<String, String> {
@@ -701,6 +842,8 @@ pub struct Query {
     before: Option<u64>,
     level: Option<String>,
     channel: Option<String>,
+    #[serde(default)]
+    exclude_channels: Vec<String>,
     text: Option<String>,
     operation: Option<String>,
     session_id: Option<String>,
@@ -743,6 +886,10 @@ fn matches(record: &Record, query: &Query) -> bool {
             .channel
             .as_ref()
             .is_none_or(|v| v.is_empty() || record.channel.contains(v))
+        && !query
+            .exclude_channels
+            .iter()
+            .any(|excluded| excluded == &record.channel)
         && query.operation.as_ref().is_none_or(|v| {
             v.is_empty()
                 || record.context.get("operationId").and_then(Value::as_str) == Some(v.as_str())
@@ -891,9 +1038,11 @@ pub fn diagnostics_storage_remove(
 #[tauri::command]
 pub fn diagnostics_status(app: tauri::AppHandle) -> Result<Value, String> {
     let service = service()?;
+    let observing = app.get_webview_window("diagnostics").is_some();
+    service.observing_debug.store(observing, Ordering::Relaxed);
     Ok(json!({"now": now(),
         "droppedBatches": service.dropped.load(Ordering::Relaxed), "error": *service.error.lock().unwrap(),
-        "observing": app.get_webview_window("diagnostics").is_some(), "latestId": service.store.lock().unwrap().last}))
+        "observing": observing, "latestId": service.store.lock().unwrap().last}))
 }
 #[tauri::command]
 pub fn diagnostics_snapshot(
@@ -987,6 +1136,9 @@ pub async fn diagnostics_export(path: String, query: Query) -> Result<usize, Str
 }
 #[tauri::command]
 pub async fn diagnostics_open(app: tauri::AppHandle) -> Result<(), String> {
+    if let Ok(svc) = service() {
+        svc.observing_debug.store(true, Ordering::Relaxed);
+    }
     if let Some(window) = app.get_webview_window("diagnostics") {
         window.show().map_err(|e| e.to_string())?;
         window.unminimize().map_err(|e| e.to_string())?;
@@ -1023,13 +1175,7 @@ mod tests {
         let root = tmp.path().join("logs");
         start_writer(root.clone(), 1).unwrap();
         let flush = || {
-            let (tx, rx) = mpsc::channel();
-            service()
-                .unwrap()
-                .sender
-                .send(WriteRequest::Flush(tx))
-                .unwrap();
-            rx.recv_timeout(Duration::from_secs(5)).unwrap();
+            flush_service(service().unwrap(), Duration::from_secs(5)).unwrap();
         };
         flush();
         let monitor = DeliveryMonitor::default();
@@ -1393,5 +1539,114 @@ mod tests {
         let rows = read_records(vec![segment.unwrap()], &Query::default(), 10).unwrap();
         assert_eq!(rows.len(), 2);
         fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn raw_batch_extracts_chunk_count_and_query_excludes_channels() {
+        let root = root();
+        let mut store = Store::new(root.clone()).unwrap();
+        let mut requests = SessionRequests::default();
+        let coalesced = json!({
+            "jsonrpc": "2.0",
+            "method": "session/update",
+            "params": {
+                "sessionId": "s-1",
+                "update": {
+                    "sessionUpdate": "agent_message_chunk",
+                    "content": { "type": "text", "text": "完整回复" }
+                },
+                "_coalesced": { "count": 12, "firstAt": 100, "lastAt": 500, "rawBytes": 2400 }
+            }
+        })
+        .to_string();
+        let entries = vec![
+            build_raw_entry(
+                &mut requests,
+                AcpRawInput {
+                    line: coalesced,
+                    connection_id: "c-1".into(),
+                    direction: "in".into(),
+                    at: 500,
+                },
+            ),
+            (input(1), None),
+        ];
+        store.append_entries("main", entries).unwrap();
+        let all = read_records(store.files().unwrap(), &Query::default(), 50).unwrap();
+        assert_eq!(all.len(), 2);
+        assert_eq!(all[0].channel, "acp-raw");
+        assert_eq!(all[0].context["chunkCount"], 12);
+        let filtered = read_records(
+            store.files().unwrap(),
+            &Query {
+                exclude_channels: vec!["acp-raw".into()],
+                ..Default::default()
+            },
+            50,
+        )
+        .unwrap();
+        assert_eq!(filtered.len(), 1);
+        assert_eq!(filtered[0].channel, "session");
+        fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn raw_queue_isolation_preserves_structured_logs_and_gates_native_debug() {
+        if std::env::var_os("AAW_TEST_RAW_ISOLATION").is_none() {
+            let result = std::process::Command::new(std::env::current_exe().unwrap())
+                .args([
+                    "--exact",
+                    "diagnostics::tests::raw_queue_isolation_preserves_structured_logs_and_gates_native_debug",
+                ])
+                .env("AAW_TEST_RAW_ISOLATION", "1")
+                .status()
+                .unwrap();
+            assert!(result.success());
+            return;
+        }
+        let tmp = tempfile::tempdir().unwrap();
+        let root = tmp.path().join("logs");
+        start_writer(root.clone(), 4).unwrap();
+        let svc = service().unwrap();
+
+        // 默认未打开诊断窗口时，原生 debug 日志静默跳过；打开后放开。
+        log("debug", "browser", "skipped-when-closed", json!({}));
+        svc.observing_debug.store(true, Ordering::Relaxed);
+        log("debug", "browser", "kept-when-open", json!({}));
+        flush_service(svc, Duration::from_secs(5)).unwrap();
+
+        // 锁住 Store 模拟写盘拥塞，将 raw 队列打满，结构化日志队列仍必须可写入且优先落盘。
+        let hold = svc.store.lock().unwrap();
+        for n in 0..300 {
+            let _ = enqueue_raw_batch(
+                svc,
+                "main",
+                vec![AcpRawInput {
+                    line: format!(r#"{{"method":"session/update","n":{n}}}"#),
+                    connection_id: "c-1".into(),
+                    direction: "in".into(),
+                    at: n as u64,
+                }],
+            );
+        }
+        enqueue(
+            "native".into(),
+            vec![Input {
+                level: "error".into(),
+                channel: "app".into(),
+                message: "must-not-be-dropped".into(),
+                context: json!({}),
+            }],
+        )
+        .expect("raw queue pressure must not reject structured error logs");
+        drop(hold);
+        flush_service(svc, Duration::from_secs(5)).unwrap();
+
+        let files = svc.store.lock().unwrap().files().unwrap();
+        let rows = read_records(files, &Query::default(), 500).unwrap();
+        let messages: Vec<&str> = rows.iter().map(|r| r.message.as_str()).collect();
+        assert!(!messages.contains(&"skipped-when-closed"));
+        assert!(messages.contains(&"kept-when-open"));
+        assert!(messages.contains(&"must-not-be-dropped"));
     }
 }

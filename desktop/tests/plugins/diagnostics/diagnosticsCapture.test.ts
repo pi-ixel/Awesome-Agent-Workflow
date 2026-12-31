@@ -41,9 +41,19 @@ it("routes early Host logs, ACP logs and raw lines to the capture Fiber of their
     return {
       peer,
       port: connection.openChannel().port,
-      records: () => request.mock.calls
-        .filter(([command]) => command === "diagnostics_acp_append")
-        .map(([, args]) => args),
+      records: () =>
+        request.mock.calls.flatMap(([command, args]) => {
+          if (command === "diagnostics_acp_append") {
+            return [args as { record: { line: string; direction: string } }];
+          }
+          if (command === "diagnostics_acp_append_batch") {
+            const batch = args as {
+              records: Array<{ line: string; direction: string }>;
+            };
+            return batch.records.map((record) => ({ record }));
+          }
+          return [];
+        }),
       persistedLogs: () => request.mock.calls
         .filter(([command]) => command === "diagnostics_append")
         .map(([, args]) => args),
@@ -106,7 +116,7 @@ it("routes early Host logs, ACP logs and raw lines to the capture Fiber of their
   }
 });
 
-it("增量批量写入，关闭诊断后继续采集；详细日志持续采集", async () => {
+it("增量批量写入；debug 仅在诊断窗口打开或显式切换时临时放开", async () => {
   vi.useFakeTimers();
   vi.setSystemTime(1000);
   let observing = true;
@@ -139,13 +149,22 @@ it("增量批量写入，关闭诊断后继续采集；详细日志持续采集"
     const snapshots = snapshot.mock.calls.length;
     vi.setSystemTime(1802000);
     await vi.advanceTimersByTimeAsync(2000);
-    expect(diagnosticsOwner(context.diagnostics).logs.getState().level).toBe("debug");
+    expect(diagnosticsOwner(context.diagnostics).logs.getState().level).toBe("info");
     expect(snapshot).toHaveBeenCalledTimes(snapshots);
-    context.diagnostics.createLogger("test").debug("诊断关闭后仍记录");
+    context.diagnostics.createLogger("test").debug("诊断关闭后静默跳过");
+    await vi.advanceTimersByTimeAsync(250);
+    expect(JSON.stringify(vi.mocked(invoke).mock.calls)).not.toContain(
+      "诊断关闭后静默跳过",
+    );
+    diagnosticsOwner(context.diagnostics).setLogLevel("debug");
+    expect(diagnosticsOwner(context.diagnostics).logs.getState().level).toBe("debug");
+    context.diagnostics.createLogger("test").debug("显式切换 debug 后记录");
     await vi.advanceTimersByTimeAsync(250);
     expect(JSON.stringify(vi.mocked(invoke).mock.calls.at(-1))).toContain(
-      "诊断关闭后仍记录",
+      "显式切换 debug 后记录",
     );
+    diagnosticsOwner(context.diagnostics).setLogLevel("info");
+    expect(diagnosticsOwner(context.diagnostics).logs.getState().level).toBe("info");
     createRuntimeStatusStore(context.diagnostics.createLogger("usage")).getState().handleSessionEvent({
       type: "usage_update",
       sessionId: "usage-session",
@@ -213,6 +232,94 @@ it("增量批量写入，关闭诊断后继续采集；详细日志持续采集"
   }
 });
 
+it("连续流式文本分片无损合并，遇到工具调用保序刷出并批量上报", async () => {
+  vi.useFakeTimers();
+  vi.setSystemTime(10_000);
+  vi.mocked(invoke).mockReset();
+  vi.mocked(invoke).mockImplementation((command) =>
+    Promise.resolve(
+      command === "diagnostics_status" ? { observing: false } : undefined,
+    ),
+  );
+  const context = new Context();
+  try {
+    await installDesktopFoundation(context, undefined, () => ({ runtime: [] }));
+    await vi.advanceTimersByTimeAsync(300);
+    vi.mocked(invoke).mockClear();
+
+    for (let i = 0; i < 30; i++) {
+      context.diagnostics.recordAcpRaw(
+        JSON.stringify({
+          jsonrpc: "2.0",
+          method: "session/update",
+          params: {
+            sessionId: "sess-1",
+            update: {
+              sessionUpdate: "agent_message_chunk",
+              content: { type: "text", text: `字${i}` },
+            },
+          },
+        }),
+        "conn-1",
+        "in",
+      );
+    }
+    const toolFrame = JSON.stringify({
+      jsonrpc: "2.0",
+      method: "session/update",
+      params: {
+        sessionId: "sess-1",
+        update: {
+          sessionUpdate: "tool_call",
+          toolCallId: "tc-1",
+          title: "读取文件",
+        },
+      },
+    });
+    const imageFrame = JSON.stringify({
+      jsonrpc: "2.0",
+      method: "session/update",
+      params: {
+        sessionId: "sess-1",
+        update: {
+          sessionUpdate: "agent_message_chunk",
+          content: { type: "image", mimeType: "image/png", data: "AAAA" },
+        },
+      },
+    });
+    context.diagnostics.recordAcpRaw(toolFrame, "conn-1", "in");
+    context.diagnostics.recordAcpRaw(imageFrame, "conn-1", "in");
+    await vi.advanceTimersByTimeAsync(250);
+
+    const batchCalls = vi
+      .mocked(invoke)
+      .mock.calls.filter(([name]) => name === "diagnostics_acp_append_batch");
+    expect(batchCalls).toHaveLength(1);
+    const records = (
+      batchCalls[0]?.[1] as { records: Array<{ line: string }> }
+    ).records;
+    expect(records).toHaveLength(3);
+    const merged = JSON.parse(records[0]!.line) as {
+      params: {
+        update: { content: { text: string } };
+        _coalesced: { count: number };
+      };
+    };
+    expect(merged.params._coalesced.count).toBe(30);
+    expect(merged.params.update.content.text).toBe(
+      Array.from({ length: 30 }, (_, i) => `字${i}`).join(""),
+    );
+    expect(records[1]?.line).toBe(toolFrame);
+    expect(records[2]?.line).toBe(imageFrame);
+  } finally {
+    const disposing = context.fiber.dispose();
+    await vi.advanceTimersByTimeAsync(2000);
+    await disposing;
+    vi.clearAllTimers();
+    vi.useRealTimers();
+  }
+});
+
 it("卸载诊断会排空原文、停止采集，并在窗口销毁前落盘最后一条宿主日志", async () => {
   vi.useFakeTimers();
   vi.mocked(invoke).mockReset();
@@ -268,7 +375,7 @@ it("原文写入 IPC 卡住时仍能卸载，迟到响应不会开始下一条�
     reply = resolve;
   });
   vi.mocked(invoke).mockImplementation((command) => {
-    if (command === "diagnostics_acp_append") return pending;
+    if (command === "diagnostics_acp_append" || command === "diagnostics_acp_append_batch") return pending;
     return Promise.resolve(
       command === "diagnostics_status" ? { observing: false } : undefined,
     );
@@ -287,7 +394,11 @@ it("原文写入 IPC 卡住时仍能卸载，迟到响应不会开始下一条�
     expect(
       vi
         .mocked(invoke)
-        .mock.calls.filter(([name]) => name === "diagnostics_acp_append"),
+        .mock.calls.filter(
+          ([name]) =>
+            name === "diagnostics_acp_append" ||
+            name === "diagnostics_acp_append_batch",
+        ),
     ).toHaveLength(1);
   } finally {
     reply();

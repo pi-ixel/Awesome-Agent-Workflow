@@ -28,6 +28,7 @@ export function createDeliveryLane<T>({
   batchSize,
   byteLimit,
   recordByteLimit = byteLimit,
+  batchByteLimit = recordByteLimit ?? byteLimit,
   timeoutMs = deliveryTimeoutMs,
   send,
   onAccepted,
@@ -36,6 +37,7 @@ export function createDeliveryLane<T>({
   batchSize: number;
   byteLimit?: number;
   recordByteLimit?: number;
+  batchByteLimit?: number;
   timeoutMs?: number;
   send: (records: T[], id: DeliveryId) => Promise<void>;
   onAccepted?: (records: T[]) => void;
@@ -89,9 +91,23 @@ export function createDeliveryLane<T>({
         if (retired || outstanding >= maxOutstanding || Date.now() < retryAfter)
           return;
         if (!batch && queue.length) {
+          let take = 0;
+          let batchBytes = 0;
+          while (take < batchSize && take < queue.length) {
+            const nextBytes = queue[take]!.bytes;
+            if (
+              take > 0 &&
+              batchByteLimit !== undefined &&
+              batchBytes + nextBytes > batchByteLimit
+            ) {
+              break;
+            }
+            batchBytes += nextBytes;
+            take++;
+          }
           batch = {
             id: { epoch, sequence: ++sequence },
-            items: queue.splice(0, batchSize),
+            items: queue.splice(0, Math.max(1, take)),
             attempts: 0,
             timedOut: false,
             outstanding: 0,
