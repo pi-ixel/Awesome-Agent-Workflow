@@ -299,6 +299,42 @@ it("共享 SDK 的内置 HTTP 工具只随新会话租约下发，绑定真实 I
   expect(release).toHaveBeenCalledTimes(1);
 });
 
+it("新草稿显示上次确认的模型，首次发送使用该模型", async () => {
+  const f = await fixture(false, modelID, {
+    providers: [{ id: "w3", models: {
+      [modelID]: { max_context_tokens: 128000 },
+      smaller: { max_context_tokens: 16000 },
+    } }],
+  });
+  try {
+    f.state().switchModel("w3/smaller");
+    expect(f.state().sendPrompt("选择模型")).toBe(true);
+    await vi.waitFor(() => expect(f.sent()).toHaveLength(1));
+    const original = f.request.getMockImplementation()!;
+    f.request.mockImplementation(async (method, params) =>
+      method === "session.create"
+        ? { id: "sdk-2", directory: params.directory, workspaceID: "ws" }
+        : original(method, params),
+    );
+    await f.project.sessions.openSession(workspacePath, {
+      createFromDraft: true,
+      forceNew: true,
+    });
+    await vi.waitFor(() =>
+      expect(f.state().pendingModelId).toBe("w3/smaller"),
+    );
+    expect(f.state().activeSessionId).toBeNull();
+    expect(f.state().sendPrompt("新会话")).toBe(true);
+    await vi.waitFor(() => expect(f.sent()).toHaveLength(2));
+    expect(f.sent()[1]).toMatchObject({
+      sessionID: "sdk-2",
+      model: { providerID: "w3", modelID: "smaller" },
+    });
+  } finally {
+    await f.close();
+  }
+});
+
 it("草稿的上下文圆环显示已选模型的真实容量，切换后不用旧模型上限", async () => {
   const f = await fixture(true, modelID, {
     providers: [
