@@ -22,15 +22,9 @@ export const settingsTabs = (page: Page) =>
   page.getByRole("tablist", { name: "设置分类" });
 export const openTab = (page: Page, name: string) =>
   settingsTabs(page).getByRole("tab", { name, exact: true }).click();
-/** 新建 Bot：选好一类，往后走几步。 */
-export const draftBot = async (page: Page, steps = 0) => {
-  await page
-    .getByRole("region", { name: "最近反复做的" })
-    .getByText("整理周报")
-    .click();
-  for (let index = 0; index < steps; index += 1)
-    await page.getByRole("button", { name: "下一步" }).click();
-};
+/** 正在写的新建 Bot 的稿子。 */
+export const planCard = (page: Page) =>
+  page.getByRole("region", { name: /的稿子$/ });
 export const fits = async (page: Page) =>
   page.evaluate(() => {
     const wide = [

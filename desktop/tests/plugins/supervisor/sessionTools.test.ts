@@ -2,6 +2,10 @@
 import { describe, expect, it } from "vitest";
 import type { SessionRecordTurn } from "../../../src/plugins/host/types.ts";
 import { pathKey } from "../../../src/shared/panelPaths.ts";
+import {
+  DEFAULT_QUICK_ACTIONS,
+  stockWords,
+} from "../../../src/plugins/supervisor/ui/quickActions.ts";
 import { createHarness, home, oldSession, settle, web } from "./harness.ts";
 
 const local = (...parts: [number, number, number, number?, number?]) =>
@@ -223,6 +227,18 @@ describe("读会话", () => {
     expect(output).toContain("[第 3 轮 2026-12-14 09:05] 改了 src/a.ts");
     expect(output).toContain("[missing]\n没有找到这个会话");
     expect(output).toContain("旧会话 b");
+  });
+
+  it("应用自带的快捷指令不当成用户的要求，只留他接着写的", () => {
+    const { label, prompt } = DEFAULT_QUICK_ACTIONS[0]!;
+    expect(stockWords(prompt)).toMatchObject({ text: "" });
+    const added = stockWords(`${prompt}\n只看商城的`)!;
+    expect(added.who).toContain(`「${label}」`);
+    expect(added.text).toBe("只看商城的");
+    // 改过的分不清哪句是他写的，全文留着。
+    const edited = `${prompt.slice(0, 30)}……改成别的`;
+    expect(stockWords(edited)!.text).toBe(edited);
+    expect(stockWords("写一份周报")).toBeUndefined();
   });
 
   it("目录每轮一行，读整个会话；没有记录时说明", async () => {

@@ -9,14 +9,14 @@ import { detectAgents, knownAgents } from "../../threads/agents.ts";
 import { useBot, useSupervisor } from "../supervisorHooks.ts";
 import { Block, Row, type SectionProps } from "./blocks.tsx";
 
-/** 选「与 Supervisor 相同」。 */
-const followed = "main";
+/** 不单独选：Supervisor 跟着应用，Bot 跟着 Supervisor。 */
+const followed = "followed";
 /** 换了之后对话接着聊，前面的还能看。模型在对话的输入框里选。 */
 export function AgentChoice({ bot, onEdit }: SectionProps) {
   const { agents } = useSupervisor();
   const main = useBot(mainBot);
   const isMain = bot.id === mainBot;
-  const isFollowing = !isMain && !bot.agentId;
+  const isFollowing = !bot.agentId;
   const configuration = useRegisteredSnapshot(
     agents.configuration,
     (current) => current,
@@ -35,7 +35,7 @@ export function AgentChoice({ bot, onEdit }: SectionProps) {
       ? options
       : [...options, { value: agentId, label: current.displayName }];
   const name = all.find(({ value }) => value === agentId)?.label ?? agentId;
-  const same = `与 ${main.name} 相同`;
+  const same = `与${isMain ? "应用" : ` ${main.name} `}相同`;
   return (
     <Block title="运行环境">
       <Row
@@ -66,7 +66,7 @@ export function AgentChoice({ bot, onEdit }: SectionProps) {
               after: after === followed ? "" : after,
             })
           }
-          options={isMain ? all : [{ value: followed, label: same }, ...all]}
+          options={[{ value: followed, label: same }, ...all]}
         />
       </Row>
     </Block>

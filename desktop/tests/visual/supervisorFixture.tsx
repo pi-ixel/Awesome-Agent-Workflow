@@ -28,6 +28,7 @@ import type { SessionStatusViewState } from "../../src/plugins/project/types.ts"
 import type { Breach } from "../../src/plugins/supervisor/bots/breaches.ts";
 import { createBotConfig } from "../../src/plugins/supervisor/bots/config.ts";
 import { createBotLifecycle } from "../../src/plugins/supervisor/bots/lifecycle.ts";
+import { createStanding } from "../../src/plugins/supervisor/bots/standing.ts";
 import { mainBot } from "../../src/plugins/supervisor/bots/model.ts";
 import { createBots } from "../../src/plugins/supervisor/bots/store.ts";
 import { createChat } from "../../src/plugins/supervisor/chat/chat.ts";
@@ -59,7 +60,14 @@ import {
 } from "../../src/plugins/supervisor/threads/threads.ts";
 import { createWorkflowSource } from "../../src/plugins/supervisor/workflows/source.ts";
 import { createWorkRunner } from "../../src/plugins/supervisor/works/runner.ts";
+import { createPlans } from "../../src/plugins/supervisor/bots/plans.ts";
 import { createCreation } from "../../src/plugins/supervisor/ui/create/creation.ts";
+import {
+  ideas,
+  planThread,
+  releasePlan,
+  revisedPlan,
+} from "./supervisorPlanSample.ts";
 import {
   ProgressTab,
   ProjectLead,
@@ -101,9 +109,10 @@ import { createTestProjectPreferences } from "../helpers/projectPreferences.tsx"
 import { fakeProject } from "../plugins/supervisor/harness.ts";
 import {
   botChanges,
+  trialChange,
+  trialReply,
   botMatters,
   bots as botSamples,
-  proposals,
   draft,
 } from "./supervisorBotSamples.ts";
 import "../../src/shared/styles/index.css";
@@ -660,11 +669,22 @@ await store.put(
 );
 await store.put(
   "bot",
-  team.map((bot) => ({ id: bot.id, at: bot.createdAt, data: bot })),
+  team.map((bot) => ({
+    id: bot.id,
+    at: bot.createdAt,
+    // trial=2：实习期里已经看过两次、都没有要改的。
+    data:
+      bot.isTrial && params.get("trial")
+        ? { ...bot, trial: { ok: Number(params.get("trial")), at: 1, from: 0 } }
+        : bot,
+  })),
 );
 await store.put(
   "botChange",
-  (team.length ? botChanges : []).map((change) => ({
+  (team.length
+    ? [...botChanges, ...(params.has("trial") ? [trialChange] : [])]
+    : []
+  ).map((change) => ({
     id: change.id,
     owner: change.botId,
     at: change.at,
@@ -678,7 +698,12 @@ await store.put(
       id,
       title: name,
       segments: [
-        segment(`s-${id}`, id === "bot-qa" ? { hasTalked: undefined } : {}),
+        segment(
+          `s-${id}`,
+          id === "bot-qa" && !params.has("trial")
+            ? { hasTalked: undefined }
+            : {},
+        ),
       ],
       updatedAt: at,
     })),
@@ -717,6 +742,16 @@ await store.put(
         : {}),
       updatedAt: at,
     })),
+    ...(params.has("plan")
+      ? [
+          {
+            id: planThread,
+            title: "新建 Bot",
+            segments: [segment(`s-${planThread}`)],
+            updatedAt: at,
+          },
+        ]
+      : []),
   ].map((thread) => ({ id: thread.id, at, data: thread })),
 );
 
@@ -838,7 +873,22 @@ const talks: Readonly<Record<string, readonly SessionItem[]>> = {
       "记下了，以后标题不超过 15 个字。这篇改成《会员日满 300 减 50》。",
     ),
   ],
-  "s-bot-qa": [],
+  "s-bot-qa": params.has("trial")
+    ? [
+        say("u1", "跑一遍下单和退款。先说没过的，过了的一句带过。"),
+        answer("a1", trialReply),
+      ]
+    : [],
+  [`s-${planThread}`]: [
+    say(
+      "u1",
+      "想要一个管发版的。商城和订单服务每次发版都是我盯着，检查、打包、发、看有没有出问题、写说明，一套下来半天就没了。",
+    ),
+    answer(
+      "a1",
+      "好啊，这块步骤多，每次又差不多，单独建一个挺合适。我照着最近五次发版写了一版。\n\n画线的几处我拿不准，不对就直接在上面改；有两处空着，得你来写。",
+    ),
+  ],
   "s-m-dev-2": [
     say("u1", "昨天的日报和订单服务差 1 分，查一下。"),
     answer("a1", "查到了：退款按件取整，日报按单取整，部分退款时就会差 1 分。"),
@@ -1003,6 +1053,7 @@ const conversationView = createStore(() => ({
     draftPrompts,
     lead,
     tail,
+    inserts,
     isPlain,
     files,
     extension,
@@ -1026,6 +1077,7 @@ const conversationView = createStore(() => ({
             draftPrompts={draftPrompts}
             lead={lead}
             tail={tail}
+            inserts={inserts}
             isPlain={isPlain}
             draftOwner={draftOwner}
             placeholder={placeholder}
@@ -1631,7 +1683,17 @@ window.supervisorFixture = {
       },
       true,
     ),
-  reply: (text) => talk(answer(`a${++said}`, text), false),
+  reply: (text) => {
+    talk(answer(`a${++said}`, text), false);
+    const { activeSessionId } = foreground.view.session.getState();
+    if (activeSessionId)
+      fake.emit(activeSessionId, {
+        type: "ended",
+        outcome: "completed",
+        stopReason: null,
+        error: null,
+      });
+  },
 };
 
 const agents = {
@@ -1693,31 +1755,21 @@ const lifecycle = createBotLifecycle({
   threads,
   executorFor: ({ id, name }) => ({ id: executorOf(id), name }) as never,
 });
+const plans = createPlans({ docs: store, lifecycle, scheduleText });
+if (params.has("plan")) await plans.put(releasePlan);
 const creation = createCreation({
-  bots,
+  threads,
+  plans,
   lifecycle,
+  bots: bots.others,
+  openThread: (threadId) => view.setState({ page: "chat", threadId }),
+  send: (threadId, text) => chat.sendSoon(threadId, text),
   advisor: {
     recent: () =>
       params.has("reading")
         ? new Promise(() => {})
-        : Promise.resolve(params.has("empty") ? [] : proposals),
+        : Promise.resolve(params.has("empty") ? [] : ideas),
     known: () => undefined,
-    forget: () => {},
-    // drafting：停在写到能力那一步；nodraft：没起草出来。
-    describe: (said, _signal, onText) => {
-      if (params.has("nodraft")) return Promise.reject(new Error("断网"));
-      if (!params.has("drafting"))
-        return Promise.resolve({
-          ...proposals[0]!,
-          id: "said",
-          title: said,
-          seen: "",
-        });
-      onText(
-        `{"kinds":[{"title":"发布检查","name":"发布","duty":"发布前检查配置和脚本，给出能不能发的结论","takes":["发布前检查","配置核对"],"leaves":["执行发布"],"skills":["run","fa`,
-      );
-      return new Promise(() => {});
-    },
   },
 });
 
@@ -1731,6 +1783,9 @@ const { workbench } = frame;
 documents.current = frame.documents;
 /** 它把稿子改了。 */
 Object.assign(window, {
+  revisePlan: () => plans.put(revisedPlan),
+  /** 用户在对话里说可以，它自己建的。 */
+  makePlan: () => plans.make(planThread),
   reviseDraft: () => {
     discount = 60;
     frame.changed();
@@ -1764,7 +1819,12 @@ const ui: SupervisorUi = {
   place,
   slash: createStore(() => ({ extension })),
   lifecycle,
+  standing: createStanding({
+    bots,
+    matters: () => matterStore.store.getState().items,
+  }),
   creation,
+  plans,
   fileActions: {
     verify: (_root, path) => Promise.resolve({ path, kind: "file" }),
     open: place.openPath,

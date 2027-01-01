@@ -6,6 +6,7 @@ import type { BotTools } from "./botTools.ts";
 import type { Caller } from "./caller.ts";
 import type { ConfigTools } from "./configTools.ts";
 import { isLedgerTool, type createLedgerTools } from "./ledgerTools.ts";
+import { isPlanTool, type PlanTools } from "./planTools.ts";
 import type { createMatterTools } from "./matterTools.ts";
 import { projectsText, type KnownProject } from "./projects.ts";
 import { isScheduleTool, type createScheduleTools } from "./scheduleTools.ts";
@@ -20,6 +21,7 @@ export function createToolRunner(owners: {
   readonly schedules: ReturnType<typeof createScheduleTools>;
   readonly config: ConfigTools;
   readonly bots: BotTools;
+  readonly plans: PlanTools;
   readonly board: (
     name: string,
     args: Parameters<ToolRunner>[1],
@@ -34,6 +36,7 @@ export function createToolRunner(owners: {
     if (isScheduleTool(name)) return owners.schedules(name, args, caller);
     if (name.startsWith("matter_") || name.startsWith("work_"))
       return owners.matters(name, args, caller, started?.id);
+    if (isPlanTool(name)) return owners.plans(name, args, caller);
     if (name.startsWith("bot_")) return owners.bots(name, args, caller);
     if (name.startsWith("board_")) return owners.board(name, args);
     switch (name) {

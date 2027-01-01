@@ -1,25 +1,16 @@
 /**
- * Supervisor 带 Bot 用的工具：看它做得怎样、新建、改进、停用。改的和用户在设置里改的是同一份，都撤得回来。
+ * Supervisor 带 Bot 用的工具：看它做得怎样、改进、停用；新建在 planTools.ts。改的和用户在设置里改的是同一份，都撤得回来。
  *
  * - 工作方法和参考资料，它看出缺什么就直接补，写明为什么；
  * - 用户亲手写的、负责什么、能用什么工具、删掉它，要用户说过；
- * - 靠不靠得住由程序按真实的活来定（bots/standing.ts），这里只能标出不足，去不掉标记。
+ * - 放不放手由用户定，他答应了才结束实习；「待改进」由程序按真实的活去掉（bots/standing.ts）。
  */
-import type { BotConfigEditor } from "../bots/config.ts";
-import {
-  isPreset,
-  mainSkills,
-  skillText,
-  stepSkills,
-} from "../bots/library.ts";
+import { editText, type BotConfigEditor } from "../bots/config.ts";
+import { mainSkills, skillText, stepSkills } from "../bots/library.ts";
 import type { BotLifecycle } from "../bots/lifecycle.ts";
 import {
-  botName,
-  defaultPace,
-  faceIds,
   mainBot,
   newSkillId,
-  tintIds,
   toolIds,
   type Bot,
   type BotSkill,
@@ -30,11 +21,12 @@ import { deliveriesOf, trialText, weakText } from "../bots/standing.ts";
 import type { BotStore } from "../bots/store.ts";
 import type { Recorder } from "../ledger/recorder.ts";
 import type { Matter } from "../matters/model.ts";
-import { records, text, texts, type Caller, type ToolArgs } from "./caller.ts";
+import { text, type Caller, type ToolArgs } from "./caller.ts";
 import { closest, listText, loosening } from "./configTools.ts";
 import { isQuoteOf } from "./quotes.ts";
 
 const shownDeliveries = 8;
+const shownOpinions = 8;
 /** 说得太空的方法，写了等于没写。 */
 const shortestSkill = 40;
 
@@ -44,9 +36,11 @@ export function createBotTools(deps: {
     "store" | "named" | "get" | "main" | "others" | "change"
   >;
   readonly config: Pick<BotConfigEditor, "edit" | "store">;
-  readonly lifecycle: Pick<BotLifecycle, "create" | "remove">;
+  readonly lifecycle: Pick<BotLifecycle, "remove">;
   readonly recorder: Pick<Recorder, "userMessages">;
   readonly matters: () => readonly Matter[];
+  /** 结束实习。 */
+  readonly letGo: (botId: string) => Promise<unknown>;
   /** 文件或目录在不在；在的话返回完整路径。 */
   readonly findPath: (path: string) => Promise<string>;
 }) {
@@ -106,6 +100,14 @@ export function createBotTools(deps: {
     const matters = deps.matters();
     const isMain = bot.id === mainBot;
     const done = deliveriesOf(bot.id, matters).slice(0, shownDeliveries);
+    // 在对话里照用户的话改的，新的在前。
+    const opinions = config.store
+      .getState()
+      .filter(
+        ({ botId, by, threadId, undoneAt }) =>
+          botId === bot.id && !by && threadId && !undoneAt,
+      )
+      .slice(0, shownOpinions);
     const skills = bot.skills.flatMap((skill) => {
       const shown = skillText(skill);
       if (!shown) return [];
@@ -136,11 +138,19 @@ export function createBotTools(deps: {
             done.length
               ? `最近做完的，新的在前：\n${done
                   .map(
-                    ({ title, isGood, why, isChecked }) =>
-                      `- ${title}：${isGood ? "一次通过" : `打回过，${why}`}${isChecked ? "，有人另外看过" : ""}`,
+                    ({ title, isGood, why, isSeen }) =>
+                      `- ${title}：${isGood ? "一次通过" : `打回过，${why}`}${isSeen ? "，用户看过" : ""}`,
                   )
                   .join("\n")}`
               : "还没有做完过一件，靠不靠得住还说不好。",
+            opinions.length
+              ? `照用户的意见改过，新的在前：\n${opinions
+                  .map(
+                    ({ basis, edit }) =>
+                      `- 他说「${basis}」，${editText(edit)}`,
+                  )
+                  .join("\n")}`
+              : "",
           ]),
     ]
       .filter(Boolean)
@@ -167,46 +177,6 @@ export function createBotTools(deps: {
       );
     return { id: newSkillId(), isOn: true, own: { name, use, text: content } };
   };
-
-  async function create(args: ToolArgs, caller: Caller): Promise<string> {
-    needQuote(args, caller, "新建 Bot ");
-    const name = botName(text(args.name));
-    const duty = text(args.duty);
-    const takes = texts(args.takes);
-    if (!name || !duty || !takes.length)
-      throw new Error("要写全 name、duty 和 takes");
-    const presets = texts(args.basics).map((id): BotSkill => {
-      if (!isPreset(id)) throw new Error(`没有这份基本功：${id}`);
-      return { id, isOn: true };
-    });
-    const sources = await Promise.all(texts(args.sources).map(deps.findPath));
-    const count = bots.others().length;
-    const bot = await deps.lifecycle.create({
-      config: {
-        name,
-        duty,
-        takes,
-        leaves: texts(args.leaves),
-        look: {
-          face: faceIds[(count + 1) % faceIds.length]!,
-          tint: tintIds[(count + 1) % tintIds.length]!,
-        },
-        folder: "",
-        isOpen: true,
-        skills: [...presets, ...records(args.skills).map(skillOf)],
-        tools: toolIds.filter((id) => texts(args.tools).includes(id)),
-        sources,
-        agentId: "",
-        rules: [],
-        isAuto: true,
-        dailyLimit: 60,
-        ...defaultPace,
-      },
-      asks: [],
-      timers: [],
-    });
-    return `「${bot.name}」建好了，现在就能派活。它先标着「实习」，连续几件真实的活通过复查就转正。\n还差什么现在就补：找用户以前怎么做这类活，没写进去的做法用 bot_improve 补；只有他知道的，用 wish 记最要紧的一件。最后告诉用户：它叫什么、负责什么、照什么做、最想请他补的那一件是什么。`;
-  }
 
   async function improve(args: ToolArgs, caller: Caller): Promise<string> {
     // 漏写时不替它猜：改错了人，它还会告诉用户补好了。
@@ -381,6 +351,10 @@ export function createBotTools(deps: {
         );
         return `「${bot.name}」的工具改好了。`;
       }
+      case "let_go":
+        if (!bot.isTrial) return `「${bot.name}」已经不在实习了。`;
+        await deps.letGo(bot.id);
+        return `「${bot.name}」的实习结束了。以后用户对它提意见，它照样会改自己的做法。`;
       case "delete": {
         if (!/删|去掉|不要|移除|清掉/.test(quote))
           throw new Error(
@@ -391,7 +365,7 @@ export function createBotTools(deps: {
       }
       default:
         throw new Error(
-          "action 只能是 pause、resume、add_tool、remove_tool、delete",
+          "action 只能是 pause、resume、let_go、add_tool、remove_tool、delete",
         );
     }
   }
@@ -401,8 +375,6 @@ export function createBotTools(deps: {
     switch (name) {
       case "bot_read":
         return Promise.resolve(read(args));
-      case "bot_create":
-        return create(args, caller);
       case "bot_improve":
         return improve(args, caller);
       case "bot_manage":

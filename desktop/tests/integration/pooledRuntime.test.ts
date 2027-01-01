@@ -36,6 +36,7 @@ import { mutableWorkspace } from "../helpers/workspace.ts";
 let useWorkspaceStore: ReturnType<typeof mutableWorkspace>;
 import { createAgentTransport } from "../../src/plugins/agents/launch/agentTransport.ts";
 import { createProjectSessionIndexes } from "../../src/plugins/project/sessions/sessionIndexes.ts";
+import { createDemoHost } from "../../src/plugins/host/adapters/host.ts";
 import { webviewStorage } from "../../src/plugins/host/storage/storage.ts";
 
 vi.mock("../../src/plugins/agents/launch/agentTransport.ts", () => ({
@@ -46,10 +47,16 @@ vi.mock("../../src/plugins/agents/enhancements/icode/chrysArchive.ts", () => ({
 }));
 
 const peers: ReturnType<typeof standardAcpPeer>[] = [];
-const desktop = createDesktopRuntime({
-  attachPreloading: () => () => {},
-  close: (options) => closeRealRuntime(options),
-});
+const host = createDemoHost();
+const desktop = createDesktopRuntime(
+  {
+    attachPreloading: () => () => {},
+    close: (options) => closeRealRuntime(options),
+  },
+  undefined,
+  undefined,
+  host,
+);
 let sequence = 0;
 let detach: (() => void) | undefined;
 let agentService: AgentsService;
@@ -446,6 +453,27 @@ describe("main runtime with the ACP pool", () => {
         .filter((runtime, index) => runtime.session !== originals[index])
         .every((runtime) => runtime.store.getState().queuePaused),
     ).toBe(true);
+  });
+  it("用着的时候扫描本机 Agent，不影响再开会话", async () => {
+    agentService.select("native-opencode");
+    await openRealWorkspace("/project", { forceNew: true });
+    const selection = protocolResources.selection;
+    const opened = peers.length;
+    const before = agentService.configuration.getState().discoveredAgents;
+    host.scriptCommand("where", ["opencode"], {
+      code: 0,
+      stdout: "C:/npm/opencode.exe",
+      stderr: "",
+    });
+    await agentService.scan();
+    const found = agentService.configuration.getState().discoveredAgents;
+    expect(found).not.toBe(before);
+    expect(found[0]?.exePath).toMatch(/opencode\.exe$/);
+    expect(await openRealWorkspace("/project", { forceNew: true })).toMatchObject(
+      { sessionId: "new-2" },
+    );
+    expect(protocolResources.selection).toBe(selection);
+    expect(peers).toHaveLength(opened);
   });
   it("reuses a historical load when foreground opening overtakes preloading", async () => {
     const create = vi.mocked(createAgentTransport).getMockImplementation()!;

@@ -11,7 +11,7 @@ import {
   agentAdapters,
   findAgentAdapter,
 } from "../../../src/plugins/agents/registry/registry.ts";
-import { agentSelectionKey } from "../../../src/plugins/agents/registry/selection.ts";
+import { agentSelectionKey, resolveConfiguredAgent } from "../../../src/plugins/agents/registry/selection.ts";
 
 describe("agentAdapters 注册表", () => {
   it("注册表包含内置适配项", () => {
@@ -70,6 +70,25 @@ describe("agentAdapters 注册表", () => {
       ]),
     );
   });
+});
+
+it("扫描查到程序在哪之后，认 Agent 的标识不变，启动命令用查到的", () => {
+  const state = {
+    activeAgentId: "native-opencode",
+    agents: [],
+    discoveredAgents: [] as { id: string; name: string; path: string; exePath?: string }[],
+    getAgentSettings: () => ({}),
+  };
+  const scanned = {
+    ...state,
+    discoveredAgents: [
+      { id: "native-opencode", name: "OpenCode", path: "C:/npm/opencode", exePath: "C:/npm/opencode.exe" },
+    ],
+  };
+  expect(agentSelectionKey(scanned, {})).toBe(agentSelectionKey(state, {}));
+  expect(
+    resolveConfiguredAgent(scanned)?.buildLaunch({ workspacePath: null }).command,
+  ).toEqual(["C:/npm/opencode.exe", "acp"]);
 });
 
 describe("chrys 方言钩子（createDialect）", () => {

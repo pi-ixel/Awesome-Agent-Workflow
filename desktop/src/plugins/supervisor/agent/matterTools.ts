@@ -908,6 +908,19 @@ export function createMatterTools(deps: MatterToolDeps) {
   }
 
   async function askUser(args: ToolArgs, caller: Caller, recordId?: string) {
+    // 手上没有事项时，要问的就是眼前说的这些：不能逼它为了问一句去建一件。
+    if (
+      !text(args.id) &&
+      !caller.matterId &&
+      !matters.store
+        .getState()
+        .items.some((matter) => isOpen(matter) && isMine(matter, caller))
+    )
+      throw new Error(
+        caller.isUnattended
+          ? "现在没有在办的事项，不用这个工具问：把要问的写在结果里，用户会看到"
+          : "现在没有在办的事项，不用这个工具问：直接在回复里问用户，问完停下等他。不要为了问去建事项",
+      );
     const matter = await ownMatter(args, caller);
     if (!matter.approved)
       throw new Error("这件事还在商量，直接在对话里问用户就行");

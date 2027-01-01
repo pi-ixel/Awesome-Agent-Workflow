@@ -32,7 +32,6 @@ export const switchCoverage = {
   "plugins/scheduledTasks/index.ts": [["关闭窗口时留在托盘"]],
   "plugins/scheduledTasks/ui/TaskViews.tsx": [["启用任务"]],
   "plugins/experiments/ui/ExperimentsSettings.tsx": [["Supervisor"]],
-  "plugins/supervisor/ui/create/steps.tsx": [["撰写本周周报"]],
   "plugins/supervisor/ui/settings/SwitchRow.tsx": [
     ["新建会话", "历史会话", "写入文件", "运行命令", "任务看板"],
   ],

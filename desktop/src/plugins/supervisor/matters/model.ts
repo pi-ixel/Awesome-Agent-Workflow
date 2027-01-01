@@ -536,6 +536,22 @@ export const isPressing = (waiting: Waiting | undefined) =>
   !waiting.isHeard;
 
 /** 归 Supervisor 管的，和某个 Bot 管的。 */
+/**
+ * 用户交代的每一件，不管谁在办；Supervisor 转给 Bot 的那几份算在原来那件里，不另列。
+ * 原来那件已经结束、那一份又重新打开的，没有地方可归，自己列出来。
+ */
+export const listed = (items: readonly Matter[]): readonly Matter[] =>
+  items.filter((matter) => listedAs(matter, items) === matter);
+/** 列表里代表它的是哪一件：自己，或它归的那件。 */
+export function listedAs(matter: Matter, items: readonly Matter[]): Matter {
+  const { parent } = matter;
+  if (!parent) return matter;
+  const from = items.find(({ id }) => id === parent.matterId);
+  return from && (isOpen(from) || !isOpen(matter))
+    ? listedAs(from, items)
+    : matter;
+}
+
 export const isOwnedBy = (
   { owner }: Pick<Matter, "owner">,
   botId: string,

@@ -37,7 +37,7 @@ export interface BotState {
 
 type Legacy = Pick<
   SupervisorSettings,
-  "agentId" | "rules" | "disabled" | "isAuto" | "dailyLimit"
+  "rules" | "disabled" | "isAuto" | "dailyLimit"
 >;
 
 /**
@@ -49,7 +49,7 @@ const ownSkills = (skills: Bot["skills"]): Bot["skills"] => [
     const found = skills.find((skill) => skill.id === id);
     return stepSkills.includes(id) || id === "board"
       ? { ...(found ?? { id }), isOn: true }
-      : (found ?? { id, isOn: id === "coach" });
+      : (found ?? { id, isOn: id === "coach" || id === "create" });
   }),
   ...skills.filter(({ id }) => !mainSkills.includes(id)),
 ];
@@ -70,7 +70,8 @@ export function mainFrom(legacy: Legacy): Bot {
     ),
     tools: toolIds,
     sources: [],
-    agentId: legacy.agentId,
+    // 原来存的是第一次用时自动记下的，不是用户选的。
+    agentId: "",
     rules: legacy.rules
       .split("\n")
       .map((line) => line.trim())
@@ -94,6 +95,10 @@ function skillsNow({ id, skills }: Bot): Bot["skills"] {
   const current = currentSkills(skills);
   return id === mainBot ? ownSkills(current) : current;
 }
+
+/** 存着的 Supervisor：自动记下的 Agent 去掉，改成跟着应用选中的。 */
+const withOwnAgent = (bot: Bot): Bot =>
+  bot.isAgentChosen ? bot : { ...bot, agentId: "" };
 
 export function createBots(deps: {
   readonly docs: DocStore;
@@ -143,7 +148,9 @@ export function createBots(deps: {
           });
         store.setState({
           bots: [
-            saved.find(({ id }) => id === mainBot) ?? mainFrom(deps.legacy()),
+            withOwnAgent(
+              saved.find(({ id }) => id === mainBot) ?? mainFrom(deps.legacy()),
+            ),
             ...saved
               .filter(({ id }) => id !== mainBot)
               .sort((a, b) => a.createdAt - b.createdAt),
@@ -246,7 +253,12 @@ export function createBots(deps: {
     main,
     others,
     /** 接受分派的。 */
-    roster: () => others().filter(({ isOpen }) => isOpen),
+    roster: () =>
+      others().filter(
+        // 刚建的空 Bot 还没写负责什么，派不了。
+        ({ isOpen, duty, takes }) =>
+          isOpen && (duty !== "" || takes.length > 0),
+      ),
     /** 按名字或编号找；Agent 用名字指明。 */
     named: (name: string) => {
       const wanted = name.trim().toLowerCase();

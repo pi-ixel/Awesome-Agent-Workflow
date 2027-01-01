@@ -15,6 +15,7 @@ import {
   ChevronRightIcon,
   CircleHelpIcon,
   ClockIcon,
+  FlagIcon,
   PauseIcon,
   PencilIcon,
   SquareIcon,
@@ -32,7 +33,6 @@ import {
   type Work,
 } from "../matters/model.ts";
 import { mainBot } from "../bots/model.ts";
-import { MatterFrom } from "./bots/BotWorks.tsx";
 import { BotFace } from "./fox/BotFace.tsx";
 import { InlineEdit } from "./InlineEdit.tsx";
 import { iconClass, MarkdownLine, useMatterStatus } from "./parts.tsx";
@@ -82,11 +82,7 @@ export function ProgressPanel({ matter }: { readonly matter: Matter }) {
       <div className="flex min-h-0 flex-1 flex-col gap-6 overflow-y-auto px-4 pt-4 pb-7">
         <div className="flex flex-col gap-1.5">
           <Goal key={matter.id} matter={matter} />
-          {(matter.parent || matter.follows) && (
-            <span className="flex text-ui-sm text-ink-mute">
-              <MatterFrom matter={matter} />
-            </span>
-          )}
+          <MatterFrom matter={matter} />
         </div>
         {result && (
           <Section label={matter.outcome === "dropped" ? "取消原因" : "结果"}>
@@ -103,6 +99,28 @@ export function ProgressPanel({ matter }: { readonly matter: Matter }) {
         <Works matter={matter} />
       </div>
     </section>
+  );
+}
+
+/** 是哪件事的一份，或接着哪件做的，点了过去。 */
+function MatterFrom({ matter }: { readonly matter: Matter }) {
+  const { matters, openMatter } = useSupervisor();
+  const fromId = matter.parent?.matterId ?? matter.follows;
+  const from = useStore(matters.store, ({ items }) =>
+    items.find(({ id }) => id === fromId),
+  );
+  return (
+    from && (
+      <NavigationRow
+        layout="compound"
+        data-hint={`来自：${from.title}`}
+        className="items-center gap-1.5 text-ui-sm text-ink-mute hover:text-ink"
+        onClick={() => openMatter(from.id)}
+      >
+        <FlagIcon className="ui-icon-12 shrink-0" />
+        <span className="min-w-0 truncate">{from.title}</span>
+      </NavigationRow>
+    )
   );
 }
 

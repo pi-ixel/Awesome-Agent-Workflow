@@ -34,6 +34,7 @@ import {
   PencilIcon,
   RefreshIcon,
   SparklesIcon,
+  XIcon,
 } from "../../../shared/ui/icons.tsx";
 import { fieldSurfaceClass } from "../../../shared/ui/inputStyles.ts";
 import { NavigationRow } from "../../../shared/ui/NavigationRow.tsx";
@@ -43,12 +44,16 @@ import { hasTool, mainBot, type Bot } from "../bots/model.ts";
 import { isPendingPermissionForThread } from "../ledger/ledger.ts";
 import { isAsked } from "../matters/asks.ts";
 import { isOpen, isUpward, projectOf, type Matter } from "../matters/model.ts";
-import { mainThread } from "../threads/threads.ts";
+import { isCreateThread, mainThread } from "../threads/threads.ts";
 import { AskLine, SessionAction, useAskText, useLatestTalk } from "./Asks.tsx";
 import { BotHeader } from "./bots/BotHeader.tsx";
 import { BotIntro } from "./bots/BotIntro.tsx";
 import { BreachNotes } from "./bots/BreachNotes.tsx";
 import { ConfigNotes } from "./bots/ConfigNotes.tsx";
+import { TrialCare, TrialNote } from "./bots/TrialCare.tsx";
+import { CreateOpening } from "./create/Opening.tsx";
+import { PlanCard } from "./create/PlanCard.tsx";
+import { PlanRecord } from "./create/PlanRecord.tsx";
 import { BotFace } from "./fox/BotFace.tsx";
 import { resolveMatterDockPose } from "./fox/pose.ts";
 import { SupervisorComposerFox } from "./fox/SupervisorComposerFox.tsx";
@@ -65,6 +70,7 @@ import {
 import {
   useBot,
   useGo,
+  useHasBots,
   useInboxSummary,
   useIsFocused,
   useIsThinking,
@@ -72,7 +78,12 @@ import {
   useRun,
   useSupervisor,
 } from "./supervisorHooks.ts";
-import { EarlierSegments, MatterOrigin, Transcript } from "./Transcript.tsx";
+import {
+  EarlierSegments,
+  insertsIn,
+  MatterOrigin,
+  Transcript,
+} from "./Transcript.tsx";
 
 const EMPTY_DRAFT_PROMPTS: readonly [] = [];
 
@@ -122,6 +133,7 @@ export function ThreadView() {
     conversationView,
     home,
     place,
+    plans,
     slash,
   } = useSupervisor();
   const run = useRun();
@@ -180,6 +192,19 @@ export function ThreadView() {
     thread?.id,
   ]);
 
+  const made = useStore(plans.store, (state) => state.made);
+  /** 在这段对话里建成的 Bot，留在当时的位置。 */
+  const inserts = useMemo(
+    () =>
+      made
+        .filter((plan) => plan.threadId === threadId)
+        .map((plan) => ({
+          id: plan.botId ?? "",
+          at: plan.at,
+          node: <PlanRecord plan={plan} />,
+        })),
+    [made, threadId],
+  );
   const segments = (thread?.segments ?? []).filter(
     ({ hasTalked }) => hasTalked,
   );
@@ -188,6 +213,17 @@ export function ThreadView() {
   const error = openError || showError;
   const isMain = threadId === mainThread;
   const bot = useBot(matter ? matter.owner : (thread?.owner ?? threadId));
+  /** 专门新建 Bot 的对话。 */
+  const isCreating = isCreateThread(threadId);
+  const hasPlan = useStore(
+    plans.store,
+    (state) => state.plans[threadId]?.status === "open",
+  );
+  const placeholder = !isCreating
+    ? withName("对", bot.name, "说")
+    : hasPlan
+      ? "整体上有什么想说的"
+      : "想到什么说什么";
   /** 某个 Bot 的主对话。 */
   const isBotChat = !isMain && bot.id === threadId;
   const workspacePath = home();
@@ -219,21 +255,30 @@ export function ThreadView() {
   // 现在这段的前面接什么：换过一段的接以前的，事项的第一段接当时怎么谈的。
   const lead =
     earlier.length && current ? (
-      <EarlierSegments earlier={earlier} current={current} origin={origin} />
+      <EarlierSegments
+        earlier={earlier}
+        current={current}
+        origin={origin}
+        inserts={inserts}
+      />
     ) : (
       origin
     );
   const isNew = !earlier.length && !current?.hasTalked;
   const tail = matter ? (
-    <MatterTail matter={matter} ownerId={bot.id} />
+    <MatterTail matter={matter} bot={bot} />
   ) : isNew && isMain ? (
     <MainEmpty bot={bot} />
   ) : isNew && isBotChat ? (
     <BotIntro bot={bot} />
+  ) : isNew && isCreating ? (
+    <CreateOpening />
   ) : (
     <div className="flex flex-col items-start gap-3 empty:hidden">
+      <PlanCard threadId={threadId} />
       <ConfigNotes threadId={threadId} ownerId={bot.id} />
       <BreachNotes threadId={threadId} />
+      {isBotChat && <TrialCare bot={bot} />}
     </div>
   );
   const canRenew = isShown && current?.hasTalked === true;
@@ -262,6 +307,8 @@ export function ThreadView() {
               : []
           }
         />
+      ) : isCreating ? (
+        <CreateHeader hasTalked={current?.hasTalked === true} />
       ) : (
         <TitleBar>
           <Title>{isMain ? bot.name : (thread?.title ?? "")}</Title>
@@ -291,9 +338,10 @@ export function ThreadView() {
               approvalNote: approvalNoteOf(bot),
               isPlain: true,
               draftOwner: threadId,
-              placeholder: withName("对", bot.name, "说"),
+              placeholder,
               ...(lead ? { lead } : {}),
               ...(tail ? { tail } : {}),
+              inserts: current ? insertsIn(inserts, current, [current]) : [],
               composerDecoration,
             })}
           </div>
@@ -304,7 +352,7 @@ export function ThreadView() {
             <Pending
               workspacePath={workspacePath}
               draftOwner={threadId}
-              placeholder={withName("对", bot.name, "说")}
+              placeholder={placeholder}
               composerDecoration={composerDecoration}
               hasHistory={current?.hasTalked === true}
               onCaret={rememberCaret}
@@ -317,6 +365,8 @@ export function ThreadView() {
                   <MainEmpty bot={bot} isPending />
                 ) : isBotChat ? (
                   <BotIntro bot={bot} isPending />
+                ) : isCreating ? (
+                  <CreateOpening isPending />
                 ) : (
                   lead
                 )
@@ -324,6 +374,7 @@ export function ThreadView() {
                 <Transcript
                   lead={earlier.length ? undefined : lead}
                   segments={current?.hasTalked ? [current] : segments.slice(-1)}
+                  inserts={inserts}
                   waiting={waiting ?? []}
                 />
               )}
@@ -371,6 +422,40 @@ function Connecting() {
   );
 }
 
+/** 新建 Bot 的对话：能放下这个另建一个，关掉回到 Bot 列表。 */
+function CreateHeader({ hasTalked }: { readonly hasTalked: boolean }) {
+  const { creation } = useSupervisor();
+  const run = useRun();
+  const go = useGo();
+  return (
+    <TitleBar>
+      <Title>新建 Bot</Title>
+      <Reconnect />
+      <Spacer />
+      {hasTalked && (
+        <IconButton
+          iconSize="compact"
+          aria-label="另建一个"
+          data-hint="放下这个，另建一个"
+          className={iconClass}
+          onClick={() => void run(creation.begin())}
+        >
+          <MessageCirclePlusIcon className="ui-icon-16" />
+        </IconButton>
+      )}
+      <IconButton
+        iconSize="compact"
+        aria-label="关闭"
+        data-hint="关闭，谈过的会留着"
+        className={iconClass}
+        onClick={() => go.settings(mainBot, "team")}
+      >
+        <XIcon className="ui-icon-16" />
+      </IconButton>
+    </TitleBar>
+  );
+}
+
 /** 标题栏右边的几样靠右。 */
 const Spacer = () => <span className="min-w-0 flex-1" />;
 
@@ -391,41 +476,41 @@ function MatterHeader({
   readonly bot: Bot;
   readonly canRenew: boolean;
 }) {
-  const { actions, place } = useSupervisor();
+  const { actions, place, matters, openMatter } = useSupervisor();
   const run = useRun();
   const go = useGo();
   const projects = useProjects();
+  const hasBots = useHasBots();
   const isPanelOpen = useStore(place.store, ({ tab }) => tab === progressPanel);
   const [isRenaming, setRenaming] = useState(false);
   const project = projectOf(matter);
+  const parentId = matter.parent?.matterId;
+  const parent = useStore(matters.store, ({ items }) =>
+    items.find(({ id }) => id === parentId),
+  );
   return (
     <TitleBar>
-      {bot.id !== mainBot ? (
-        <>
-          <NavigationRow
-            layout="compound"
-            data-hint={withName("", bot.name, "的全部工作")}
-            className="flex-none! items-center gap-2 text-ui-base text-ink-mute hover:text-ink"
-            onClick={() => go.works(bot.id)}
-          >
-            <BotFace look={bot.look} size="small" />
-            {bot.name}
-          </NavigationRow>
-          <span className="shrink-0 text-ink-ghost">/</span>
-        </>
+      {/* 是别的事里的一份时写那件事，点了回去；否则写在哪个项目。 */}
+      {parent ? (
+        <NavigationRow
+          layout="compound"
+          data-hint="打开这件事"
+          className="max-w-60 min-w-0 flex-initial! shrink-3 text-ui-base text-ink-mute hover:text-ink"
+          onClick={() => openMatter(parent.id)}
+        >
+          <span className="truncate">{parent.title}</span>
+        </NavigationRow>
       ) : (
         project && (
-          <>
-            <span className="max-w-40 min-w-0 shrink-3 truncate text-ui-base text-ink-mute">
-              {projects.name(project)}
-            </span>
-            <span className="shrink-0 text-ink-ghost">/</span>
-          </>
+          <span className="max-w-40 min-w-0 shrink-3 truncate text-ui-base text-ink-mute">
+            {projects.name(project)}
+          </span>
         )
       )}
-      {bot.id === mainBot && (
-        <FlagIcon className="ui-icon-14 shrink-0 text-ink-mute" />
+      {(parent ?? project) && (
+        <span className="shrink-0 text-ink-ghost">/</span>
       )}
+      <FlagIcon className="ui-icon-14 shrink-0 text-ink-mute" />
       {isRenaming ? (
         <TitleInput
           title={matter.title}
@@ -455,6 +540,18 @@ function MatterHeader({
         </span>
       ) : (
         <Spacer />
+      )}
+      {hasBots && (
+        <NavigationRow
+          layout="compound"
+          aria-label={`负责人 ${bot.name}`}
+          data-hint={withName("", bot.name, "在办，点了和它说话")}
+          className="flex-none! items-center gap-1.5 rounded-pill! py-0.5 pr-2 pl-0.5 text-ui-base text-ink-soft hover:bg-surface-hover hover:text-ink"
+          onClick={() => go.thread(bot.id)}
+        >
+          <BotFace look={bot.look} size="small" />
+          {bot.name}
+        </NavigationRow>
       )}
       <ProgressChip matter={matter} />
     </TitleBar>
@@ -671,10 +768,11 @@ function Menu({
  */
 function MatterTail({
   matter,
-  ownerId,
+  bot,
 }: {
   readonly matter: Matter;
-  readonly ownerId: string;
+  /** 归谁管。 */
+  readonly bot: Bot;
 }) {
   const { reply, isRunning } = useLatestTalk();
   const text = useAskText(matter);
@@ -687,11 +785,12 @@ function MatterTail({
     !isRunning;
   return (
     <div className="supervisor-matter-tail flex flex-col items-start gap-3 empty:hidden">
-      <ConfigNotes threadId={matter.id} ownerId={ownerId} />
+      <ConfigNotes threadId={matter.id} ownerId={bot.id} />
       <BreachNotes threadId={matter.id} />
       {isAsking && !isAsked(reply, text) && (
         <AskLine matter={matter} currentId={matter.id} />
       )}
+      {isAsking && waiting.kind === "review" && <TrialNote bot={bot} />}
       {isAsking && <SessionAction matter={matter} />}
       {!isRunning && !isAsking && isOpen(matter) && (
         <WorkDoing matter={matter} />

@@ -38,6 +38,13 @@ export function BotIntro({
           ))}
         </div>
       )}
+      {bot.isTrial && (
+        <p className="mt-3 text-ui-base leading-relaxed text-balance text-ink-mute">
+          我还不清楚你的习惯，头几次请多看看。
+          <br />
+          做的时候随时可以打断，结果不合适就直接说，我会照着改。
+        </p>
+      )}
     </div>
   );
 }

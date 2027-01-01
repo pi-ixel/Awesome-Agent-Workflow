@@ -9,6 +9,7 @@ import accept from "../agent/content/accept.md?raw";
 import advance from "../agent/content/advance.md?raw";
 import assign from "../agent/content/assign.md?raw";
 import board from "../agent/content/board.md?raw";
+import create from "../agent/content/create.md?raw";
 import coach from "../agent/content/coach.md?raw";
 import delegate from "../agent/content/delegate.md?raw";
 import diagnose from "../agent/content/diagnose.md?raw";
@@ -34,6 +35,7 @@ export const skillLibrary: readonly ContentSection[] = [
   parseContent("report", report),
   parseContent("board", board),
   parseContent("schedule", schedule),
+  parseContent("create", create),
   parseContent("coach", coach),
   // 哪一行都用得上的基本功；项目和工种的做法由它们边做边补。
   parseContent("survey", survey),
@@ -65,6 +67,7 @@ const mainOnly: readonly string[] = [
   "advance",
   inspectSkill,
   "accept",
+  "create",
   "coach",
 ];
 /** Supervisor 一开始就有的。 */
@@ -72,9 +75,18 @@ export const mainSkills: readonly string[] = [
   ...stepSkills,
   "board",
   "schedule",
+  "create",
   "coach",
   "report",
 ];
+
+/** 专门用来新建 Bot 的对话里，这份做法始终带着，停用了也一样。 */
+export const forCreating = (bot: Bot): Bot => ({
+  ...bot,
+  skills: bot.skills.map((skill) =>
+    skill.id === "create" ? { ...skill, isOn: true } : skill,
+  ),
+});
 
 /** 以前按工种分的几份，换成通用的哪一份。 */
 const renamed: Readonly<Record<string, string>> = {

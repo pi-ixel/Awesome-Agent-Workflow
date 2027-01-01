@@ -7,7 +7,7 @@ import type {
   ProjectViewProps,
   WorkbenchContributions,
 } from "../../workbench/types.ts";
-import type { ConversationFiles, ProjectConversation, ProjectService, ProjectSessions, ProjectWorkspace } from "../service.ts";
+import type { ConversationFiles, ConversationInsert, ProjectConversation, ProjectService, ProjectSessions, ProjectWorkspace } from "../service.ts";
 import type { SkillsService } from "../../skills/service.ts";
 import type { GitService } from "../../git/service.ts";
 import type { GitReviewNavigation } from "../../git/types.ts";
@@ -75,6 +75,8 @@ export interface ConversationPageProps {
   readonly lead?: React.ReactNode;
   /** 接在最后一条消息后面的内容。 */
   readonly tail?: React.ReactNode;
+  /** 按时间插在对话中间的内容。 */
+  readonly inserts?: readonly ConversationInsert[];
   /** 附给 Agent 的说明不显示，说了话就回到最下面。 */
   readonly isPlain?: boolean;
   /** 会话不在用户的项目里时，文件从哪些项目找、用哪个项目打开。 */
@@ -107,6 +109,7 @@ export function createConversationPage({
     draftPrompts,
     lead,
     tail,
+    inserts,
     isPlain,
     files,
     draftOwner,
@@ -170,6 +173,7 @@ export function createConversationPage({
           draftPrompts={draftPrompts}
           lead={lead}
           tail={tail}
+          inserts={inserts}
           isPlain={isPlain}
           fileProjects={files?.projects}
           draftOwner={draftOwner}

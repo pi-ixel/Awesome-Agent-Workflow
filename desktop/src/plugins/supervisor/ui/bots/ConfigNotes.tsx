@@ -14,6 +14,7 @@ import {
 } from "../../../../shared/ui/icons.tsx";
 import {
   editText,
+  stepChange,
   tabOf,
   type BotChange,
   type ConfigTab,
@@ -71,7 +72,9 @@ function Note({
   const { name } = useBot(botId);
   const tab = tabOf(edit);
   const Icon = icons[tab];
-  const text = `${isOwn ? "" : withName("", name, "的")}${editText(edit)}`;
+  // 改了哪一步常常很长，单独写一行，改前改后都看得全。
+  const step = stepChange(edit);
+  const text = `${isOwn ? "" : withName("", name, "的")}${step ? `工作方法“${step.name}”` : editText(edit)}`;
   if (undoneAt)
     return (
       <li className="flex min-h-8 items-center gap-1.5 text-ui-base text-ink-mute">
@@ -100,6 +103,11 @@ function Note({
           <UndoIcon className="ui-icon-14" />
         </IconButton>
       </span>
+      {step && (
+        <span className="pl-5 text-ui-sm text-ink-soft [overflow-wrap:anywhere]">
+          {step.text}
+        </span>
+      )}
       {/* 它自己动手改的，说清为什么；照用户的话改的不用重复。 */}
       {by === "supervisor" && (
         <span className="pl-5 text-ui-sm text-ink-mute [overflow-wrap:anywhere]">

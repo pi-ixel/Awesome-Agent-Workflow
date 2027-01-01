@@ -50,7 +50,7 @@ export function createAgentPicker(deps: {
     agents.selectionKey(deps.toolPaths(), agentId);
   return {
     selected,
-    /** 它自己用的：设置里定的 chosen，没定过或已经卸载时跟着选中的。 */
+    /** 它自己用的：设置里单独选的 chosen，没选过或已经卸载时跟着选中的。 */
     own: (chosen: string) =>
       chosen && agents.resolve(chosen) ? chosen : selected(),
     keyOf,

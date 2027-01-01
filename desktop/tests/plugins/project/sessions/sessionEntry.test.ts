@@ -22,6 +22,7 @@ import {
 } from "../../../../src/plugins/project/sessions/sessionEntry.ts";
 import {
   openRealWorkspace,
+  selectedAgentKey,
   switchRealSession,
 } from "../../../helpers/projectCoordinatorFixture.ts";
 
@@ -48,6 +49,19 @@ it("不会将过期的明确 Agent 通知回退为当前 Agent 的同 ID 会话"
   ).rejects.toThrow("已关闭");
   expect(openRealWorkspace).not.toHaveBeenCalled();
   expect(switchRealSession).not.toHaveBeenCalled();
+});
+
+it("以前按程序全路径记下的会话，同一个 Agent 的照样打得开", async () => {
+  const keyOf = (program: string) =>
+    JSON.stringify(["native-opencode", { command: [program, "acp"] }]);
+  vi.mocked(selectedAgentKey).mockReturnValue(keyOf("opencode"));
+  vi.mocked(openRealWorkspace).mockResolvedValue({ sessionId: "a-1", draft: false });
+  try {
+    await project.sessions.openSessionFromEntry(PATH_A, "a-1", keyOf("C:/npm/opencode.exe"));
+    expect(openRealWorkspace).toHaveBeenCalled();
+  } finally {
+    vi.mocked(selectedAgentKey).mockReturnValue("current-agent");
+  }
 });
 
 it("通知所属会话已释放但仍是当前 Agent 时，重新载入该会话", async () => {

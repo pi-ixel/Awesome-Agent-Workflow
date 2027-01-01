@@ -30,6 +30,9 @@ export const mainThread = "main";
 /** 和 Supervisor 或某个 Bot 的主对话，编号就是它自己的编号。 */
 export const isLeadThread = (threadId: string) =>
   threadId === mainThread || threadId.startsWith("bot-");
+/** 专门用来新建 Bot 的对话。 */
+export const isCreateThread = (threadId: string) =>
+  threadId.startsWith("new-bot-");
 /** 用户第一句话附上的工作说明：这句话仍是用户说的。 */
 const rulesSource = "supervisorRules";
 const foldLabel = "Supervisor 工作说明";
@@ -746,7 +749,9 @@ export function createThreads(deps: {
     [
       deps.preamble(threadId, handovers.get(sessionId) ?? "", hasRecord),
       // 事项的对话，说明里已经写了它现在的记录。
-      isLeadThread(threadId) ? newsOf(threadId) : "",
+      isLeadThread(threadId) || isCreateThread(threadId)
+        ? newsOf(threadId)
+        : "",
     ]
       .filter(Boolean)
       .join("\n\n");

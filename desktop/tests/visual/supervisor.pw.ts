@@ -1,10 +1,10 @@
 import { expect, test, type Page } from "@playwright/test";
 import {
-  draftBot,
   fits,
   inbox,
   openCard,
   openTab,
+  planCard,
   progress,
   settingsTabs,
   shoot,
@@ -26,7 +26,6 @@ type Shot = readonly [
 const tab = (name: string) => (page: Page) => openTab(page, name);
 const openProgress = (page: Page) =>
   page.getByRole("button", { name: /^进展/ }).click();
-const steps = (count: number) => (page: Page) => draftBot(page, count);
 const groups: Readonly<Record<string, readonly Shot[]>> = {
   主要的几页: [
     ["home", ""],
@@ -50,10 +49,17 @@ const groups: Readonly<Record<string, readonly Shot[]>> = {
     ["bot-rules", "page=settings&bot=bot-write", tab("规则")],
   ],
   "新建 Bot": [
-    ["create-position", "page=create", steps(0)],
-    ["create-ability", "page=create", steps(1)],
-    ["create-asks", "page=create", steps(3)],
-    ["create-auto", "page=create", steps(4)],
+    ["create-opening", "thread=new-bot-x"],
+    ["create-plan", "thread=new-bot-a1b2c3&plan"],
+    [
+      "create-editing",
+      "thread=new-bot-a1b2c3&plan",
+      (page) =>
+        planCard(page)
+          .getByRole("button", { name: /处拿不准$/ })
+          .first()
+          .click(),
+    ],
   ],
 };
 for (const theme of ["warm", "dark"])
@@ -86,18 +92,16 @@ for (const theme of ["warm", "dark"])
         }
       });
 
-test("侧栏：按项目分组，每件只有进度圈和名字；要处理的亮着，悬停看得到详情", async ({
+test("侧栏：按项目分组，每件有进度圈、名字和谁在办；要处理的亮着，悬停看得到详情", async ({
   page,
 }) => {
   await page.goto(url(""));
   const list = sidebar(page).getByRole("navigation", { name: "事项" });
   const shop = list.getByRole("region", { name: "商城" });
   const orders = list.getByRole("region", { name: "订单服务" });
-  // 有事等用户的项目展开着，没有的先收着，点一下展开。
+  // 有事等用户的项目展开着；做完的先收着，点一下展开。
   await expect(shop.getByRole("listitem")).toHaveCount(4);
-  await expect(orders.getByRole("listitem")).toHaveCount(0);
-  await orders.getByRole("button", { name: "订单服务" }).click();
-  await expect(orders.getByRole("listitem")).toHaveCount(3);
+  await expect(orders.getByRole("listitem")).toHaveCount(4);
   // 圈上读得出是什么状态。
   await expect(
     shop.getByRole("img", { name: "待回答", exact: true }),
@@ -131,9 +135,11 @@ test("侧栏：按项目分组，每件只有进度圈和名字；要处理的�
     page.getByRole("region", { name: "清理过期缓存" }),
   ).toBeVisible();
   // 自己收起来的，不会又展开。
-  await shop.getByRole("button", { name: "商城" }).click();
+  await shop.getByRole("button", { name: "商城", exact: true }).click();
   await expect(shop.getByRole("listitem")).toHaveCount(0);
-  await sidebar(page).getByRole("button", { name: "Supervisor" }).click();
+  await sidebar(page)
+    .getByRole("button", { name: "Supervisor", exact: true })
+    .click();
   await expect(page.getByRole("region", { name: "首页" })).toBeVisible();
   await expect(shop.getByRole("listitem")).toHaveCount(0);
 });
@@ -186,7 +192,9 @@ test("首页：它在做什么和项目会话里一样看得到；离开再回�
     .getByRole("button", { name: /加铂金会员折扣/ })
     .click();
   await expect(asked).toHaveCount(0);
-  await sidebar(page).getByRole("button", { name: "Supervisor" }).click();
+  await sidebar(page)
+    .getByRole("button", { name: "Supervisor", exact: true })
+    .click();
   await expect(asked).toBeInViewport();
   await expect(log.getByText("正在读会话内容")).toBeInViewport();
 
@@ -206,7 +214,9 @@ test("输入框：没发的话换去别的事项再回来还在，开始新的�
   await page.goto(url(""));
   const box = page.getByRole("textbox", { name: "消息输入框" });
   const goHome = () =>
-    sidebar(page).getByRole("button", { name: "Supervisor" }).click();
+    sidebar(page)
+      .getByRole("button", { name: "Supervisor", exact: true })
+      .click();
   await box.fill("写到一半的");
   await sidebar(page)
     .getByRole("button", { name: /加铂金会员折扣/ })
@@ -698,6 +708,7 @@ test("设置：Agent 在定位里，其他工作在能力里能停用，自动�
   await page.goto(url("page=settings"));
   await page.getByRole("combobox", { name: "Agent" }).click();
   await expect(page.getByRole("option")).toHaveText([
+    "与应用相同",
     "Chrys",
     "Codex",
     "我的 Agent",

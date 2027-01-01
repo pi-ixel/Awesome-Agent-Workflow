@@ -1,12 +1,11 @@
 /**
- * Supervisor 工作区：对话、汇报箱、工作、设置和新建各占一整页。
+ * Supervisor 工作区：对话、汇报箱、Bot 的表现和设置各占一整页。
  * 标题写在应用顶栏上，右侧边栏和终端用应用共用的那一套（place.ts）。
  */
 import { useLayoutEffect } from "react";
 import { useStore } from "zustand";
 import { MarkdownPageFiles } from "../../../shared/ui/markdown/systemBrowser.ts";
-import { BotWorks } from "./bots/BotWorks.tsx";
-import { CreateView } from "./create/CreateView.tsx";
+import { BotPerformance } from "./bots/BotPerformance.tsx";
 import { InboxView } from "./inbox/InboxView.tsx";
 import { RecordsView } from "./RecordsView.tsx";
 import { SettingsView } from "./SettingsView.tsx";
@@ -40,10 +39,8 @@ function Page({ page }: { readonly page: Exclude<SupervisorPage, "chat"> }) {
       return <RecordsView />;
     case "settings":
       return <SettingsView />;
-    case "create":
-      return <CreateView />;
-    case "works":
-      return <BotWorks />;
+    case "performance":
+      return <BotPerformance />;
     case "inbox":
       return <InboxView />;
   }

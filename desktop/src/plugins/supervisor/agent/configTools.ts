@@ -3,9 +3,11 @@
  *
  * - 纠正的只是眼前这一件，就只记给这一类事，不推到别处；他说了以后都这样才每次都用；
  * - 新说的换掉旧的；他删掉、撤回过的，不拿同一句话再学回来；
- * - 会让它少问用户、多做主的，要他自己这么说过。
+ * - 会让它少问用户、多做主的，要他自己这么说过；
+ * - Bot 还能照他说的改自己的工作方法和参考资料：只动说到的那一步，不在旁边另加规则。
  */
 import {
+  editText,
   reviewTexts,
   startTexts,
   type BotConfigEditor,
@@ -19,6 +21,8 @@ import {
   type Bot,
   type BotRule,
 } from "../bots/model.ts";
+import { skillText } from "../bots/library.ts";
+import { editSteps, stepsOf } from "../bots/method.ts";
 import type { BotStore } from "../bots/store.ts";
 import type { Recorder } from "../ledger/recorder.ts";
 import { text, type Caller, type ToolArgs } from "./caller.ts";
@@ -45,6 +49,9 @@ export function closest<T>(
 /** 他说的是以后都这样，不只是眼前这一件。 */
 const lasting =
   /以后|今后|往后|从现在起|每次|每回|每个|一律|统一|所有|任何|凡是|不管|总是|永远|从来|记住|都要|都别|都不|都用|都按|always|never/i;
+/** 他说的只是这一次。 */
+const onlyOnce =
+  /(就|只|仅|先)是?(这一?次|这一?回|今天)|这一?(次|回|份)(先|就|例外|特殊)|下不为例/;
 /** 照着做会少问他、替他多做主的说法。 */
 export const loosening =
   /(不用|不必|无需|不需要|别)再?(先|来|跟我)?(问|确认|请示|等)|(直接|自动|自行)(就)?(提交|推送|发布|发送|删除|合并|上线|付款)/;
@@ -56,6 +63,10 @@ export function createConfigTools(deps: {
   readonly bots: Pick<BotStore, "store" | "named" | "get" | "main" | "others">;
   readonly config: Pick<BotConfigEditor, "edit" | "addRule" | "store">;
   readonly recorder: Pick<Recorder, "userMessages">;
+  /** 文件或目录在的话返回完整路径，不在就报错。 */
+  readonly findPath: (path: string) => Promise<string>;
+  /** 用户对还在实习的 Bot 提了意见。 */
+  readonly onTaught?: (botId: string) => Promise<unknown>;
 }) {
   const { bots, config, recorder } = deps;
 
@@ -105,6 +116,111 @@ export function createConfigTools(deps: {
     return wanted;
   }
 
+  /** 改它自己工作方法里的一步：找到是哪一份、哪一步，其余不动。 */
+  function stepEdit(args: ToolArgs, target: Bot, quote: string): BotEdit {
+    const wanted = text(args.text);
+    const isRemoved = args.isRemoved === true;
+    if (onlyOnce.test(quote) && !lasting.test(quote))
+      throw new Error(
+        "他说的只是这一次，工作方法不用改：把手上的改好，告诉他「只改这一次」",
+      );
+    if (!isRemoved && loosening.test(wanted) && !loosening.test(quote))
+      throw new Error(
+        "这样改会少问他、替他多做主，他没有这么说过。只改他说到的",
+      );
+    const all = target.skills.flatMap((skill) =>
+      skill.own ? [{ skill, own: skill.own }] : [],
+    );
+    if (!all.length)
+      throw new Error(
+        "你没有自己的工作方法可改，把他的要求记成 rule，when 写是哪类事",
+      );
+    const names = `你自己的有：${all.map(({ own }) => own.name).join("、")}`;
+    const method = text(args.method);
+    const named = method
+      ? (all.find(({ skill }) => skill.id === method) ??
+        closest(all, ({ own }) => own.name, method))
+      : undefined;
+    if (method && !named)
+      throw new Error(`「${method}」没有，或者是随应用来的，改不了。${names}`);
+    const within = named ? [named] : all;
+    const findStep = (said: string) => {
+      const found = closest(
+        within.flatMap((one) =>
+          stepsOf(one.own.text).map((step) => ({ one, step })),
+        ),
+        ({ step }) => step,
+        said,
+      );
+      if (found) return found;
+      const shipped = target.skills.find(
+        (skill) => !skill.own && skillText(skill)?.text.includes(said),
+      );
+      throw new Error(
+        shipped
+          ? `「${skillText(shipped)!.name}」是随应用来的，改不了。把他的要求记成 rule，when 写是哪类事`
+          : `找不到这一步，或者对得上好几处：${said}。照抄原来的整步。${within
+              .map(
+                ({ own }) =>
+                  `\n「${own.name}」：\n${stepsOf(own.text)
+                    .map((step) => `- ${step}`)
+                    .join("\n")}`,
+              )
+              .join("")}`,
+      );
+    };
+    const replaced = text(args.replaces) || (isRemoved ? wanted : "");
+    const from = replaced ? findStep(replaced) : undefined;
+    const after = text(args.after) ? findStep(text(args.after)) : undefined;
+    const one = from?.one ?? after?.one ?? (within.length === 1 && within[0]);
+    if (!one) throw new Error(`加在哪一份里？在 method 写它的名字。${names}`);
+    if (after && after.one !== one)
+      throw new Error("replaces 和 after 要在同一份工作方法里");
+    const { skill, own } = one;
+    const next = editSteps(own.text, {
+      ...(from ? { from: from.step } : {}),
+      ...(isRemoved ? {} : { to: wanted }),
+      ...(after && after.step !== from?.step ? { after: after.step } : {}),
+    });
+    if (!stepsOf(next).length)
+      throw new Error("只剩这一步了，去掉就什么也没有。问他想换成怎么做");
+    return {
+      kind: "skill",
+      before: skill,
+      after: { ...skill, own: { ...own, text: next } },
+    };
+  }
+
+  /** 动手前要先看的资料。 */
+  async function sourceEdit(
+    wanted: string,
+    isRemoved: boolean,
+    { sources }: Bot,
+  ): Promise<BotEdit | string> {
+    if (!isRemoved) {
+      const after = await deps.findPath(wanted);
+      return sources.includes(after)
+        ? "这份资料已经有了，每次动手前先看它"
+        : { kind: "item", field: "sources", after };
+    }
+    const before = closest(sources, (path) => path, wanted);
+    if (!before)
+      throw new Error(`没有这份资料：${wanted}。${listText(sources)}`);
+    return { kind: "item", field: "sources", before };
+  }
+
+  /** 照这句话改过，他撤回了。 */
+  const isTakenBack = (targetId: string, quote: string, edit: BotEdit) =>
+    config.store
+      .getState()
+      .some(
+        (change) =>
+          change.botId === targetId &&
+          change.undoneAt !== undefined &&
+          change.basis === quote &&
+          editText(change.edit) === editText(edit),
+      );
+
   /** 加的、去掉的是哪一条；已经是这样了的说明一声，不算出错。 */
   function changeOf(
     what: string,
@@ -112,6 +228,7 @@ export function createConfigTools(deps: {
     isRemoved: boolean,
     target: Bot,
     isCommon: boolean,
+    callerId: string | undefined,
   ): BotEdit | string {
     if (what === "rule") {
       const rules: readonly BotRule[] = isCommon
@@ -168,7 +285,9 @@ export function createConfigTools(deps: {
       return { kind: "item", field, before: known };
     }
     if (what !== "duty")
-      throw new Error("what 只能是 rule、take、leave、duty、start、review");
+      throw new Error(
+        `请写 what，只能是 ${target.id === callerId ? "step（改你工作方法里的一步）、rule、source、take、leave、duty" : "rule、take、leave、duty、start、review"}`,
+      );
     return {
       kind: "value",
       field: "duty",
@@ -189,14 +308,45 @@ export function createConfigTools(deps: {
         "用户在这段对话里没有说过这句话，或者没有引全。请从一句的开头照抄原话；他没说过就不要改",
       );
     const { target, isCommon } = targetOf(args, caller);
+    // 照抄的就是工作方法里的一步、或写了放在哪一步后面，那改的就是它，不在旁边另记规则。
+    const isStep =
+      caller.bot !== undefined &&
+      (text(args.after) !== "" ||
+        (text(args.replaces) !== "" &&
+          target.skills.some(
+            ({ own }) =>
+              own &&
+              closest(stepsOf(own.text), (step) => step, text(args.replaces)),
+          ) &&
+          !closest(target.rules, (rule) => rule.text, text(args.replaces))));
+    const given = text(args.what);
+    const what = isStep && (!given || given === "rule") ? "step" : given;
+    const isRemoved = args.isRemoved === true;
+    const source = { basis: quote, threadId: caller.threadId };
+    const taught = async () => {
+      if (target.isTrial && !isCommon) await deps.onTaught?.(target.id);
+    };
+    if (what === "step" || what === "source") {
+      if (!caller.bot) throw new Error("工作方法和参考资料，用 bot_improve 改");
+      const edit =
+        what === "step"
+          ? stepEdit(args, target, quote)
+          : await sourceEdit(wanted, isRemoved, target);
+      if (typeof edit === "string") return `${edit}。`;
+      if (isTakenBack(target.id, quote, edit))
+        throw new Error("照这句话改过，他撤回了，不再改回去");
+      await config.edit(target.id, edit, source);
+      await taught();
+      return `改好了，从现在起照着做。${editText(edit)}。${tellHim}`;
+    }
     const edit = changeOf(
-      text(args.what),
+      what,
       wanted,
-      args.isRemoved === true,
+      isRemoved,
       target,
       isCommon,
+      caller.bot?.id,
     );
-    const source = { basis: quote, threadId: caller.threadId };
     if (edit === "add") {
       const rule = ruleText(wanted, text(args.when), quote, target.id);
       const whose = isCommon
@@ -222,11 +372,13 @@ export function createConfigTools(deps: {
           },
           source,
         );
+        await taught();
         return `已经把${whose}规则「${before.text}」换成：${rule}。从现在起照着做。${tellHim}`;
       }
       if (rules.some((item) => squash(item.text) === squash(rule)))
         return "这条规则已经有了，照着做就行。";
       await config.addRule(target.id, rule, source, isCommon);
+      await taught();
       return `已经记成${whose}规则：${rule}。从现在起照着做。${tellHim}`;
     }
     if (typeof edit === "string") return `${edit}。`;
@@ -242,7 +394,8 @@ export function createConfigTools(deps: {
         );
     }
     await config.edit(target.id, edit, source);
-    return `已经${args.isRemoved === true ? "去掉" : "记下"}了，从现在起按这个来。${tellHim}`;
+    await taught();
+    return `已经${isRemoved ? "去掉" : "记下"}了，从现在起按这个来。${tellHim}`;
   };
 }
 

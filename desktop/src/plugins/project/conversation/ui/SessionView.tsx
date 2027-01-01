@@ -32,7 +32,8 @@ import {
 import type { ConversationDocumentView } from "./documentView.ts";
 import { useRegisteredSnapshot } from "../../../../shared/state/useRegisteredSnapshot.ts";
 import { useWindowDisplayed } from "../../../workbench/service.ts";
-import type { ProjectService, ProjectWorkspace } from "../../service.ts";
+import type { ConversationInsert, ProjectService, ProjectWorkspace } from "../../service.ts";
+import { placeByTime } from "../../../../shared/timeline.ts";
 import { useSessionCommands } from "./useSessionCommands.ts";
 import type { ContentBlock } from "../../../../contracts/agent/session.ts";
 import { ElicitationDock } from "../../interactions/ui/ElicitationModal.tsx";
@@ -71,6 +72,7 @@ import {
  * 组件只订阅 sessionStore 的选择器；数据折叠全部在 store 层完成。
  */
 import {
+  Fragment,
   memo,
   useCallback,
   useContext,
@@ -410,6 +412,8 @@ function DraftPromptChips({
   );
 }
 
+const noInserts: readonly ConversationInsert[] = [];
+
 export function SessionView({
   projectResume,
   fileCandidates,
@@ -429,6 +433,7 @@ export function SessionView({
   draftPrompts,
   lead,
   tail,
+  inserts = noInserts,
   isPlain = false,
   fileProjects,
   draftOwner,
@@ -458,6 +463,8 @@ export function SessionView({
   readonly lead?: ReactNode;
   /** 接在最后一条消息后面的内容；有它时空会话不显示问候。 */
   readonly tail?: ReactNode;
+  /** 按时间插在对话中间的内容。 */
+  readonly inserts?: readonly ConversationInsert[];
   /** 附给 Agent 的说明不显示，说了话就回到最下面。 */
   readonly isPlain?: boolean;
   /** 输入框里 @ 时列这些项目的文件；不给时是会话所在的和关联的。 */
@@ -893,6 +900,14 @@ export function SessionView({
   }, [scope, firstTurn, nextId]);
   const fullyMounted = firstTurn === 0;
   const mountedTurns = fullyMounted ? visibleTurns : visibleTurns.slice(firstTurn);
+  const isWholeMounted = fullyMounted && visibleCount >= items.length;
+  const turnTimes = inserts.length
+    ? mountedTurns.map(({ user }) => Date.parse(user?.createdAt ?? "") || 0)
+    : [];
+  const insertsAfter = (index: number) =>
+    inserts
+      .filter(({ at }) => placeByTime(turnTimes, at) === index)
+      .map(({ id, node }) => <li key={id}>{node}</li>);
 
   // 项目或会话变化时创建新目录，避免同名或复用条目引用跨会话串缓存。
   const queryBuilder = useMemo(
@@ -1940,14 +1955,16 @@ export function SessionView({
                     agentKey={agentKey}
                     state={project?.conversation.expansion}
                   >
-                    {lead && fullyMounted && visibleCount >= items.length && (
+                    {lead && isWholeMounted && (
                       <div className={`mx-auto mb-5 ${widthClass}`}>{lead}</div>
                     )}
                     <ol
                       className={`conversation-turns mx-auto flow-root list-none space-y-5 p-0 ${widthClass}`}
                     >
-                      {mountedTurns.map((turn) => (
-                        <li key={turn.id}>
+                      {isWholeMounted && insertsAfter(-1)}
+                      {mountedTurns.map((turn, index) => (
+                        <Fragment key={turn.id}>
+                        <li>
                           <ConversationTurnView
                             turn={turn}
                             collapseHistory={messageStreamMode === "conclusion"}
@@ -1964,6 +1981,8 @@ export function SessionView({
                             renderItem={isPlain ? renderPlainItem : renderSessionItem}
                           />
                         </li>
+                        {insertsAfter(index)}
+                        </Fragment>
                       ))}
                       {handoff && (
                         <li>

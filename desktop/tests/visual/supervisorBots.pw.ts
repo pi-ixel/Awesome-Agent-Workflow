@@ -1,10 +1,10 @@
 import { expect, test, type Locator, type Page } from "@playwright/test";
 import {
-  draftBot,
   fits,
   inbox,
   openCard,
   openTab,
+  planCard,
   progress,
   shoot,
   sidebar,
@@ -19,19 +19,14 @@ const row = (page: Page, name: string) =>
   group(page).getByRole("button", { name: new RegExp(`^${name}(?!的)`) });
 const head = (page: Page, name: string) =>
   page.getByRole("group", { name, exact: true });
-const newBot = (page: Page) => page.getByRole("region", { name: "新建 Bot" });
 
-test("侧栏：Bot 在汇报箱下面，能收起，收着也看得出有事等你；一个都没建时没有这一组", async ({
+test("侧栏：Bot 在汇报箱下面，能收起；一个都没建时没有这一组", async ({
   page,
 }) => {
   await page.goto(url(""));
   const rows = group(page).getByRole("listitem");
   // 有事在等用户的，读屏也听得到。
-  await expect(rows).toHaveText([
-    "开发待改进有事等你",
-    "测试实习",
-    "文案有事等你",
-  ]);
+  await expect(rows).toHaveText(["开发待改进", "测试实习", "文案"]);
   const matters = sidebar(page).getByRole("navigation", { name: "事项" });
   await expect(matters.getByText("会员日满减上线")).toBeVisible();
   await expect(matters.getByText("上线前回归")).toHaveCount(0);
@@ -43,7 +38,6 @@ test("侧栏：Bot 在汇报箱下面，能收起，收着也看得出有事等�
   await fold.click();
   await expect(fold).toHaveAttribute("aria-expanded", "false");
   await expect(rows.first()).toBeHidden();
-  await expect(fold).toHaveClass(/text-warn-ink/);
   await shoot(page, "team-folded");
   await fold.click();
   await expect(rows.first()).toBeVisible();
@@ -54,7 +48,7 @@ test("侧栏：Bot 在汇报箱下面，能收起，收着也看得出有事等�
   await expect(add.locator("..")).toHaveCSS("opacity", "0");
   await group(page).hover();
   await add.click();
-  await expect(newBot(page)).toBeVisible();
+  await expect(opening(page)).toBeVisible();
 
   await page.goto(url("nobots"));
   await expect(
@@ -63,29 +57,67 @@ test("侧栏：Bot 在汇报箱下面，能收起，收着也看得出有事等�
   await expect(group(page)).toHaveCount(0);
 });
 
-test("Bot：对话、工作、设置三页互相切换，页签不动；工作里看得到从哪来、现在怎样", async ({
+test("侧栏：事项不管谁在办都列在一起，能按项目、按负责人换着看；从哪进去都停在它那一行", async ({
   page,
 }) => {
+  await page.goto(url(""));
+  const list = sidebar(page).getByRole("navigation", { name: "事项" });
+  const orders = list.getByRole("region", { name: "订单服务" });
+  const dev = orders.getByRole("button", { name: /日报差 1 分的问题/ });
+  // 「开发」在办的和别的事一起列在项目下，写明是谁；等你的亮在这件事上。
+  await expect(dev).toBeVisible();
+  await expect(dev.getByRole("img", { name: "开发在办" })).toBeVisible();
+  await expect(dev.getByRole("img", { name: "待回答" })).toBeVisible();
+  // 交给 Bot 的那几份算在原来那件里。
+  await expect(list.getByText("三个项目加满减")).toHaveCount(0);
+  await shoot(page, "matters-project");
+
+  await list.getByRole("button", { name: "按负责人分组" }).click();
+  const own = list.getByRole("region", { name: "开发", exact: true });
+  await expect(own.getByRole("listitem")).toHaveText(["日报差 1 分的问题"]);
+  await expect(orders).toHaveCount(0);
+  // 组名前面是谁的头像；它的事项缩进着挂在下面。
+  const title = own.getByRole("button", { name: "开发", exact: true });
+  await expect(title.locator("img").first()).toBeVisible();
+  const left = async (target: Locator) => (await target.boundingBox())!.x;
+  expect(
+    await left(own.getByRole("button", { name: /日报差 1 分的问题/ })),
+  ).toBeGreaterThan((await left(title)) + 20);
+  await shoot(page, "matters-owner");
+  await own.getByRole("button", { name: /日报差 1 分的问题/ }).click();
+  const matter = page.getByRole("region", { name: "日报差 1 分的问题" });
+  await expect(matter).toBeVisible();
+  await expect(
+    own.getByRole("button", { name: /日报差 1 分的问题/ }),
+  ).toHaveAttribute("aria-current", "true");
+  await expect(row(page, "开发")).not.toHaveAttribute("aria-current", "true");
+  expect(await fits(page)).toEqual({ page: 0, wide: [] });
+  await shoot(page, "matter-owner");
+  // 页头写着谁在办，点了和它说话。
+  await titleBar(page).getByRole("button", { name: "负责人 开发" }).click();
+  await expect(row(page, "开发")).toHaveAttribute("aria-current", "true");
+  await list.getByRole("button", { name: "按项目分组" }).click();
+  await expect(dev).toBeVisible();
+
+  await page.goto(url("nobots"));
+  await expect(list.getByRole("listitem").first()).toBeVisible();
+  // 没有事在等用户的项目先收着。
+  await expect(orders.getByRole("listitem")).toHaveCount(0);
+  await expect(list.getByRole("button", { name: /分组$/ })).toHaveCount(0);
+  await expect(list.getByRole("img", { name: /在办$/ })).toHaveCount(0);
+});
+
+test("Bot：对话、表现、设置三页互相切换，页签不动", async ({ page }) => {
   await page.goto(url(""));
   await row(page, "开发").click();
   const tabs = head(page, "开发");
   const at = async () => (await tabs.boundingBox())!.x;
   const before = await at();
-  await tabs.getByRole("button", { name: "工作" }).click();
+  await tabs.getByRole("button", { name: "表现" }).click();
   expect(await at()).toBe(before);
-  const works = page.getByRole("region", { name: "开发的工作" });
-  const active = works.getByRole("region", { name: "进行中" });
-  await expect(active.getByRole("listitem")).toHaveText(/日报差 1 分的问题/);
-  await expect(active).toContainText("你交代的");
-  await expect(active).toContainText("待回答");
-  // Supervisor 交来的写明是哪件事，点了过去。
-  const done = works.getByRole("region", { name: "已完成" });
-  await done.getByRole("button", { name: "会员日满减上线" }).click();
-  await expect(
-    page.getByRole("region", { name: "会员日满减上线" }),
-  ).toBeVisible();
-
-  await row(page, "开发").click();
+  await expect(page.getByRole("region", { name: "开发的表现" })).toContainText(
+    "待改进",
+  );
   await tabs.getByRole("button", { name: "设置" }).click();
   expect(await at()).toBe(before);
   await expect(page.getByRole("textbox", { name: "名称" })).toHaveValue("开发");
@@ -139,9 +171,12 @@ test("交给 Bot 的几份：进展里各占一行，写明是谁；在做的把
   await testing.getByRole("button", { name: /上线前回归/ }).click();
   const own = page.getByRole("region", { name: "上线前回归" });
   await expect(own).toBeVisible();
-  // 侧栏停在它那一行，能回到原来那件事。
-  await expect(row(page, "测试")).toHaveAttribute("aria-current", "true");
-  await progress(page).getByRole("button", { name: "会员日满减上线" }).click();
+  // 侧栏停在原来那件事上，页头也写着它，点了回去。
+  await expect(
+    sidebar(page).getByRole("button", { name: /会员日满减上线/ }),
+  ).toHaveAttribute("aria-current", "true");
+  await shoot(page, "matter-part");
+  await titleBar(page).getByRole("button", { name: "会员日满减上线" }).click();
   await expect(
     page.getByRole("region", { name: "会员日满减上线" }),
   ).toBeVisible();
@@ -210,183 +245,276 @@ test("交来的稿子：话里和清单里只显示文件名，点开在右边�
   await expect(paper).not.toContainText("自动减 60 元");
 });
 
-test("新建：先问负责什么，挑一类就起草好，每步能改；建好直接进它的对话", async ({
+const opening = (page: Page) => page.getByText("想让它帮你做什么？");
+const planUrl = "thread=new-bot-a1b2c3&plan";
+const count = (page: Page) =>
+  planCard(page).getByRole("button", { name: /^\d+ 处拿不准$/ });
+/** 展开稿子里的一块。 */
+const openPart = (page: Page, name: string) =>
+  planCard(page)
+    .getByRole("region", { name })
+    .getByRole("button")
+    .first()
+    .click();
+const sent = (page: Page) =>
+  page.evaluate(() => JSON.stringify(window.supervisorFixture.sent));
+
+test("侧栏的标记紧跟名字：鼠标移上去不消失，和更多操作各占各的位置", async ({
   page,
 }) => {
-  await page.goto(url("page=create"));
-  const view = newBot(page);
-  await expect(view.getByRole("button", { name: "下一步" })).toBeDisabled();
-  await draftBot(page);
-  const preview = view.getByRole("complementary", { name: "配置预览" });
-  await expect(preview).toContainText("每周五 16:00 撰写本周周报");
-  await view.getByRole("textbox", { name: "名称" }).fill("汇报");
-  await page.keyboard.press("Enter");
-  await expect(preview).toContainText("汇报");
-  // 负责还是不负责，来回改。
-  const scope = view.getByRole("region", { name: "工作范围" });
-  await scope
-    .getByRole("group", { name: "日报" })
-    .getByRole("button", { name: "负责", exact: true })
-    .click();
-  await expect(preview).toContainText("负责 周报、阶段总结、日报");
-  await scope.getByRole("combobox", { name: "添加一类工作" }).fill("季度总结");
-  await page.keyboard.press("Enter");
-  await expect(preview).toContainText("季度总结");
-  // 和它没关系的去掉：不负责里也不写。
-  await scope.getByText("季度总结").hover();
-  await scope.getByRole("button", { name: "去掉 季度总结" }).click();
-  await expect(preview).not.toContainText("季度总结");
+  await page.goto(url(""));
+  const row = group(page).getByRole("listitem").filter({ hasText: "测试" });
+  const mark = row.locator("[data-hint^=实习中]");
+  const more = row.getByRole("button", { name: "测试的更多操作" });
+  await mark.hover();
+  await expect(more.locator("..")).toHaveCSS("opacity", "1");
+  for (let at = mark; (await at.count()) > 0; at = at.locator("..")) {
+    await expect(at).toHaveCSS("opacity", "1");
+    if ((await at.evaluate((element) => element.tagName)) === "LI") break;
+  }
+  const [left, right] = [await mark.boundingBox(), await more.boundingBox()];
+  expect(left!.x + left!.width).toBeLessThan(right!.x);
+  await expect(page.getByText("实习中，需要你带一带。")).toBeVisible();
+  await shoot(page, "mark-hover");
+});
 
-  // 去别的页面再回来，填的还在。
+test("新建：打开是一段对话，列着最近反复做的，点一下填进输入框；自己填就建一个空的去设置", async ({
+  page,
+}) => {
+  await page.goto(url(""));
+  await group(page).hover();
+  await group(page).getByRole("button", { name: "新建 Bot" }).click();
+  await expect(opening(page)).toBeVisible();
+  await shoot(page, "create-clicked");
+  await page
+    .getByRole("region", { name: "最近反复做的" })
+    .getByRole("button", { name: /整理周报/ })
+    .click();
+  expect(await page.evaluate(() => window.supervisorFixture.filled)).toEqual([
+    "建一个专门整理周报的 Bot：把各项目这周的进展汇总成一份周报",
+  ]);
+  // 没说过话，没有什么可以另建的。
+  await expect(page.getByRole("button", { name: "另建一个" })).toHaveCount(0);
+  await page.getByRole("button", { name: "自己填" }).click();
+  await expect(page.getByRole("textbox", { name: "名称" })).toHaveValue(
+    "新 Bot",
+  );
+  await expect(group(page).getByRole("listitem")).toHaveCount(4);
+
+  // 最近没有反复做的，就不列。
+  await page.goto(url("empty&thread=new-bot-x"));
+  await expect(opening(page)).toBeVisible();
+  await expect(page.getByRole("region", { name: "最近反复做的" })).toHaveCount(
+    0,
+  );
+});
+
+test("新建：稿子跟在对话后面，一次展开一块；拿不准的一处处写过去，原样回车就是没意见", async ({
+  page,
+}) => {
+  await page.goto(url(planUrl));
+  const card = planCard(page);
+  await expect(count(page)).toHaveText("8 处拿不准");
+  await expect(card.getByRole("button", { expanded: true })).toHaveCount(1);
+  await openPart(page, "怎么发");
+  await expect(card.getByRole("button", { expanded: true })).toHaveText(
+    /怎么发/,
+  );
+
+  // 打字就换掉原来的，回车去下一处，跨块自动展开。
+  await count(page).click();
+  const field = card.getByRole("textbox", { name: "改这一处" });
+  await expect(field).toHaveValue("每周二、周四下午各一次");
+  await expect(card.getByRole("note")).toHaveText("最近五次有四次在这两天");
+  await shoot(page, "plan-editing");
+  await page.keyboard.type("一周一次就够了，周三下午");
+  await page.keyboard.press("Enter");
+  await expect(field).toHaveValue("停下来问你");
+  await page.keyboard.press("Enter");
+  await expect(field).toHaveValue("改动超过 20 个文件");
+  await page.keyboard.press("Enter");
+  await expect(field).toHaveValue("等你点头");
+  await page.keyboard.press("Enter");
+  await expect(field).toHaveValue("一小时");
+  await page.keyboard.press("Escape");
+  await expect(field).toHaveCount(0);
+  await expect(count(page)).toHaveText("4 处拿不准");
+  await expect(card.getByText("你写了 1 处")).toBeVisible();
+  await shoot(page, "plan-edited");
+
+  // 去别处再回来，写的还在。
   await sidebar(page)
     .getByRole("button", { name: /汇报箱/ })
     .click();
   await group(page).hover();
   await group(page).getByRole("button", { name: "新建 Bot" }).click();
-  await expect(view.getByRole("textbox", { name: "名称" })).toHaveValue("汇报");
+  await expect(card.getByText("你写了 1 处")).toBeVisible();
 
-  await view.getByRole("button", { name: "下一步" }).click();
-  await view.getByText("现状调研").click();
-  await expect(view.getByRole("checkbox", { name: "现状调研" })).toBeChecked();
-  await view.getByRole("button", { name: "下一步" }).click();
-  await view.getByRole("button", { name: "数字写明口径和来源" }).click();
-  await view.getByRole("button", { name: "下一步" }).click();
-  // 收不回来的不摆成能点的样子，写成一句说明。
-  await expect(view).toContainText("删除、对外发送和花钱难以挽回");
-  // 它碰不到代码，改代码才有的几类不列。
-  await expect(view.getByRole("button", { name: "提到客户" })).toBeVisible();
-  await expect(view.getByRole("button", { name: "修改接口" })).toHaveCount(0);
-  await view.getByRole("button", { name: "下一步" }).click();
-  // 推荐的先开着，关掉就不建，再打开还在。
-  const weekly = view.getByRole("switch", { name: "撰写本周周报" });
-  await expect(weekly).toBeChecked();
-  await weekly.press("Space");
-  await expect(weekly).not.toBeChecked();
-  await expect(preview).not.toContainText("撰写本周周报");
-  await weekly.press("Space");
-  await expect(preview).toContainText("撰写本周周报");
-  await view.getByRole("button", { name: "添加定时任务" }).click();
-  const dialog = page.getByRole("dialog", { name: "定时任务" });
-  await dialog.getByLabel("名称").fill("看一眼进展");
-  await dialog.getByLabel("要做什么").fill("列出这周还没动的项目");
-  await shoot(page, "create-timer");
-  await dialog.getByRole("button", { name: "保存" }).click();
-  await expect(preview).toContainText("看一眼进展");
-  await shoot(page, "create-done");
-  await view.getByRole("button", { name: "创建" }).click();
-  await expect(head(page, "汇报")).toBeVisible();
+  // 交出去的写明改了什么；它改好之后看得出动了哪里。
+  await card.getByRole("button", { name: "照我写的改" }).click();
+  await expect
+    .poll(() => sent(page))
+    .toContain(
+      "什么时候发：「每周二、周四下午各一次」改成「一周一次就够了，周三下午」",
+    );
+  await page.evaluate(() =>
+    (window as unknown as { revisePlan: () => void }).revisePlan(),
+  );
+  await expect(card.getByText("改了 1 处")).toHaveCount(2);
+  await expect(card.locator("mark")).toHaveText("每周三下午一次，");
+  await page.evaluate(() =>
+    window.supervisorFixture.reply("改好了，界线也跟着放宽到 40 个文件。"),
+  );
+  await expect(card.getByRole("button", { name: "创建" })).toBeEnabled();
+  await shoot(page, "plan-revised");
+});
+
+test("新建：没画线的整句也能改，清空就是不要；空着的能填，填了又清掉还算空着", async ({
+  page,
+}) => {
+  await page.goto(url(planUrl));
+  const card = planCard(page);
+  await shoot(page, "plan-first");
+  // 整行都能点，行尾有铅笔。
+  const line = card.getByRole("listitem").filter({ hasText: "没有改动就跳过" });
+  await line.hover();
+  await shoot(page, "plan-hover");
+  await expect(line.getByRole("button", { name: "改这一句" })).toBeVisible();
+  await line.click({ position: { x: 500, y: 18 } });
+  const whole = card.getByRole("textbox", { name: "改这一句" });
+  await expect(whole).toHaveValue("没有改动就跳过，跟你说一声。");
+  await whole.fill("");
+  await page.keyboard.press("Enter");
+  await expect(card.getByText("没有改动就跳过")).toHaveCSS(
+    "text-decoration-line",
+    "line-through",
+  );
+  await openPart(page, "发完盯着");
+  const blank = card.getByRole("button", { name: "哪里看线上数据" });
+  await blank.click();
+  await page.keyboard.type("监控平台");
+  await page.keyboard.press("Escape");
+  await expect(blank).toBeVisible();
+  await blank.click();
+  await page.keyboard.type("监控平台");
+  await card.getByText("发版", { exact: true }).click();
+  await expect(card.getByRole("button", { name: "监控平台" })).toBeVisible();
+  await expect(count(page)).toHaveText("7 处拿不准");
+  await card.getByRole("button", { name: "监控平台" }).click();
+  await page.getByRole("textbox", { name: "改这一处" }).fill("");
+  await page.keyboard.press("Enter");
+  await expect(count(page)).toHaveText("8 处拿不准");
+  // 下一处正开着，写完不用先离开，直接点。
+  await page.keyboard.type("老周");
+  await card.getByRole("button", { name: "照我写的改" }).click();
+  await expect.poll(() => sent(page)).toContain("改成「老周」");
+  await expect
+    .poll(() => sent(page))
+    .toContain("不要「没有改动就跳过，跟你说一声。」");
+});
+
+test("新建：能往一块里加几句；没写就不算加", async ({ page }) => {
+  await page.goto(url(planUrl));
+  const card = planCard(page);
+  const add = card.getByRole("button", { name: "加一句" });
+  const field = card.getByRole("textbox", { name: "改这一句" });
+  // 和上面的句子一样整行能点、整行变色。
+  const line = card.getByRole("listitem").filter({ hasText: "没有改动就跳过" });
+  await add.hover();
+  const [whole, other] = [await add.boundingBox(), await line.boundingBox()];
+  expect([whole!.x, whole!.width]).toEqual([other!.x, other!.width]);
+  await shoot(page, "plan-add-hover");
+  await add.click();
+  await expect(field).toHaveValue("");
+  await page.keyboard.press("Enter");
+  await expect(field).toHaveCount(0);
+  await expect(card.getByRole("button", { name: "创建" })).toBeVisible();
+  for (const text of ["发版当天先在群里说一声。", "撞上大促就往后挪。"]) {
+    await add.click();
+    await page.keyboard.type(text);
+    await page.keyboard.press("Enter");
+  }
+  await expect(card.getByText("你写了 2 处")).toBeVisible();
+  await shoot(page, "plan-added");
+  // 加的也能再改、清空就不要了。
+  await card.getByText("撞上大促就往后挪。").click();
+  await field.fill("");
+  await page.keyboard.press("Enter");
+  await expect(card.getByText("你写了 1 处")).toBeVisible();
+  await card.getByRole("button", { name: "照我写的改" }).click();
+  await expect
+    .poll(() => sent(page))
+    .toContain("什么时候发：加一句「发版当天先在群里说一声。」");
+});
+
+test("新建：没有要改的就直接创建，建好进它的对话，稿子里的都设好了", async ({
+  page,
+}) => {
+  await page.goto(url(planUrl));
+  await planCard(page).getByRole("button", { name: "创建" }).click();
+  await expect(head(page, "发版")).toBeVisible();
+  await expect(planCard(page)).toHaveCount(0);
   await expect(group(page).getByRole("listitem")).toHaveCount(4);
-
-  await head(page, "汇报").getByRole("button", { name: "设置" }).click();
+  await shoot(page, "plan-made");
+  await head(page, "发版").getByRole("button", { name: "设置" }).click();
+  await openTab(page, "能力");
+  await expect(
+    page.getByRole("region", { name: "工作方法" }).getByText("发之前检查"),
+  ).toBeVisible();
+  await openTab(page, "规则");
+  await expect(
+    page.getByRole("region", { name: "发版的规则" }).getByRole("listitem"),
+  ).toHaveCount(2);
   await openTab(page, "自动化");
   await expect(
     page.getByRole("region", { name: "定时任务" }).getByRole("listitem"),
-  ).toHaveCount(2);
-  await openTab(page, "权限");
-  await expect(page.getByRole("group", { name: "引用数据" })).toBeVisible();
+  ).toHaveCount(1);
+  // 谈完的不再接着谈，再点新建就是新的一段。
+  await group(page).hover();
+  await group(page).getByRole("button", { name: "新建 Bot" }).click();
+  await expect(opening(page)).toBeVisible();
 });
 
-test("新建：右侧的配置预览能拖宽拖窄，下次还是那么宽；窗口窄时收起", async ({
+test("新建：在对话里说可以、由它建好的，从这里去找新的 Bot", async ({
   page,
 }) => {
-  await page.goto(url("page=create"));
-  const view = newBot(page);
-  await draftBot(page);
-  const preview = view.getByRole("complementary", { name: "配置预览" });
-  const width = async () => Math.round((await preview.boundingBox())!.width);
-  const start = await width();
-  const box = (await preview.boundingBox())!;
-  await page.mouse.move(box.x, box.y + 200);
-  await page.mouse.down();
-  await page.mouse.move(box.x - 120, box.y + 200, { steps: 6 });
-  await page.mouse.up();
-  await expect.poll(width).toBeGreaterThan(start + 100);
-  await shoot(page, "create-wide-preview");
-  await page.setViewportSize({ width: 960, height: 800 });
-  await expect(preview).toHaveCount(0);
+  await page.goto(url(planUrl));
+  await expect(planCard(page)).toBeVisible();
+  await page.evaluate(() =>
+    (window as unknown as { makePlan: () => void }).makePlan(),
+  );
+  const go = page.getByRole("button", { name: "去和发版说" });
+  await expect(planCard(page)).toHaveCount(0);
+  await expect(go).toBeVisible();
+  // 建好的留在当时的位置，展开看得到当时怎么定的；后面接着聊，它不跟着往下走。
+  const record = page.getByRole("region", { name: "建好的「发版」" });
+  await expect(record).toContainText("已创建");
+  await page.evaluate(() =>
+    window.supervisorFixture.reply("建好了，以后发版直接找它。"),
+  );
+  await shoot(page, "plan-made-by-chat");
+  await record.getByRole("button", { expanded: false }).click();
+  await expect(record).toContainText("没有改动就跳过，跟你说一声。");
+  await expect(record).not.toContainText("{");
+  await shoot(page, "plan-record-open");
+  await go.click();
+  await expect(head(page, "发版")).toBeVisible();
 });
 
-test("新建：添加按钮在输入框外面，写了字点它就加上", async ({ page }) => {
-  await page.goto(url("page=create"));
-  const view = newBot(page);
-  await draftBot(page);
-  const scope = view.getByRole("region", { name: "工作范围" });
-  const input = scope.getByRole("combobox", { name: "添加一类工作" });
-  await input.fill("季度总结");
-  const add = scope.getByRole("button", { name: "添加", exact: true }).first();
-  const field = (await input.locator("xpath=..").boundingBox())!;
-  expect((await add.boundingBox())!.x).toBeGreaterThanOrEqual(
-    field.x + field.width,
-  );
-  await shoot(page, "create-add");
+test("新建：关掉回到 Bot 列表，再打开接着谈；也能放下这个另建一个", async ({
+  page,
+}) => {
+  await page.goto(url(planUrl));
+  await titleBar(page).getByRole("button", { name: "关闭" }).click();
+  const add = page
+    .getByRole("main")
+    .getByRole("button", { name: "新建 Bot" })
+    .first();
   await add.click();
-  await expect(scope.getByRole("group", { name: "季度总结" })).toBeVisible();
-});
-
-test("新建：自己描述一类工作也行；正在看最近做什么时不用等它", async ({
-  page,
-}) => {
-  await page.goto(url("page=create&reading"));
-  const view = newBot(page);
-  await expect(view.getByRole("status")).toContainText("最近 30 天");
-  await shoot(page, "create-reading");
-  await view
-    .getByRole("textbox", { name: "描述一类工作" })
-    .fill("发布前检查配置");
-  await page.keyboard.press("Enter");
-  await expect(view.getByRole("textbox", { name: "名称" })).toHaveValue("周报");
-  await expect(view.getByRole("button", { name: "重新开始" })).toHaveCount(0);
-});
-
-test("新建：起草时看得到写到哪一步、过了多久；能取消，也能不等了自己填", async ({
-  page,
-}) => {
-  await page.goto(url("page=create&drafting"));
-  const view = newBot(page);
-  const said = view.getByRole("textbox", { name: "描述一类工作" });
-  await said.fill("发布前检查配置");
-  await page.keyboard.press("Enter");
-  const drafting = view.getByRole("region", { name: "正在起草" });
-  await expect(drafting.getByRole("status")).toHaveText("正在生成能力");
-  await expect(drafting).toContainText("负责 发布前检查、配置核对");
-  await expect(drafting).toContainText("2 秒");
-  await shoot(page, "create-drafting");
-  await drafting.getByRole("button", { name: "取消" }).click();
-  await expect(drafting).toHaveCount(0);
-  await expect(said).toHaveValue("发布前检查配置");
-  await said.press("Enter");
-  await drafting.getByRole("button", { name: "自己填写" }).click();
-  await expect(view.getByRole("textbox", { name: "职责" })).toHaveValue(
-    "发布前检查配置",
-  );
-
-  // 没起草出来时说清楚，不当成起草好了。
-  await page.goto(url("page=create&nodraft"));
-  await said.fill("发布前检查配置");
-  await said.press("Enter");
-  await expect(view.getByText("这次没有生成成功")).toBeVisible();
-  await expect(view.getByRole("button", { name: "重新生成" })).toBeVisible();
-});
-
-test("新建：直接创建先说清跳过了哪几步、会按什么来；都看过的不再问", async ({
-  page,
-}) => {
-  await page.goto(url("page=create"));
-  const view = newBot(page);
-  await draftBot(page);
-  await view.getByRole("button", { name: "直接创建" }).click();
-  const dialog = page.getByRole("dialog", { name: "确认创建" });
-  await expect(dialog).toContainText("还有 4 步没有查看");
-  await expect(dialog).toContainText("每周五 16:00 撰写本周周报");
-  await shoot(page, "create-skipped");
-  // 没建，去看跳过的第一步。
-  await dialog.getByRole("button", { name: "查看能力" }).click();
-  await expect(dialog).toHaveCount(0);
-  await expect(view.getByText("完成这类工作需要哪些能力？")).toBeVisible();
-  await view.getByRole("button", { name: "直接创建" }).click();
-  await expect(dialog).toContainText("还有 3 步没有查看");
-  await dialog.getByRole("button", { name: "按推荐创建" }).click();
-  await expect(head(page, "周报")).toBeVisible();
+  await expect(planCard(page)).toBeVisible();
+  await titleBar(page).getByRole("button", { name: "另建一个" }).click();
+  await expect(opening(page)).toBeVisible();
+  await expect(planCard(page)).toHaveCount(0);
 });
 
 test("删除 Bot：侧栏、页头、设置的列表里都能删，先说清会怎样", async ({
@@ -524,6 +652,22 @@ test("设置·能力：Bot 只列可以开关的，停用后说明由 Agent 遵�
   await shoot(page, "position");
 });
 
+test("Supervisor 没单独选过 Agent 时跟着应用，也能改成一直用某一个", async ({
+  page,
+}) => {
+  await page.goto(url("page=settings&bot=main"));
+  await openTab(page, "定位");
+  const agent = page
+    .getByRole("region", { name: "运行环境" })
+    .getByRole("combobox", { name: "Agent" });
+  await expect(agent).toContainText("与应用相同");
+  await agent.click();
+  await expect(page.getByRole("option").first()).toContainText("与应用相同");
+  await shoot(page, "agent-followed");
+  await page.getByRole("option").nth(1).click();
+  await expect(agent).not.toContainText("与应用相同");
+});
+
 test("设置·能力：Supervisor 的六步点开能改，能选的就在那一行选", async ({
   page,
 }) => {
@@ -559,7 +703,7 @@ test("设置·能力：Supervisor 的六步点开能改，能选的就在那一�
 
   // 其他工作：随应用带的只能停用，不能删；自己写的能删。
   const others = page.getByRole("region", { name: "其他工作" });
-  await expect(others.getByRole("switch")).toHaveCount(5);
+  await expect(others.getByRole("switch")).toHaveCount(6);
   await others.getByRole("listitem").nth(2).hover();
   await expect(others.getByRole("button", { name: "删除" })).toHaveCount(0);
   await others.getByRole("button", { name: "添加工作" }).click();
@@ -629,11 +773,11 @@ test("Supervisor 自己给 Bot 补的：在说这事的对话里写着改了什�
   await shoot(page, "bot-improved");
 });
 
-test("还靠不住的看得出来：实习、待改进有标记，「工作」页写清差在哪；请用户补的点一下就能说", async ({
+test("还靠不住的看得出来：实习、待改进有标记，「表现」页写清差在哪；请用户补的点一下就能说", async ({
   page,
 }) => {
   await page.goto(url("page=settings&bot=bot-dev"));
-  await head(page, "开发").getByRole("button", { name: "工作" }).click();
+  await head(page, "开发").getByRole("button", { name: "表现" }).click();
   const team = sidebar(page).getByRole("listitem");
   await expect(team.filter({ hasText: "开发" }).first()).toContainText(
     "待改进",
@@ -650,6 +794,48 @@ test("还靠不住的看得出来：实习、待改进有标记，「工作」�
     .poll(() => page.evaluate(() => window.supervisorFixture.filled))
     .toEqual(["线上的日志放在哪："]);
   await expect(page.getByLabel("消息输入框")).toBeVisible();
+});
+
+test("实习：刚开始说清要他带；交来的请他看，没有要改的几次之后问放不放手；改进记录看得到", async ({
+  page,
+}) => {
+  await page.goto(url(""));
+  await row(page, "测试").click();
+  const mark = row(page, "测试").getByText("实习");
+  await expect(page.getByText("头几次请多看看")).toBeVisible();
+  await shoot(page, "trial-intro");
+
+  await page.goto(url("trial"));
+  await row(page, "测试").click();
+  const care = page.getByRole("group", { name: "实习" });
+  await expect(care).toContainText("这份请仔细看看");
+  await expect(
+    page.getByText("“逐项写明结果”改成“先写没通过的，通过的合成一句”"),
+  ).toBeVisible();
+  expect(await fits(page)).toEqual({ page: 0, wide: [] });
+  await shoot(page, "trial-look");
+  await care.getByRole("button", { name: "有地方要改" }).click();
+  await expect(care).toBeHidden();
+  await expect
+    .poll(() => page.evaluate(() => window.supervisorFixture.filled))
+    .toEqual(["要改的地方："]);
+
+  await head(page, "测试").getByRole("button", { name: "表现" }).click();
+  const changes = page.getByRole("region", { name: "改进记录" });
+  await expect(changes).toContainText("你说：“先说没过的，过了的一句带过”");
+  await shoot(page, "trial-works");
+  await page.getByRole("button", { name: "结束实习" }).click();
+  await expect(mark).toHaveCount(0);
+
+  // 前两次都没有要改的：这次再说没问题，就问放不放手；不点头就还是实习。
+  await page.goto(url("trial=2"));
+  await row(page, "测试").click();
+  await care.getByRole("button", { name: "没问题" }).click();
+  await expect(care).toContainText("以后放手让它做吗");
+  await shoot(page, "trial-let-go");
+  await care.getByRole("button", { name: "再带一带" }).click();
+  await expect(care).toBeHidden();
+  await expect(mark).toHaveCount(1);
 });
 
 test("设置·Bot：列出每个负责什么、接不接分派；点开就是它的设置", async ({

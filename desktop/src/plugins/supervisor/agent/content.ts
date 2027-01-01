@@ -4,6 +4,7 @@
  */
 import bot from "./content/bot.md?raw";
 import botOwn from "./content/bot-own.md?raw";
+import botTrial from "./content/bot-trial.md?raw";
 import botWorks from "./content/bot-works.md?raw";
 import handsOn from "./content/hands-on.md?raw";
 import persona from "./content/persona.md?raw";
@@ -16,6 +17,8 @@ export const fixedContent = {
   handsOn: parseContent("hands-on", handsOn).text,
   /** Bot 是谁、看重什么、边界在哪。 */
   bot: parseContent("bot", bot).text,
+  /** 实习的 Bot 怎么让用户带得省力。 */
+  botTrial: parseContent("bot-trial", botTrial).text,
   /** 能开会话的 Bot 怎么用会话。 */
   botWorks: parseContent("bot-works", botWorks).text,
   /** 不开会话的 Bot 怎么自己做完。 */

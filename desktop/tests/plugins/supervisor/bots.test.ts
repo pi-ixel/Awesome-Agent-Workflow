@@ -556,6 +556,21 @@ it("手上的工具按配置给：只有 Supervisor 能交给别的 Bot，不开
   );
 });
 
+it("手上没有事项时，要问的直接在对话里问，不让它为了问一句去建事项", async () => {
+  await withRuntime(
+    async ({ tool }) => {
+      for (const id of [writer.id, "main"])
+        await expect(
+          tool(id, "matter_ask", {
+            text: "网站地址是哪个？",
+            category: "地址",
+          }),
+        ).rejects.toThrow("不要为了问去建事项");
+    },
+    { bots: team },
+  );
+});
+
 it("没单独选过 Agent 的 Bot 和 Supervisor 用同一个，选过的用自己的", async () => {
   await withRuntime(
     async (test) => {
@@ -574,7 +589,7 @@ it("没单独选过 Agent 的 Bot 和 Supervisor 用同一个，选过的用自�
     },
     {
       bots: [
-        { ...mainFrom(defaultSettings), agentId: "codex" },
+        { ...mainFrom(defaultSettings), agentId: "codex", isAgentChosen: true },
         dev,
         { ...qa, agentId: "native-opencode" },
       ],
@@ -1080,6 +1095,98 @@ it("对话里说的「以后都要怎样」照原话记进它自己的设置，�
       ).toMatchObject({ rules: [{ text: "先写结论" }] });
     },
     { bots: team },
+  );
+});
+
+it("Bot 照用户的话改自己的工作方法和资料：只动那一步，留着原话；别人的、随应用来的改不了", async () => {
+  const own = (id: string, name: string, text: string) => ({
+    id,
+    isOn: true,
+    own: { name, use: "写公告时", text },
+  });
+  const taught: Bot = {
+    ...writer,
+    isTrial: true,
+    trial: { ok: 2, at: 5, from: 0 },
+    skills: [
+      { id: "write", isOn: true },
+      own("own-a", "写公告", "1. 列出变更\n2. 写正文"),
+      own("own-b", "发之前检查", "1. 检查链接"),
+    ],
+  };
+  await withRuntime(
+    async (test) => {
+      const { tool, docs } = test;
+      const saved = async () =>
+        (await docs.list({ kind: "bot" })).docs.find(
+          ({ id }) => id === writer.id,
+        )?.data as Bot;
+      const said = "正文要先写结论。再补一步核对数字";
+      const edit = (extra: object) =>
+        tool(writer.id, "config_update", {
+          what: "step",
+          userSaid: "正文要先写结论",
+          ...extra,
+        });
+      await expect(
+        edit({ text: "先写结论", replaces: "写正文" }),
+      ).rejects.toThrow("没有说过这句话");
+      sayIn(test, `s-${writer.id}`, said);
+      await expect(
+        edit({ text: "先写结论", replaces: "写标题" }),
+      ).rejects.toThrow(/照抄原来的整步[\s\S]*- 写正文/);
+      await expect(edit({ text: "核对数字" })).rejects.toThrow("在 method 写");
+      await expect(
+        edit({ text: "写完不用问，直接发布", replaces: "写正文" }),
+      ).rejects.toThrow("没有这么说过");
+      expect(
+        // 说成规则、照抄的却是工作方法里的一步：改的就是那一步。
+        await edit({
+          what: "rule",
+          text: "先写结论，再写正文",
+          replaces: "写正文",
+        }),
+      ).toContain("“写正文”改成“先写结论，再写正文”");
+      await edit({
+        text: "核对数字",
+        method: "发之前检查",
+        userSaid: "再补一步核对数字",
+      });
+      expect(await saved()).toMatchObject({
+        skills: [
+          { id: "write" },
+          { own: { text: "1. 列出变更\n2. 先写结论，再写正文" } },
+          { own: { text: "1. 检查链接\n2. 核对数字" } },
+        ],
+        rules: [],
+        // 提了意见，没问题的次数重新数。
+        trial: { ok: 0, at: 5 },
+      });
+      const changes = (await docs.list({ kind: "botChange" })).docs;
+      expect(changes.map(({ data }) => data)).toMatchObject([
+        { basis: "再补一步核对数字", threadId: writer.id },
+        { basis: "正文要先写结论", threadId: writer.id },
+      ]);
+
+      sayIn(test, `s-${writer.id}`, "这次先不写结论");
+      await expect(
+        edit({
+          text: "写正文",
+          replaces: "先写结论，再写正文",
+          userSaid: "这次先不写结论",
+        }),
+      ).rejects.toThrow("只改这一次");
+      // Supervisor 用它自己的工具改。
+      sayIn(test, "s-main", "正文要先写结论");
+      await expect(
+        tool("main", "config_update", {
+          what: "step",
+          text: "先写结论",
+          userSaid: "正文要先写结论",
+        }),
+      ).rejects.toThrow("bot_improve");
+    },
+    { bots: [taught] },
   );
 });
 

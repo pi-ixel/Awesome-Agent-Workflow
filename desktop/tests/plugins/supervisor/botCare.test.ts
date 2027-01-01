@@ -3,8 +3,10 @@ import { expect, it, test } from "vitest";
 import type { Bot } from "../../../src/plugins/supervisor/bots/model.ts";
 import { assemble } from "../../../src/plugins/supervisor/bots/prompt.ts";
 import {
+  canLetGo,
   createStanding,
-  deliveriesOf,
+  isResult,
+  trialHint,
 } from "../../../src/plugins/supervisor/bots/standing.ts";
 import { mainFrom } from "../../../src/plugins/supervisor/bots/store.ts";
 import type {
@@ -36,7 +38,7 @@ const qa: Bot = {
 
 // ---- 靠不靠得住 ----
 
-/** 它做完的一件：Supervisor 收下了，可能打回过、另外看过。 */
+/** 它做完的一件：Supervisor 收下了，可能打回过、用户亲自验收过。 */
 const delivered = (
   n: number,
   { why = "", isSeen = false } = {},
@@ -66,15 +68,14 @@ const delivered = (
     endedAt: n,
     ...(why ? { rework: { count: 1, why, at: n } } : {}),
   };
-  const seen = { id: "w2", isCritique: true };
   return [
     {
       ...base,
       id: `p${n}`,
       title: `上线${n}`,
       // Supervisor 自己结束的，用户没看过。
-      endRecordId: "r1",
-      works: [work, ...(isSeen ? [seen] : [])] as unknown as readonly Work[],
+      ...(isSeen ? {} : { endRecordId: "r1" }),
+      works: [work] as unknown as readonly Work[],
     },
     {
       ...base,
@@ -108,25 +109,52 @@ const watch = (bot: Bot) => {
   };
 };
 
-test("实习：连续三件一次通过、有一件别人看过才转正；中间打回过就重新数", async () => {
+test("实习：用户连着三次看过都没有要改的才问他放不放手，他点头才结束；有要改的重新数", async () => {
   const care = watch(qa);
-  expect(deliveriesOf(qa.id, delivered(2, { why: "漏了退款" }))).toMatchObject([
-    { isGood: false, why: "漏了退款" },
-  ]);
-  care.has(
-    delivered(1),
-    delivered(2, { why: "漏了退款" }),
-    delivered(3),
-    delivered(4, { isSeen: true }),
-  );
+  const isReady = (...all: readonly (readonly Matter[])[]) =>
+    canLetGo(care.bot(), all.flat());
+  // 一次通过、可用户没看过的不算。
+  care.has(delivered(1), delivered(2), delivered(3), delivered(4));
   expect(await care.standing.settle(qa.id)).toBe("");
-  // 三件都通过，可没有别人看过。
-  care.has(delivered(3), delivered(4), delivered(5));
-  expect(await care.standing.settle(qa.id)).toBe("");
+  expect(trialHint(qa, [])).toContain("不合适就直接告诉它");
+
+  // 对话里点的和事项里验收的一起数。
+  await care.standing.looked(qa.id, true);
+  await care.standing.looked(qa.id, true);
+  expect(isReady()).toBe(false);
+  const accepted = delivered(11, { isSeen: true });
+  expect(isReady(accepted)).toBe(true);
+  expect(trialHint(care.bot(), accepted)).toContain("可以放手");
+  care.has(accepted);
+  expect(await care.standing.settle(qa.id)).toContain("要不要放手");
   expect(care.bot().isTrial).toBe(true);
-  care.has(delivered(3), delivered(4), delivered(5, { isSeen: true }));
-  expect(await care.standing.settle(qa.id)).toContain("已经转正");
+
+  // 之后又返工过，前面的不再算。
+  expect(
+    isReady(
+      delivered(12, { why: "漏了退款" }),
+      delivered(13, { isSeen: true }),
+    ),
+  ).toBe(false);
+  await care.standing.looked(qa.id, true);
+  expect(isReady()).toBe(true);
+  // 照他的意见改了做法：重新数，改好的这一稿还要请他看。
+  const seenAt = care.bot().trial!.at;
+  await care.standing.taught(qa.id);
+  expect(isReady(delivered(9, { isSeen: true }))).toBe(false);
+  expect(care.bot().trial).toMatchObject({ ok: 0, at: seenAt });
+
+  await care.standing.letGo(qa.id);
   expect(care.bot().isTrial).toBe(false);
+});
+
+test("像是交来的结果才请用户仔细看：应一声、反过来问他的不算", () => {
+  const long = "退款没过：整单退款后，满减的优惠没有退回，少退了 5 元。".repeat(
+    4,
+  );
+  expect(isResult(long)).toBe(true);
+  expect(isResult("好，记下了。")).toBe(false);
+  expect(isResult(`${long}要按哪种算？`)).toBe(false);
 });
 
 test("待改进：同一份打回第二次才标，接连做对两件自动去掉；已经转正的不会变回实习", async () => {
@@ -244,23 +272,38 @@ it("新建、停用、加工具、删除都要用户说过；建好先标实习�
     async (test) => {
       const { tool, fake } = test;
       const say = (text: string) => fake.add("s-main", said(text));
-      const draft = {
+      const plan = {
         name: "文案",
         duty: "写对外的公告",
         takes: ["上线公告"],
         basics: ["write", "revise"],
         tools: ["sessions", "files"],
-        userSaid: "建一个写公告的 Bot",
+        parts: [
+          { name: "写公告", lines: ["{一段以内|没找到以前的公告}写完"] },
+          { name: "一直要守的", isRule: true, lines: ["不写没发布的功能"] },
+        ],
       };
-      await expect(tool("main", "bot_create", draft)).rejects.toThrow(
-        "用户说过",
-      );
+      const create = (userSaid: string) =>
+        tool("main", "bot_create", { userSaid });
       say("建一个写公告的 Bot");
-      await tool("main", "bot_create", draft);
-      expect(await saved(test, "文案")).toMatchObject({
+      await expect(create("建一个写公告的 Bot")).rejects.toThrow("还没有稿子");
+      await tool("main", "bot_draft", plan);
+      // 开口要建不算同意，要看过稿子之后再说。
+      await expect(create("建一个写公告的 Bot")).rejects.toThrow(
+        "看过这版稿子",
+      );
+      say("可以，就这样");
+      await create("可以，就这样");
+      const made = await saved(test, "文案");
+      expect(made).toMatchObject({
         isTrial: true,
         isOpen: true,
-        skills: [{ id: "write" }, { id: "revise" }],
+        skills: [
+          { id: "write" },
+          { id: "revise" },
+          { own: { name: "写公告", text: "1. 一段以内写完" } },
+        ],
+        rules: [{ text: "不写没发布的功能" }],
       });
       const manage = (action: string, userSaid: string, extra = {}) =>
         tool("main", "bot_manage", { who: "文案", action, userSaid, ...extra });

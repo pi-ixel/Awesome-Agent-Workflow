@@ -107,6 +107,16 @@ export interface BotWish {
   readonly at: number;
 }
 
+/** 实习期里，用户在对话里看它交来的结果看得怎样。 */
+export interface BotTrial {
+  /** 连着几次看过说没问题；提了意见就重新数。 */
+  readonly ok: number;
+  /** 最近一次看是什么时候。 */
+  readonly at: number;
+  /** 从什么时候数起；他说再带一带，就从那时重新数。 */
+  readonly from: number;
+}
+
 /** startMode 和 reviewMode 只看 Supervisor 的，用户直接交代给 Bot 的也照它的来。 */
 export interface Bot extends Pace {
   readonly id: string;
@@ -127,8 +137,10 @@ export interface Bot extends Pace {
   readonly tools: readonly BotTool[];
   /** 动手前要看的文件和目录。 */
   readonly sources: readonly string[];
-  /** 用哪个 Agent；空着时跟着应用选中的，第一次用时定下来。 */
+  /** 用哪个 Agent；空着时 Supervisor 跟着应用选中的，Bot 跟着 Supervisor。 */
   readonly agentId: string;
+  /** agentId 是用户选的。以前 Supervisor 第一次用时会自己记下一个，那种没有这个标记，不算数。 */
+  readonly isAgentChosen?: boolean;
 
   readonly rules: readonly BotRule[];
 
@@ -137,9 +149,10 @@ export interface Bot extends Pace {
   readonly isAuto: boolean;
   readonly dailyLimit: number;
 
-  // ---- 靠不靠得住：由程序按真实的活来定，见 standing.ts ----
-  /** 实习：刚建，还没有连续几件真实的活通过复查。 */
+  // ---- 带得怎样，见 standing.ts ----
+  /** 实习：刚建，还要用户多看、多提意见；放不放手由他定。 */
   readonly isTrial?: boolean;
+  readonly trial?: BotTrial | undefined;
   readonly weak?: readonly BotWeakness[];
   readonly wish?: BotWish | undefined;
 
@@ -235,6 +248,16 @@ function parseWish(value: unknown): BotWish | undefined {
     : undefined;
 }
 
+function parseTrial(value: unknown): BotTrial | undefined {
+  if (!isRecord(value)) return undefined;
+  const number = (item: unknown) => (typeof item === "number" ? item : 0);
+  return {
+    ok: number(value.ok),
+    at: number(value.at),
+    from: number(value.from),
+  };
+}
+
 function parseLook(value: unknown): BotLook {
   const look = isRecord(value) ? value : {};
   return {
@@ -285,6 +308,7 @@ export function parseBot(value: unknown): Bot | null {
     tools: toolIds.filter((tool) => texts(value.tools).includes(tool)),
     sources: texts(value.sources),
     agentId: text(value.agentId),
+    isAgentChosen: value.isAgentChosen === true,
     rules: parseRules(value.rules),
     isAuto: flag(value.isAuto, true),
     dailyLimit:
@@ -293,6 +317,7 @@ export function parseBot(value: unknown): Bot | null {
         : 60,
     ...parsePace(value),
     isTrial: value.isTrial === true,
+    trial: parseTrial(value.trial),
     weak: parseWeak(value.weak),
     wish: parseWish(value.wish),
     createdAt: at,

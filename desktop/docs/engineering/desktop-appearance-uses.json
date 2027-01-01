@@ -317,13 +317,8 @@
   "plugins/supervisor/ui/ThreadView.tsx": [
     "TitleInput · <input>"
   ],
-  "plugins/supervisor/ui/create/TimerDialog.tsx": [
-    "TimerDialog · <input>",
-    "TimerDialog · <input>",
-    "TimerDialog · <textarea>"
-  ],
-  "plugins/supervisor/ui/create/steps.tsx": [
-    "Describe · <input>"
+  "plugins/supervisor/ui/create/PlanCard.tsx": [
+    "Field · <textarea>"
   ],
   "plugins/supervisor/ui/inbox/cards.tsx": [
     "ReplyLine · <input>"
@@ -733,6 +728,9 @@
   ],
   "shared/ui/TextLink.tsx": [
     "TextLink · <button>"
+  ],
+  "shared/ui/TextSpot.tsx": [
+    "TextSpot · <button>"
   ],
   "shared/ui/UiIcon.tsx": [
     "UiIcon · <svg>"

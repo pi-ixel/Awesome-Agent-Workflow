@@ -27,6 +27,7 @@ import {
   type WaitingOption,
 } from "../../matters/model.ts";
 import { SessionAction, useStopped } from "../Asks.tsx";
+import { TrialNote } from "../bots/TrialCare.tsx";
 import { BotFace } from "../fox/BotFace.tsx";
 import {
   iconClass,
@@ -553,6 +554,7 @@ function Brief({
       {waiting?.checked && <CheckedBlock text={waiting.checked} />}
       {checks}
       {attention}
+      <TrialNote bot={bot} />
     </>
   );
 }
@@ -686,6 +688,7 @@ export function ReportCard({
       <p className="line-clamp-3 [overflow-wrap:anywhere]">
         <MarkdownLine text={preview} />
       </p>
+      {isDone && <TrialNote bot={bot} />}
     </InboxCard>
   );
 }

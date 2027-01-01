@@ -1484,6 +1484,7 @@
       "内容与专用绘制": [
         "HandoffTurn",
         "SessionItemView",
+        "SessionView/insertsAfter",
         "renderPlainItem",
         "renderSessionItem"
       ],
@@ -1889,7 +1890,7 @@
         "SessionRowTitle",
         "SessionSelection",
         "SessionsView",
-        "TreeSection"
+        "CollapsibleSection"
       ],
       "编辑输入": [
         "SessionRenameInput"
@@ -2441,7 +2442,8 @@
       "内容与专用绘制": [
         "Goal",
         "Criteria",
-        "OwnChoices"
+        "OwnChoices",
+        "MatterFrom"
       ],
       "导航与列表": [
         "LeftRow",
@@ -2508,7 +2510,7 @@
         "Self",
         "InboxEntry",
         "Matters",
-        "Group",
+        "GroupNode",
         "Rows",
         "MoreRow",
         "MatterRow",
@@ -2517,6 +2519,12 @@
       ],
       "提示与确认": [
         "MatterCard"
+      ],
+      "命令按钮": [
+        "GroupingButton"
+      ],
+      "状态与统计": [
+        "WaitingDot"
       ]
     },
     "targets": []
@@ -2535,6 +2543,7 @@
       "布局与操纵": [
         "ThreadView",
         "Spacer",
+        "CreateHeader",
         "MatterHeader",
         "MatterTail",
         "MainEmpty"
@@ -2565,7 +2574,9 @@
         "MatterOrigin",
         "SegmentLine",
         "Transcript",
-        "Turns"
+        "Turn",
+        "Turns",
+        "Turns/insertsAfter"
       ]
     },
     "targets": []
@@ -4113,6 +4124,14 @@
     },
     "targets": []
   },
+  "shared/ui/TextSpot.tsx": {
+    "definitions": {
+      "命令按钮": [
+        "TextSpot"
+      ]
+    },
+    "targets": []
+  },
   "shared/ui/ToolProjectSelector.tsx": {
     "definitions": {
       "选择控件": [
@@ -4126,6 +4145,17 @@
       "导航与列表": [
         "CollapsibleTreePane",
         "TreeBranch"
+      ]
+    },
+    "targets": []
+  },
+  "shared/ui/TreeSection.tsx": {
+    "definitions": {
+      "导航与列表": [
+        "TreeSection"
+      ],
+      "图标与内容标识": [
+        "TreeNodeGlyph"
       ]
     },
     "targets": []
@@ -4372,6 +4402,7 @@
         "SlidersHorizontalIcon",
         "SparkleIcon",
         "SparklesIcon",
+        "SproutIcon",
         "SquareIcon",
         "SquarePenIcon",
         "SquareTerminalIcon",
@@ -4521,14 +4552,6 @@
     },
     "targets": []
   },
-  "plugins/supervisor/ui/SidePanel.tsx": {
-    "definitions": {
-      "布局与操纵": [
-        "SidePanel"
-      ]
-    },
-    "targets": []
-  },
   "plugins/supervisor/ui/bots/BotHeader.tsx": {
     "definitions": {
       "布局与操纵": [
@@ -4559,28 +4582,20 @@
   "plugins/supervisor/ui/bots/BotStanding.tsx": {
     "definitions": {
       "状态与统计": [
-        "BotBadge"
+        "BotMark"
       ],
       "内容与专用绘制": [
+        "BotChanges",
         "BotGaps",
         "BotRecord"
       ]
     },
     "targets": []
   },
-  "plugins/supervisor/ui/bots/BotWorks.tsx": {
+  "plugins/supervisor/ui/bots/BotPerformance.tsx": {
     "definitions": {
       "布局与操纵": [
-        "BotWorks",
-        "Group"
-      ],
-      "导航与列表": [
-        "ItemRow",
-        "MatterItem",
-        "RunItem"
-      ],
-      "内容与专用绘制": [
-        "MatterFrom"
+        "BotPerformance"
       ]
     },
     "targets": []
@@ -4602,57 +4617,39 @@
       "rules → shared/ui/icons.tsx#TaskListIcon"
     ]
   },
-  "plugins/supervisor/ui/create/CreateView.tsx": {
+  "plugins/supervisor/ui/bots/TrialCare.tsx": {
     "definitions": {
       "布局与操纵": [
-        "CreateView"
+        "Line"
       ],
+      "提示与确认": [
+        "TrialCare",
+        "TrialNote"
+      ]
+    },
+    "targets": []
+  },
+  "plugins/supervisor/ui/create/Opening.tsx": {
+    "definitions": {
       "内容与专用绘制": [
-        "Preview"
+        "CreateOpening"
+      ]
+    },
+    "targets": []
+  },
+  "plugins/supervisor/ui/create/PlanCard.tsx": {
+    "definitions": {
+      "内容与专用绘制": [
+        "Card",
+        "PlanCard",
+        "Sentence"
       ],
       "导航与列表": [
-        "Steps"
-      ],
-      "提示与确认": [
-        "SkippedDialog"
-      ]
-    },
-    "targets": []
-  },
-  "plugins/supervisor/ui/create/Drafting.tsx": {
-    "definitions": {
-      "状态与统计": [
-        "Drafting"
-      ]
-    },
-    "targets": []
-  },
-  "plugins/supervisor/ui/create/TimerDialog.tsx": {
-    "definitions": {
-      "提示与确认": [
-        "TimerDialog"
-      ]
-    },
-    "targets": []
-  },
-  "plugins/supervisor/ui/create/steps.tsx": {
-    "definitions": {
-      "布局与操纵": [
-        "AbilityStep",
-        "AskStep",
-        "AutoStep",
-        "PositionDetail",
-        "PositionStep",
-        "RuleStep"
+        "Row",
+        "Section"
       ],
       "编辑输入": [
-        "Describe"
-      ],
-      "导航与列表": [
-        "Recent"
-      ],
-      "内容与专用绘制": [
-        "Scope"
+        "Field"
       ]
     },
     "targets": []
@@ -4912,6 +4909,14 @@
       ],
       "内容与专用绘制": [
         "NameAndAbout"
+      ]
+    },
+    "targets": []
+  },
+  "plugins/supervisor/ui/create/PlanRecord.tsx": {
+    "definitions": {
+      "内容与专用绘制": [
+        "PlanRecord"
       ]
     },
     "targets": []

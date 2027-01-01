@@ -448,7 +448,7 @@ it("工作流比 Supervisor 后装也能用；看着 Supervisor 时工作流不�
   );
 });
 
-it("Supervisor 自己的目录不当成项目；第一次用时定下用哪个 Agent", async () => {
+it("Supervisor 自己的目录不当成项目；用过之后也不替用户定下 Agent", async () => {
   let exclude!: Mock;
   await withRuntime(
     async ({ ctx, fake, docs }) => {
@@ -463,9 +463,7 @@ it("Supervisor 自己的目录不当成项目；第一次用时定下用哪个 A
           fake.emit("s-1", { type: "started" });
           await settle();
         });
-        expect(await read()).toMatchObject([
-          { id: "main", agentId: fake.opened[0]!.agentId },
-        ]);
+        expect(await read()).toEqual([]);
       } finally {
         view.unmount();
       }

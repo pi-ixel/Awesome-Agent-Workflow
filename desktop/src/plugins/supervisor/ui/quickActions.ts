@@ -149,3 +149,37 @@ export function serializeQuickActions(
 ): string {
   return JSON.stringify({ version: 1, actions });
 }
+
+/** 以前几版自带指令的开头，旧会话里还有。 */
+const retiredHeads = [
+  "请基于当前范围（或我已指定的任务）",
+  "请按项目汇总本周已完成与未完成的任务",
+  "帮我汇总一下本周已完成和未完成的任务",
+];
+const stockHeads = [
+  ...DEFAULT_QUICK_ACTIONS.map(({ prompt }) => prompt.slice(0, 20)),
+  ...retiredHeads,
+];
+/**
+ * 用户点快捷指令发的：模板是应用写的，不算他的要求。
+ * 原样发的只说点了哪一条，他接着写的留下；改过模板的分不清，全文留着。
+ */
+export function stockWords(
+  said: string,
+): { readonly who: string; readonly text: string } | undefined {
+  const words = said.trim();
+  const whole = DEFAULT_QUICK_ACTIONS.find(({ prompt }) =>
+    words.startsWith(prompt),
+  );
+  if (whole)
+    return {
+      who: `用户点了应用自带的快捷指令「${whole.label}」，这一轮回复的格式是应用定的，他没有提过`,
+      text: words.slice(whole.prompt.length).trim(),
+    };
+  return stockHeads.some((head) => words.startsWith(head))
+    ? {
+        who: "用户点的快捷指令，以应用自带的模板开头，不都是他自己的要求",
+        text: said,
+      }
+    : undefined;
+}

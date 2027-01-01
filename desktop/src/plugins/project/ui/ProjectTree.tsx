@@ -12,6 +12,7 @@ import {
 import { ConfirmIconAction } from "../../../shared/ui/ConfirmIconAction.tsx";
 import { NavigationRow } from "../../../shared/ui/NavigationRow.tsx";
 import { TreeBranch, treeChevronClass } from "../../../shared/ui/TreeMotion.tsx";
+import { TreeNodeGlyph, TreeSection, treeChildrenClass } from "../../../shared/ui/TreeSection.tsx";
 import { useSessionValue } from "./bindings/conversationView.ts";
 import { useProjectName, useWorkspaceCommands, useWorkspaceValue } from "./bindings/workspaceView.ts";
 import { useProject, useProjectNavigation, useProjectPageValue, useProjectSidebarValue, useProjectExtension } from "./bindings/projectView.tsx";
@@ -490,16 +491,13 @@ const ProjectNodeRow = memo(function ProjectNodeRow({
         data-hint-focus-only=""
         className="min-h-9 items-center gap-2.5 pl-2.5 pr-1"
       >
-        <span aria-hidden="true" className="group/glyph relative flex ui-icon-16 shrink-0 items-center justify-center">
-          <span className="group-hover/glyph:invisible">
-            <ProjectGlyph
-              remote={isRemoteProjectPath(path)}
-              multiple={(config?.relatedPaths.length ?? 0) > 0}
-              expanded={isExpanded}
-            />
-          </span>
-          <ChevronRightIcon className={`invisible absolute ui-icon-14 text-ink-subtle group-hover/glyph:visible ${treeChevronClass} ${isExpanded ? "rotate-90" : ""}`} />
-        </span>
+        <TreeNodeGlyph isExpanded={isExpanded}>
+          <ProjectGlyph
+            remote={isRemoteProjectPath(path)}
+            multiple={(config?.relatedPaths.length ?? 0) > 0}
+            expanded={isExpanded}
+          />
+        </TreeNodeGlyph>
         <span className="min-w-0 flex-1 truncate text-ui-base font-medium text-ink">
           {name}
         </span>
@@ -1437,7 +1435,7 @@ const ProjectChildren = memo(function ProjectChildren({
   );
 
   return (
-    <ul className="project-session-list flex flex-col gap-0.5">
+    <ul className={treeChildrenClass}>
       {feedback ? <li>{feedback}</li> : null}
       {visible.map((item) =>
         item.kind === "group" ? (
@@ -1539,8 +1537,8 @@ function SectionAddButton({
   );
 }
 
-/** 分组的折叠箭头常显，次要操作在悬停或键盘聚焦时显示。 */
-function TreeSection({
+/** 记着自己收没收起的分组。 */
+function CollapsibleSection({
   title,
   revealOnAdd,
   action,
@@ -1558,27 +1556,17 @@ function TreeSection({
     setCollapsedAt(null);
   }
   return (
-    <section aria-label={title === "置顶" ? "置顶分组" : title} className="group/section min-w-0">
-      <div className="mb-1 flex min-h-7 min-w-0 items-center">
-        <NavigationRow
-          layout="compound"
-          aria-expanded={!isCollapsed}
-          onClick={() => {
-            setCollapsedAt(isCollapsed ? null : new Set(revealOnAdd));
-          }}
-          className="min-h-7 items-center gap-1.5 px-2 text-ui-base font-medium text-ink-mute hover:text-ink focus-visible:text-ink"
-        >
-          <span className="min-w-0 truncate">{title}</span>
-          <ChevronRightIcon className={`ui-icon-14 shrink-0 text-ink-soft ${treeChevronClass} ${isCollapsed ? "" : "rotate-90"}`} />
-        </NavigationRow>
-        <div className="flex shrink-0 items-center opacity-0 transition-opacity group-hover/section:opacity-100 group-focus-within/section:opacity-100 has-[[aria-expanded=true]]:opacity-100 [@media(hover:none)]:opacity-100">
-          {action}
-        </div>
-      </div>
-      <TreeBranch open={!isCollapsed}>
-        {children}
-      </TreeBranch>
-    </section>
+    <TreeSection
+      title={title}
+      label={title === "置顶" ? "置顶分组" : title}
+      isExpanded={!isCollapsed}
+      onToggle={() => {
+        setCollapsedAt(isCollapsed ? null : new Set(revealOnAdd));
+      }}
+      action={action}
+    >
+      {children}
+    </TreeSection>
   );
 }
 
@@ -1605,7 +1593,7 @@ function PinnedSection({ menu, paths, children }: {
   });
   if (!rows.length && !children) return null;
   return (
-    <TreeSection title="置顶" revealOnAdd={[...paths, ...rows.map((row) => row.key)]}>
+    <CollapsibleSection title="置顶" revealOnAdd={[...paths, ...rows.map((row) => row.key)]}>
       {rows.length > 0 && (
         <ul aria-label="置顶任务" className="flex flex-col gap-0.5">
           {rows.map((row) => (
@@ -1623,7 +1611,7 @@ function PinnedSection({ menu, paths, children }: {
         </ul>
       )}
       {children}
-    </TreeSection>
+    </CollapsibleSection>
   );
 }
 
@@ -1704,7 +1692,7 @@ function ProjectsView({
         ) : null}
       </PinnedSection>
 
-      <TreeSection
+      <CollapsibleSection
         title="项目"
         action={
           <div className="flex items-center gap-1">
@@ -1719,7 +1707,7 @@ function ProjectsView({
         <ul className="flex flex-col gap-0.5">
           {recentOnly.map((entry) => renderProject(entry.path, false))}
         </ul>
-      </TreeSection>
+      </CollapsibleSection>
 
       {/* 冷启动时提示分组头的添加入口 */}
       {pinnedPaths.length === 0 && recentOnly.length === 0 ? (
@@ -1906,7 +1894,7 @@ function ProjectTreeContent() {
                   />
                 ) : (
                   <div className="px-3">
-                    <TreeSection
+                    <CollapsibleSection
                       title="最近会话"
                       action={
                         <TreeViewSwitchButton
@@ -1916,7 +1904,7 @@ function ProjectTreeContent() {
                       }
                     >
                       <SessionsView menu={api} />
-                    </TreeSection>
+                    </CollapsibleSection>
                   </div>
                 )}
               </ArchiveMotionContext.Provider>
