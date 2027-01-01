@@ -37,7 +37,12 @@ export function agentSelectionKey(
   adapters = agentAdapters,
   agentId = state.activeAgentId,
 ): string {
-  const adapter = resolveConfiguredAgent(state, agentId, adapters);
+  // 扫描只是查清程序在哪，不是换了 Agent：算进来的话，扫一次就会让用着的连接对不上。
+  const adapter = resolveConfiguredAgent(
+    { ...state, discoveredAgents: [] },
+    agentId,
+    adapters,
+  );
   if (!adapter) return JSON.stringify([agentId, null]);
   const { command, cwd, extraEnv } = buildAgentLaunch(
     adapter,

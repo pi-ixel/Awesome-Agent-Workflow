@@ -7,7 +7,7 @@ import { PlusIcon } from "../../../../shared/ui/icons.tsx";
 import { inSettings } from "../../bots/config.ts";
 import { mainBot, type Bot } from "../../bots/model.ts";
 import { BotMenu } from "../bots/BotMenu.tsx";
-import { BotBadge } from "../bots/BotStanding.tsx";
+import { BotMark } from "../bots/BotStanding.tsx";
 import { BotFace } from "../fox/BotFace.tsx";
 import { iconClass } from "../parts.tsx";
 import { useGo, useRun, useSupervisor } from "../supervisorHooks.ts";
@@ -74,7 +74,7 @@ function BotRow({ bot }: { readonly bot: Bot }) {
         <span className="flex min-w-0 flex-1 flex-col">
           <span className="flex min-w-0 items-baseline gap-2 text-ui-base">
             <span className="shrink-0 font-medium text-ink">{bot.name}</span>
-            <BotBadge bot={bot} />
+            <BotMark bot={bot} />
             <span className="min-w-0 truncate text-ink-soft">{bot.duty}</span>
           </span>
           {bot.takes.length > 0 && (

@@ -74,10 +74,21 @@ function rangeOf(args: ToolArgs): SessionTimeRange | undefined {
   };
 }
 
-const speaker = ({ isNotice }: SessionRecordTurn) =>
-  isNotice ? "程序提示" : "用户";
+/** 应用自带的指令：换成怎么说，和用户自己写的部分；不是的为空。 */
+type StockWords = (
+  said: string,
+) => { readonly who: string; readonly text: string } | undefined;
+const spoken = ({ isNotice, user }: SessionRecordTurn, stock: StockWords) =>
+  isNotice
+    ? { who: "程序提示", text: user }
+    : (stock(user) ?? { who: "用户", text: user });
 
-function turnText(turn: SessionRecordTurn, isOutline: boolean): string {
+function turnText(
+  turn: SessionRecordTurn,
+  isOutline: boolean,
+  stock: StockWords,
+): string {
+  const { who, text: said } = spoken(turn, stock);
   const at = turn.createdAt ? ` ${clock(new Date(turn.createdAt))}` : "";
   const marks = [
     ...(turn.editedFiles?.length
@@ -88,11 +99,11 @@ function turnText(turn: SessionRecordTurn, isOutline: boolean): string {
   const head = `[第 ${turn.turn} 轮${at}]${marks.length ? ` ${marks.join("；")}` : ""}`;
   if (isOutline) {
     const line = (value: string) => value.replace(/\s+/g, " ") || "（无）";
-    return `${head} ${speaker(turn)}：${line(turn.user)} → 回复：${line(turn.assistant)}`;
+    return `${head} ${who}：${line(said)} → 回复：${line(turn.assistant)}`;
   }
   return [
     head,
-    ...(turn.user ? [`${speaker(turn)}：${turn.user}`] : []),
+    ...(turn.user ? [`${who}：${said}`] : []),
     ...(turn.assistant ? [`回复：${turn.assistant}`] : []),
     ...(turn.tools ?? []).map(
       ({ title, status, files }) =>
@@ -113,8 +124,10 @@ export function createSessionTools(deps: {
   readonly projectName: (path: string) => string | undefined;
   /** 看板任务关联的会话；没有这个任务时返回空。 */
   readonly taskSessions: (taskId: string) => readonly string[] | undefined;
+  readonly stock?: StockWords;
   readonly now?: () => Date;
 }) {
+  const stock = deps.stock ?? (() => undefined);
   const { finder } = deps;
 
   /** 标题、归属和现在的情况：找和读都要先说清是哪个会话。 */
@@ -299,7 +312,9 @@ export function createSessionTools(deps: {
       const missing = reading.matchedTurns - reading.turns.length;
       return [
         ...head,
-        ...reading.turns.map((turn) => turnText(turn, detail === "outline")),
+        ...reading.turns.map((turn) =>
+          turnText(turn, detail === "outline", stock),
+        ),
         ...(missing > 0
           ? [`还有 ${missing} 轮没有放下，缩小轮次或少读几个会话再看。`]
           : []),

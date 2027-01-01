@@ -8,6 +8,7 @@
 import type { AgentToolDefinition } from "../../host/types.ts";
 import { reviewTexts, startTexts } from "../bots/config.ts";
 import { hasTool, mainBot, toolIds, type Bot } from "../bots/model.ts";
+import { markHelp } from "../bots/plan.ts";
 
 type Schema = Readonly<Record<string, unknown>>;
 
@@ -303,7 +304,7 @@ const matterTools = ({
   ),
   tool(
     "matter_open",
-    "把和用户谈清的一件事记成事项。不相干的事分开记。用户已经听你说过目标、标准和安排，并说了开始的，记下后接着用 matter_start；没说过的，记下后用几句话说给他听，问要不要开始。",
+    "把和用户谈清、要过一阵才有结果、需要盯着的一件事记成事项。当场能做完的、长期负责的、还有要紧的没问清的都不记：没问清的先在对话里问。不相干的事分开记。用户已经听你说过目标、标准和安排，并说了开始的，记下后接着用 matter_start；没说过的，记下后用几句话说给他听，问要不要开始。",
     {
       title: string(titleRule),
       goal: string(goalRule),
@@ -649,22 +650,32 @@ const guideTool = tool(
 const configTool = (isLead: boolean) =>
   tool(
     "config_update",
-    `用户说以后都要怎样${isLead ? "，或哪类活以后归哪个 Bot、不归哪个 Bot" : "，或哪类活以后归你、不归你"}，或纠正了你的写法、口气、做法时，记进设置，之后照着做，不用他说第二遍；他看得到，也能撤回。改的只是这一件自己的内容（这个数写错了、这里换成蓝色）不记。以后某类事要先问他，用 ledger_ask_first；到点要做的，用 schedule_save。他没说过就不要改。`,
+    `用户说以后都要怎样${isLead ? "，或哪类活以后归哪个 Bot、不归哪个 Bot" : "，或哪类活以后归你、不归你"}，或纠正了你的写法、口气、做法时，记进设置，之后照着做，不用他说第二遍；他看得到，也能撤回。${isLead ? "" : "他说的是你工作方法里已经写着的那一步，就用 step 改那一步，不另记规则；一句话里说了几处，一处用一次。"}改的只是这一件自己的内容（这个数写错了、这里换成蓝色）不记。以后某类事要先问他，用 ledger_ask_first；到点要做的，用 schedule_save。他没说过就不要改。`,
     {
       what: oneOf(
         isLead
           ? ["rule", "take", "leave", "duty", "start", "review"]
-          : ["rule", "take", "leave", "duty"],
-        `rule 以后都要守的规则，写法、说话、做事的要求都算；take 以后归它的一类活；leave 以后不归它的一类活；duty 改写职责${isLead ? `；start 以后方案要不要等他同意，text 写「${Object.values(startTexts).join("」或「")}」；review 以后哪些工作做交付前审查，text 写「${Object.values(reviewTexts).join("」「")}」之一` : ""}`,
+          : ["step", "rule", "source", "take", "leave", "duty"],
+        `${isLead ? "" : "step 你自己工作方法里的一步：改写、补上、去掉、挪位置；source 以后动手前都要先看的文件或目录，text 写完整路径；"}rule 以后都要守的规则，写法、说话、做事的要求都算${isLead ? "" : "，工作方法里没有哪一步在说这件事时才用"}；take 以后归它的一类活；leave 以后不归它的一类活；duty 改写职责${isLead ? `；start 以后方案要不要等他同意，text 写「${Object.values(startTexts).join("」或「")}」；review 以后哪些工作做交付前审查，text 写「${Object.values(reviewTexts).join("」「")}」之一` : ""}`,
       ),
       text: string(
         "内容，一句话，只写要求本身、只写一件事，例如「标题不超过 15 个字」「活动稿」",
       ),
+      ...(isLead
+        ? {}
+        : {
+            method: string(
+              "what 为 step 时，是哪一份工作方法，写它的名称；只有一份时不用写",
+            ),
+            after: string(
+              "what 为 step 时，放在哪一步后面，照抄那一步；改写原处的不用写",
+            ),
+          }),
       when: string(
-        "只用在哪一类事上，几个字，例如「公告」「接口改动」。他纠正的是手上这件、没说以后都这样时必填；写这件属于哪类，不写它的名字，也不往大了写",
+        "what 为 rule 时用：只用在哪一类事上，几个字，例如「公告」「接口改动」。他纠正的是手上这件、没说以后都这样时必填；写这件属于哪类，不写它的名字，也不往大了写",
       ),
       replaces: string(
-        "和已经有的一条说法不一样、以新的为准，或同一个要求要多用在一类事上时，照抄原来那条，用 text 换掉它",
+        `和已经有的一条说法不一样、以新的为准，或同一个要求要多用在一类事上时，照抄原来那条，用 text 换掉它${isLead ? "" : "；what 为 step 时，照抄原来那一步，不带编号"}`,
       ),
       isRemoved: flag("去掉已经有的一条时填 true，text 照抄那一条"),
       ...(isLead
@@ -697,6 +708,86 @@ const skillFields = {
 };
 const toolHelp =
   "sessions 查以前的会话；works 开会话去做，要改项目里的东西就得有；files 亲自写文件；commands 亲自运行命令；board 任务看板";
+/** 新建 Bot：先写稿子，用户改过、同意了再建。 */
+const planTools: readonly AgentToolDefinition[] = [
+  tool(
+    "bot_draft",
+    "写新建 Bot 的稿子，交上之后用户在对话里看得到，能直接在上面改。写之前先读 guide_read 的 create。第一次交整份；之后只交改动的：没写的栏和没提到的块原样留着。",
+    {
+      name: string("两到四个字的称呼，像岗位名；第一次必填"),
+      duty: string("一句话说它是干什么的，用户一看就明白；第一次必填"),
+      parts: listOf(
+        shape(
+          {
+            name: string("这一块叫什么，几个字，例如「发之前检查」「写回复」"),
+            use: string("什么时候照这一块做，一句话"),
+            lines: listOf(
+              string("一句"),
+              `具体怎么做，一句一条，一句只说一件事。${markHelp}`,
+            ),
+            isRule: flag("不管做哪一步都要守的那一块填 true"),
+            isRemoved: flag("改稿时去掉这一块填 true，只写 name"),
+          },
+          ["name"],
+        ),
+        "它怎么干活，按先后或种类分块。改稿时只交改了的块，那一块要写全",
+      ),
+      takes: listOf(
+        string("一条"),
+        "哪几类活交给它，每条几个字，别人照着就知道该不该给它；第一次必填",
+      ),
+      leaves: listOf(string("一条"), "容易混淆、但不归它的活"),
+      tools: {
+        type: "array",
+        items: { type: "string", enum: toolIds },
+        description: toolHelp,
+      },
+      basics: {
+        type: "array",
+        items: { type: "string", enum: basics },
+        description:
+          "带上哪几份基本功：survey 现状调研、split 工作拆分、diagnose 问题诊断、review 成果审查、verify 结果验证、write 内容撰写、revise 意见修订",
+      },
+      sources: listOf(
+        string("一条"),
+        "动手前要看的文件或目录，写完整路径，要真实存在",
+      ),
+      asks: listOf(
+        string("一条"),
+        "哪几类事要先问用户，每条几个字；删除、推送、对外发送、花钱本来就先问，不写",
+      ),
+      timers: listOf(
+        shape(
+          {
+            name: string("到点做什么，几个字"),
+            request: string("到点时交给它的要求，单看也明白，不写时间"),
+            repeat: oneOf(
+              ["daily", "weekly"],
+              "daily 每天；weekly 每周固定几天",
+            ),
+            time: string("本地时间 HH:MM，24 小时制"),
+            weekdays: listOf(
+              { type: "integer", minimum: 1, maximum: 7 },
+              "repeat 为 weekly 时的星期几，1 是周一，7 是周日",
+            ),
+            replaces: string(
+              "这条原来是你到点做的，转给它：写你那条的 ID，来自 schedule_list",
+            ),
+          },
+          ["name", "request", "repeat", "time"],
+        ),
+        "固定时间自动开始的，稿子里写了时间的才设；改了时间要重新交",
+      ),
+      isDropped: flag("用户说不建了时填 true，其余不写"),
+    },
+  ),
+  tool(
+    "bot_create",
+    "照稿子把 Bot 建出来。用户看过稿子说可以之后才用；他一开始就说不用问、直接建的，交了稿就可以用。",
+    { userSaid: string(userSaid) },
+    ["userSaid"],
+  ),
+];
 /** 带手下的 Bot，也改它自己。 */
 const teamTools: readonly AgentToolDefinition[] = [
   tool(
@@ -705,40 +796,6 @@ const teamTools: readonly AgentToolDefinition[] = [
     { who: string("Bot 的名字") },
     [],
     true,
-  ),
-  tool(
-    "bot_create",
-    "新建一个长期负责一类工作的 Bot，用户说了要建才建。先找他以前怎么做这类活，照着写。",
-    {
-      name: string("两到四个字的称呼，像岗位名"),
-      duty: string("一句话写它负责什么、交出什么"),
-      takes: listOf(
-        string("一条"),
-        "接哪几类活，每条几个字，别人照着就知道该不该给它",
-      ),
-      leaves: listOf(string("一条"), "容易混淆、但不归它的"),
-      basics: {
-        type: "array",
-        items: { type: "string", enum: basics },
-        description:
-          "带上哪几份基本功：survey 现状调研、split 工作拆分、diagnose 问题诊断、review 成果审查、verify 结果验证、write 内容撰写、revise 意见修订",
-      },
-      skills: listOf(
-        shape(skillFields, ["name", "use", "text"]),
-        "这类活在用户这里具体怎么做，从他以前的做法里提炼",
-      ),
-      sources: listOf(
-        string("一条"),
-        "动手前要看的文件或目录，写完整路径，要真实存在",
-      ),
-      tools: {
-        type: "array",
-        items: { type: "string", enum: toolIds },
-        description: toolHelp,
-      },
-      userSaid: string(userSaid),
-    },
-    ["name", "duty", "takes", "tools", "userSaid"],
   ),
   tool(
     "bot_improve",
@@ -765,12 +822,12 @@ const teamTools: readonly AgentToolDefinition[] = [
   ),
   tool(
     "bot_manage",
-    "停用、恢复或删除一个 Bot，给它加减工具。都要用户说过。",
+    "停用、恢复或删除一个 Bot，结束它的实习，给它加减工具。都要用户说过。",
     {
       who: string("Bot 的名字"),
       action: oneOf(
-        ["pause", "resume", "add_tool", "remove_tool", "delete"],
-        "pause 先不派活；resume 恢复；add_tool、remove_tool 加减工具；delete 删掉，找不回来",
+        ["pause", "resume", "let_go", "add_tool", "remove_tool", "delete"],
+        "pause 先不派活；resume 恢复；let_go 用户放心让它自己做了，结束实习；add_tool、remove_tool 加减工具；delete 删掉，找不回来",
       ),
       tool: oneOf(toolIds, toolHelp),
       userSaid: string(userSaid),
@@ -909,6 +966,7 @@ export function toolsFor(
     ...ledgerTools,
     ...(isLead ? [reviewTool] : []),
     configTool(isLead),
+    ...(isLead && hasOwnSkill(bot, "create") ? planTools : []),
     ...(isLead && hasOwnSkill(bot, "coach") ? teamTools : []),
     ...(boardTools.length ? boardTools : [projectTool]),
   ];
@@ -919,7 +977,7 @@ export const toolsKeyOf = (bot: Pick<Bot, "id" | "tools" | "skills">) =>
   [
     bot.id === mainBot ? "lead" : "bot",
     ...bot.tools,
-    ...["schedule", "coach"].filter((id) => !hasOwnSkill(bot, id)),
+    ...["schedule", "coach", "create"].filter((id) => !hasOwnSkill(bot, id)),
   ].join();
 
 export const toolServer = {

@@ -1,12 +1,11 @@
 /** Bot 的配置：怎么存、怎么改、怎么撤回，建一个和去掉一个时各处都跟着变。 */
 import { beforeEach, describe, expect, it, vi } from "vitest";
+import { createStore } from "zustand/vanilla";
 import {
   createBotAdvisor,
-  parsePartial,
-  parseProposals,
+  parseIdeas,
   seenText,
-  type BotAdvisor,
-  type BotProposal,
+  type BotIdea,
 } from "../../../src/plugins/supervisor/bots/advisor.ts";
 import {
   createBotConfig,
@@ -14,6 +13,7 @@ import {
   inSettings,
   ruleSource,
   tabOf,
+  applyTo,
 } from "../../../src/plugins/supervisor/bots/config.ts";
 import { toolsFor } from "../../../src/plugins/supervisor/agent/definitions.ts";
 import { stepSkills } from "../../../src/plugins/supervisor/bots/library.ts";
@@ -35,7 +35,7 @@ import { createCreation } from "../../../src/plugins/supervisor/ui/create/creati
 import type { ScheduledTask } from "../../../src/plugins/scheduledTasks/service.ts";
 import { seeded } from "./pluginRuntime.ts";
 
-const legacy = {
+let legacy = {
   ...defaultSettings,
   rules: "提交信息用中文\n\n  测试跑全量  ",
   disabled: ["report"],
@@ -97,6 +97,35 @@ describe("存下来", () => {
     legacy.dailyLimit = 99;
     await reload();
     expect(bots.main().dailyLimit).toBe(5);
+  });
+
+  it("Supervisor 没单独选过 Agent 时跟着应用；以前自动记下的不算选过", async () => {
+    const before = legacy;
+    legacy = { ...legacy, agentId: "antigravity" };
+    try {
+      await reload();
+      expect(bots.main().agentId).toBe("");
+    } finally {
+      legacy = before;
+    }
+    // 上一版记在这里的，也不算。
+    await bots.change(mainBot, () => ({ agentId: "antigravity" }));
+    await reload();
+    expect(bots.main().agentId).toBe("");
+    // 在设置里选的，一直用它；改回跟着应用也行。
+    const pick = async (after: string) => {
+      const patch = applyTo(bots.main(), {
+        kind: "value",
+        field: "agentId",
+        before: bots.main().agentId,
+        after,
+      });
+      await bots.change(mainBot, () => patch);
+      await reload();
+      return bots.main().agentId;
+    };
+    expect(await pick("codex")).toBe("codex");
+    expect(await pick("")).toBe("");
   });
 
   it("名字不能空、不能重；Supervisor 去不掉", async () => {
@@ -315,31 +344,22 @@ describe("建一个、去掉一个", () => {
   });
 });
 
-describe("新建时的建议", () => {
+describe("最近反复做的几类", () => {
   const reply = `看了一遍，结果如下：
 \`\`\`json
-{"kinds":[{"title":"整理周报","sessions":[1,2,3],"name":"周报","duty":"汇总进展","takes":["周报"],"leaves":["周报","日报"],"skills":["report","没有的"],"newSkills":[{"name":"口径","use":"写数字时","text":"写清来源"}],"tools":["files","乱写的"],"rules":["不超过一页",],"moreRules":["不超过一页","先写结论"],"timers":[{"name":"周报","repeat":"weekly","weekdays":[5,9],"time":"16:00","request":"写周报"},{"name":"坏的","time":"25:00","request":"x"}]},{"title":"没写职责"}]}
+{"kinds":[{"title":"整理周报","say":"把这周的进展汇总成周报","sessions":[1,2,3,"x"],},{"say":"没写叫什么"}]}
 \`\`\``;
 
-  it("多写了几句、多了逗号也读得出来；编不出来的编号和时间不要", () => {
-    const found = parseProposals(reply, (indexes) => `${indexes.length} 次`);
-    expect(found).toHaveLength(1);
-    const [weekly] = found as [BotProposal];
-    expect(weekly).toMatchObject({
-      name: "周报",
-      seen: "3 次",
-      takes: ["周报"],
-      leaves: ["日报"],
-      tools: ["files"],
-      rules: ["不超过一页"],
-      timers: [{ schedule: { kind: "weekly", weekdays: [5], time: "16:00" } }],
-      more: { rules: ["先写结论"] },
-    });
-    expect(weekly.skills.map(({ id, own }) => own?.name ?? id)).toEqual([
-      "report",
-      "口径",
+  it("多写了几句、多了逗号也读得出来；没写叫什么的不要", () => {
+    expect(parseIdeas(reply, (indexes) => `${indexes.length} 次`)).toEqual([
+      {
+        id: "k-0-整理周报",
+        title: "整理周报",
+        seen: "3 次",
+        say: "建一个专门整理周报的 Bot：把这周的进展汇总成周报",
+      },
     ]);
-    expect(() => parseProposals("没有")).toThrow("没有起草出来");
+    expect(() => parseIdeas("没有", () => "")).toThrow("没有归纳出来");
   });
 
   const day = 86_400_000;
@@ -389,7 +409,7 @@ describe("新建时的建议", () => {
     expect(ask.mock.calls[1]![0]).toContain("已经有这些 Bot 了");
   });
 
-  it("看出来的存下来：重启后不用再问；照它建了的不再列；存坏了就重新看", async () => {
+  it("看出来的存下来：重启后不用再问；存坏了就重新看", async () => {
     let raw: string | null = null;
     const ask = vi.fn(() => Promise.resolve(reply));
     const advisorOf = () =>
@@ -413,176 +433,95 @@ describe("新建时的建议", () => {
     expect(second.known()).toEqual([idea]);
     expect(await second.recent()).toEqual([idea]);
     expect(ask).toHaveBeenCalledOnce();
-    second.forget(idea!.id);
-    expect(advisorOf().known()).toEqual([]);
     raw = '{"key":"x","found":[{"id":"k"}]}';
     expect(advisorOf().known()).toBeUndefined();
   });
-
-  it("写到一半的读得出已经写完的部分", () => {
-    const whole =
-      '{"kinds":[{"title":"周报","duty":"汇总\\"进展\\"，成稿","takes":["周报","总结"],"rules":["一页"]}]}';
-    expect(parsePartial(whole.slice(0, 20))).toBeUndefined();
-    expect(
-      parsePartial(whole.slice(0, whole.indexOf("总结") + 1)),
-    ).toMatchObject({ duty: '汇总"进展"，成稿', takes: ["周报"], rules: [] });
-    expect(parsePartial(whole)).toMatchObject({ rules: ["一页"] });
-  });
 });
 
-describe("新建到一半", () => {
-  // 结果由谁验收不替用户勾：分派来的默认由 Supervisor 核对。
-  const [weekly] = parseProposals(
-    '{"title":"整理周报","name":"周报","duty":"汇总进展","takes":["周报"],"leaves":["日报"],"rules":["不超过一页"],"asks":["结果验收","提到客户"],"skills":["report"]}',
-  ) as [BotProposal];
-  const open = (
-    recent: BotAdvisor["recent"] = () => Promise.resolve([weekly]),
-    known: BotAdvisor["known"] = () => undefined,
-    advisor: Partial<BotAdvisor> = {},
-  ) => {
-    const create = vi.fn(({ config }: { config: BotConfig }) =>
-      bots.create(config),
-    );
+describe("新建的对话", () => {
+  const idea: BotIdea = { id: "k", title: "周报", seen: "3 次", say: "建" };
+  const open = ({
+    threads = {},
+    plans = {},
+    known,
+    recent = () => Promise.resolve([idea]),
+    isSent = true,
+  }: {
+    readonly threads?: Readonly<Record<string, number>>;
+    readonly plans?: Readonly<Record<string, "open" | "made" | "dropped">>;
+    readonly known?: readonly BotIdea[];
+    readonly recent?: () => Promise<readonly BotIdea[]>;
+    readonly isSent?: boolean;
+  } = {}) => {
+    const opened: string[] = [];
+    const ensure = vi.fn(() => Promise.resolve({} as never));
+    const unsend = vi.fn();
     const creation = createCreation({
-      bots,
-      lifecycle: { create },
-      advisor: {
-        recent,
-        known,
-        forget: vi.fn(),
-        describe: () => Promise.reject(new Error("断网")),
-        ...advisor,
+      threads: {
+        store: createStore(() => ({
+          threads: Object.fromEntries(
+            Object.entries(threads).map(([id, updatedAt]) => [
+              id,
+              { id, updatedAt },
+            ]),
+          ),
+        })) as never,
+        ensure,
       },
+      plans: {
+        latest: (id) => (plans[id] && { status: plans[id] }) as never,
+        send: () => "- 周报：「周五」改成「周四」",
+        unsend,
+        make: () => bots.create(draft("周报")),
+      },
+      lifecycle: { create: ({ config }) => bots.create(config) },
+      bots: bots.others,
+      openThread: (id) => void opened.push(id),
+      send: () => Promise.resolve(isSent),
+      advisor: { recent, known: () => known },
     });
-    return { creation, create };
+    return { creation, opened, ensure, unsend };
   };
 
-  it("取消的还列着能选回来；归它、不归它来回改，只在一边", () => {
+  it("接着最近一段没谈完的；建成了、不要了的不再接，另开一段", async () => {
+    const threads = { main: 9, "new-bot-a": 1, "new-bot-b": 2 };
+    const going = open({ threads });
+    await going.creation.open();
+    expect(going.opened).toEqual(["new-bot-b"]);
+    for (const status of ["made", "dropped"] as const) {
+      const over = open({ threads, plans: { "new-bot-b": status } });
+      await over.creation.open();
+      expect(over.ensure).toHaveBeenCalledWith(over.opened[0], "新建 Bot");
+      expect(over.opened[0]).toMatch(/^new-bot-\w{6}$/);
+    }
+  });
+
+  it("自己填的先建一个空的，重名的加数字；没写负责什么之前不列给 Supervisor 派活", async () => {
     const { creation } = open();
-    creation.choose(weekly);
-    const made = () => creation.store.getState().made!;
-    creation.useRule("不超过一页", false);
-    creation.useAsk("引用数据", true);
-    creation.place("日报", true);
-    creation.place("周报", false);
-    expect(made().bot).toMatchObject({
-      rules: [],
-      takes: ["日报"],
-      leaves: ["周报"],
-    });
-    expect(made().offered).toMatchObject({
-      rules: ["不超过一页"],
-      asks: ["提到客户", "引用数据"],
-      scope: ["周报", "日报"],
-    });
+    expect((await creation.blank()).name).toBe("新 Bot");
+    expect((await creation.blank()).name).toBe("新 Bot2");
+    expect(bots.roster().map(({ name }) => name)).not.toContain("新 Bot");
   });
 
-  it("起草不出来时带上他说的那句接着填；重名的先加个数字；建成了才清掉", async () => {
-    await bots.create(draft("周报"));
-    const { creation, create } = open();
-    creation.write("发布前检查配置");
-    await creation.describe();
-    expect(creation.store.getState()).toMatchObject({
-      isFallback: true,
-      draft: null,
-      made: { bot: { duty: "发布前检查配置" } },
-    });
-    creation.choose(weekly);
-    expect(creation.store.getState().made!.bot.name).toBe("周报2");
-    creation.edit({
-      kind: "value",
-      field: "name",
-      before: "周报2",
-      after: "周报",
-    });
-    await expect(creation.save()).rejects.toThrow("已经有一个叫");
-    expect(creation.store.getState()).toMatchObject({ isSaving: false });
-    expect(creation.store.getState().made).not.toBeNull();
-    creation.edit({
-      kind: "value",
-      field: "name",
-      before: "周报",
-      after: "汇报",
-    });
-    expect(await creation.save()).toMatchObject({ name: "汇报" });
-    expect(create).toHaveBeenCalledTimes(2);
-    expect(creation.store.getState()).toMatchObject({ step: 0, made: null });
+  it("写的几处没送到时还算没交", async () => {
+    const { creation, unsend } = open({ isSent: false });
+    await expect(creation.submit("new-bot-a")).rejects.toThrow("没有送到");
+    expect(unsend).toHaveBeenCalledWith("new-bot-a");
   });
 
-  it("上次看出来的马上列出来，在后台重新看，不当面换掉；一类都没有时才等", async () => {
-    const newer = { ...weekly, id: "newer" };
+  it("上次看出来的马上列出来，在后台重新看，不当面换掉；没有时看出来再列", async () => {
+    const newer = { ...idea, id: "newer" };
     const recent = vi.fn(() => Promise.resolve([newer]));
-    const { creation } = open(recent, () => [weekly]);
+    const { creation } = open({ recent, known: [idea] });
     creation.read();
-    expect(creation.store.getState()).toMatchObject({
-      recent: [weekly],
-      isReading: false,
-    });
     await Promise.resolve();
     expect(recent).toHaveBeenCalledOnce();
-    expect(creation.store.getState().recent).toEqual([weekly]);
-
-    const { creation: first } = open(recent);
+    expect(creation.store.getState().recent).toEqual([idea]);
+    const { creation: first } = open({ recent });
     first.read();
-    expect(first.store.getState().isReading).toBe(true);
     await vi.waitFor(() =>
-      expect(first.store.getState()).toMatchObject({
-        recent: [newer],
-        isReading: false,
-      }),
+      expect(first.store.getState().recent).toEqual([newer]),
     );
-  });
-
-  it("起草时看得到写到哪一步；取消、改选别的就停下，晚到的不算数", async () => {
-    let write: (soFar: string) => void = () => {};
-    let settle: (found: BotProposal) => void = () => {};
-    let signal: AbortSignal | undefined;
-    const describe: BotAdvisor["describe"] = (_said, stop, onText) => {
-      signal = stop;
-      write = onText;
-      return new Promise((resolve) => (settle = resolve));
-    };
-    const { creation } = open(undefined, undefined, { describe });
-    const draft = () => creation.store.getState().draft;
-    creation.write("发布前检查");
-    const first = creation.describe();
-    expect(draft()).toMatchObject({ isConnected: false, writing: undefined });
-    write("");
-    expect(draft()).toMatchObject({ isConnected: true, writing: undefined });
-    write('{"kinds":[{"title":"发布检查","duty":"检查配置","takes":["核对');
-    expect(draft()).toMatchObject({
-      writing: 0,
-      soFar: { duty: "检查配置" },
-    });
-    write('{"kinds":[{"title":"发布检查","duty":"检查配置","rules":["先');
-    expect(draft()).toMatchObject({ writing: 2 });
-    creation.cancelDraft();
-    expect(signal!.aborted).toBe(true);
-    settle(weekly);
-    await first;
-    expect(creation.store.getState()).toMatchObject({
-      draft: null,
-      made: null,
-      said: "发布前检查",
-    });
-    // 不等了，带着那句话自己填。
-    void creation.describe();
-    creation.fillOwn();
-    expect(creation.store.getState()).toMatchObject({
-      draft: null,
-      isFallback: false,
-      made: { bot: { duty: "发布前检查" } },
-    });
-  });
-
-  it("记着看过哪几步；换一类从头算", () => {
-    const { creation } = open();
-    creation.choose(weekly);
-    creation.goTo(3);
-    creation.goTo(0);
-    expect(creation.store.getState().visited).toEqual([0, 3]);
-    creation.choose(weekly);
-    expect(creation.store.getState().visited).toEqual([0]);
   });
 });
 
@@ -602,7 +541,7 @@ it("处理一件事的步骤一直都在：以前停用过的重新启用，改�
   expect(
     names(
       main.skills.map((skill) =>
-        skill.id === "coach" ? { ...skill, isOn: false } : skill,
+        skill.id === "create" ? { ...skill, isOn: false } : skill,
       ),
     ),
   ).not.toContain("bot_create");

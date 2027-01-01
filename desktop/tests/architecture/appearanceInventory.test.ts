@@ -313,6 +313,7 @@ it("原生按钮仅由共享控件和既有专用入口渲染", () => {
     "shared/ui/IconButton.tsx#IconButton · <button>",
     "shared/ui/NavigationRow.tsx#NavigationRow · <button>",
     "shared/ui/TextLink.tsx#TextLink · <button>",
+    "shared/ui/TextSpot.tsx#TextSpot · <button>",
     "shared/ui/controls.tsx#ActionButton · <button>",
     "shared/ui/controls.tsx#Listbox · <button>",
     "shared/ui/controls.tsx#Listbox · <button>",

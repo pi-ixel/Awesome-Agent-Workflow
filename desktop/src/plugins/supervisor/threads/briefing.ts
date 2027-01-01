@@ -1,4 +1,6 @@
 /** 每段对话开头交代它的话，和它上次说话之后有了什么变化。各说各的：只提归它管的事。 */
+import { forCreating } from "../bots/library.ts";
+import { editsText, planText, type BotPlan } from "../bots/plan.ts";
 import { digest } from "../agent/contentSection.ts";
 import { projectsText, type KnownProject } from "../agent/projects.ts";
 import { hasTool, mainBot, type Bot } from "../bots/model.ts";
@@ -16,7 +18,7 @@ import {
 import { isOpen, isOwnedBy, type Matter } from "../matters/model.ts";
 import type { MatterStore } from "../matters/store.ts";
 import { isRunThread } from "../schedules/conversation.ts";
-import { isLeadThread } from "./threads.ts";
+import { isCreateThread, isLeadThread } from "./threads.ts";
 
 /** 开头列出的项目：多了没用，找不到的有工具查。 */
 const projectLimit = 20;
@@ -24,7 +26,13 @@ const projectLimit = 20;
 const recentMs = 3 * 24 * 60 * 60_000;
 
 const kindOf = (threadId: string): ThreadKind =>
-  isLeadThread(threadId) ? "main" : isRunThread(threadId) ? "run" : "matter";
+  isLeadThread(threadId)
+    ? "main"
+    : isCreateThread(threadId)
+      ? "create"
+      : isRunThread(threadId)
+        ? "run"
+        : "matter";
 
 export function createBriefing({
   matters,
@@ -34,6 +42,7 @@ export function createBriefing({
   asking,
   askOf,
   projects,
+  planOf,
 }: {
   readonly matters: Pick<MatterStore, "store" | "get">;
   readonly ledger: Pick<Ledger, "store">;
@@ -46,9 +55,25 @@ export function createBriefing({
   readonly askOf: (matter: Matter) => string;
   /** 用户的项目，最近用过的在前。 */
   readonly projects: () => readonly KnownProject[];
+  /** 这段对话里正在写的新建 Bot 的稿子。 */
+  readonly planOf: (threadId: string) => BotPlan | undefined;
 }) {
-  const botOf = (threadId: string): Bot =>
-    bots.get(ownerOf(threadId)) ?? bots.main();
+  const botOf = (threadId: string): Bot => {
+    const bot = bots.get(ownerOf(threadId)) ?? bots.main();
+    return isCreateThread(threadId) ? forCreating(bot) : bot;
+  };
+  /** 用户写在稿子上、还没单独交来的几处，随他这句话一起告诉它。 */
+  const planNotes = (threadId: string) => {
+    const plan = planOf(threadId);
+    const words = plan ? editsText(plan) : "";
+    return words ? [`他还在稿子上写了这几处，一起改：\n${words}`] : [];
+  };
+  const planNote = (threadId: string) => {
+    const plan = planOf(threadId);
+    return plan
+      ? [`这段对话里正在写的新建 Bot 的稿子：\n${planText(plan)}`]
+      : [];
+  };
   const promptOf = (threadId: string, bot: Bot) =>
     assemble({
       kind: kindOf(threadId),
@@ -83,7 +108,10 @@ export function createBriefing({
       const bot = botOf(threadId);
       return [
         promptOf(threadId, bot),
-        ...(isLeadThread(threadId) ? projectNote() : []),
+        ...(isLeadThread(threadId) || isCreateThread(threadId)
+          ? projectNote()
+          : []),
+        ...planNote(threadId),
         ...(hasRecord
           ? []
           : [
@@ -111,7 +139,7 @@ export function createBriefing({
             ? [describeReview(matter)]
             : []),
         ].join("\n\n");
-      if (!isLeadThread(threadId)) return "";
+      if (!isLeadThread(threadId)) return planNotes(threadId).join("");
       const { items } = matters.store.getState();
       const own = items.filter((item) => isOwnedBy(item, bot.id));
       const from = since ?? Date.now() - recentMs;
@@ -122,6 +150,7 @@ export function createBriefing({
           ? bots.get(asked.owner ?? mainBot)
           : undefined;
       return [
+        ...planNotes(threadId),
         asked
           ? asker
             ? describeBotAsk(asked, askOf(asked), asker.name)

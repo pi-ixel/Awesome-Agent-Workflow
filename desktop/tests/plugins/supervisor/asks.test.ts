@@ -8,10 +8,16 @@ import {
   plainAsk,
 } from "../../../src/plugins/supervisor/matters/asks.ts";
 import { noResultNote } from "../../../src/plugins/supervisor/matters/migrate.ts";
-import type {
-  Matter,
-  Waiting,
+import {
+  listed,
+  listedAs,
+  type Matter,
+  type Waiting,
 } from "../../../src/plugins/supervisor/matters/model.ts";
+import {
+  createView,
+  serializeView,
+} from "../../../src/plugins/supervisor/ui/view.ts";
 import { web } from "./harness.ts";
 
 const matter = (extra: Partial<Matter> = {}): Matter => ({
@@ -40,6 +46,34 @@ const asking = (
   text = "",
   extra: Partial<Waiting> = {},
 ) => matter({ waiting: { kind, text, at: 1, ...extra } });
+
+it("侧栏列的是用户交代的每一件，不管谁在办；转给 Bot 的那几份算在原来那件里", () => {
+  const own = matter({ id: "m-own", owner: "bot-dev" });
+  const lead = matter({ id: "m-lead" });
+  const part = matter({
+    id: "m-part",
+    owner: "bot-dev",
+    parent: { matterId: "m-lead", workId: "w1" },
+  });
+  const all = [own, lead, part];
+  expect(listed(all)).toEqual([own, lead]);
+  expect(listedAs(part, all)).toBe(lead);
+  // 原来那件结束了、这一份又重新打开的，不能没有地方可去。
+  const ended = { ...lead, outcome: "completed" as const };
+  expect(listed([ended, part])).toEqual([ended, part]);
+  expect(listed([ended, { ...part, outcome: "completed" }])).toEqual([ended]);
+  expect(listed([part])).toEqual([part]);
+});
+
+it("按什么分组记得住；没选过的按项目，旧的「工作」页回到对话", () => {
+  const view = createView(null);
+  expect(view.getState().groupBy).toBe("project");
+  view.setState({ groupBy: "owner" });
+  expect(createView(serializeView(view.getState())).getState().groupBy).toBe(
+    "owner",
+  );
+  expect(createView('{"page":"works"}').getState().page).toBe("chat");
+});
 
 it("没写清是哪件事的在前面补上；写清了的照原话", () => {
   const ask = (

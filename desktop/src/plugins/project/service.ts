@@ -128,6 +128,13 @@ export interface ConversationFiles {
   readonly show: (project: string) => void;
 }
 
+/** 插在对话中间的一样内容：排在 at 那时最后一轮的后面，之后的消息接在它下面。 */
+export interface ConversationInsert {
+  readonly id: string;
+  readonly at: number;
+  readonly node: ReactNode;
+}
+
 /** 主会话视图的参数。 */
 export interface ProjectConversationViewProps {
   /** 当前会话所在的工作区（私有工作区的插件页面用）。 */
@@ -143,6 +150,8 @@ export interface ProjectConversationViewProps {
   readonly lead?: ReactNode;
   /** 接在最后一条消息后面的内容，和消息一起滚动；有它时空会话不显示问候。 */
   readonly tail?: ReactNode;
+  /** 按时间插在对话中间的内容，先后已经排好。 */
+  readonly inserts?: readonly ConversationInsert[];
   /** 附给 Agent 的说明不显示，说了话就回到最下面；其余和项目会话一样。 */
   readonly isPlain?: boolean;
   /** 会话不在用户的项目里时，文件从哪些项目找、用哪个项目打开。 */

@@ -1,6 +1,7 @@
 /** Supervisor 界面各处共用的数据和操作。 */
 import {
   createContext,
+  useCallback,
   useContext,
   useEffect,
   useMemo,
@@ -34,12 +35,20 @@ import type { Breaches } from "../bots/breaches.ts";
 import type { BotConfigEditor } from "../bots/config.ts";
 import type { BotLifecycle } from "../bots/lifecycle.ts";
 import { mainBot, type Bot } from "../bots/model.ts";
+import type { Plans } from "../bots/plans.ts";
+import type { Standing } from "../bots/standing.ts";
 import type { BotStore } from "../bots/store.ts";
 import type { Chat } from "../chat/chat.ts";
-import type { Ledger } from "../ledger/ledger.ts";
+import { isPendingPermissionForThread, type Ledger } from "../ledger/ledger.ts";
 import type { MatterActions } from "../matters/actions.ts";
-import { askQueue } from "../matters/asks.ts";
-import { isOpen, type SessionRef, type WorkSession } from "../matters/model.ts";
+import { askQueue, needsUser } from "../matters/asks.ts";
+import {
+  isOpen,
+  listedAs,
+  type Matter,
+  type SessionRef,
+  type WorkSession,
+} from "../matters/model.ts";
 import type { MatterStore } from "../matters/store.ts";
 import type { Runs } from "../runs/runs.ts";
 import { ownSchedules } from "../schedules/own.ts";
@@ -63,8 +72,11 @@ export interface SupervisorUi {
   readonly bots: Pick<BotStore, "store" | "get" | "main" | "others">;
   readonly config: BotConfigEditor;
   readonly lifecycle: Pick<BotLifecycle, "remove">;
-  /** 正在新建的那个 Bot。 */
+  /** 实习期里用户看得怎样，放不放手。 */
+  readonly standing: Pick<Standing, "looked" | "letGo">;
   readonly creation: Creation;
+  /** 正在写的新建 Bot 的稿子。 */
+  readonly plans: Pick<Plans, "store" | "get" | "note">;
   readonly ledger: Ledger;
   /** 应用的侧栏收没收起。 */
   readonly navigation: Pick<
@@ -197,9 +209,28 @@ export function useBot(botId: string | undefined): Bot {
 /** 用户可以给 Supervisor 改名字，界面上提到它都用这个。 */
 export const useMainName = () => useBot(mainBot).name;
 
-/** 去设置、某个 Bot 的工作、新建。 */
+/** 执行一次操作；没做成时把原因显示在页面上。 */
+export function useRun() {
+  const { view } = useSupervisor();
+  return useCallback(
+    (operation: Promise<unknown>): Promise<boolean> =>
+      operation.then(
+        () => true,
+        (cause: unknown) => {
+          view.setState({
+            error: cause instanceof Error ? cause.message : String(cause),
+          });
+          return false;
+        },
+      ),
+    [view],
+  );
+}
+
+/** 去设置、某个 Bot 的表现、新建。 */
 export function useGo() {
-  const { view, openThread } = useSupervisor();
+  const { view, openThread, creation } = useSupervisor();
+  const run = useRun();
   return useMemo(() => {
     const clear = { error: "", recordsOf: null } as const;
     return {
@@ -211,27 +242,12 @@ export function useGo() {
           botId,
           ...(settingsTab ? { settingsTab } : {}),
         }),
-      works: (botId: string) =>
-        view.setState({ ...clear, page: "works", botId }),
-      create: () => view.setState({ ...clear, page: "create" }),
+      performance: (botId: string) =>
+        view.setState({ ...clear, page: "performance", botId }),
+      create: () => void run(creation.open()),
       inbox: () => view.setState({ ...clear, page: "inbox" }),
     };
-  }, [view, openThread]);
-}
-
-/** 执行一次操作；没做成时把原因显示在页面上。 */
-export function useRun() {
-  const { view } = useSupervisor();
-  return (operation: Promise<unknown>): Promise<boolean> =>
-    operation.then(
-      () => true,
-      (cause: unknown) => {
-        view.setState({
-          error: cause instanceof Error ? cause.message : String(cause),
-        });
-        return false;
-      },
-    );
+  }, [view, openThread, creation, run]);
 }
 
 /** 已知项目（当前、置顶、最近）与显示名。 */
@@ -266,6 +282,34 @@ export function useIsThinking(threadId: string): boolean {
       looking.includes(threadId) || pending.includes(threadId),
   );
   return isRunning || isLooking;
+}
+
+/** 手下有没有 Bot；一个都没有时，不用写谁在办。 */
+export function useHasBots(): boolean {
+  const { bots } = useSupervisor();
+  return useStore(bots.store, (state) => state.bots.length > 1);
+}
+
+/**
+ * 哪些事在等用户：它自己的、它交给 Bot 的那几份里的，和在它们的对话里申请的许可。
+ * 返回正在等的那一份，没有时为空。
+ */
+export function useWaitingPart(): (matter: Matter) => Matter | undefined {
+  const { matters, ledger, threads } = useSupervisor();
+  const items = useStore(matters.store, (state) => state.items);
+  const permissions = useStore(ledger.store, (state) => state.permissions);
+  const asking = useAsking();
+  return useMemo(() => {
+    const isWaiting = (matter: Matter) =>
+      needsUser(matter, asking) ||
+      permissions.some((item) =>
+        isPendingPermissionForThread(item, threads.threadOf, matter.id),
+      );
+    const waiting = items.filter(isWaiting);
+    return (matter) =>
+      waiting.find(({ id }) => id === matter.id) ??
+      waiting.find((item) => listedAs(item, items).id === matter.id);
+  }, [items, permissions, asking, threads]);
 }
 
 /** 停在等用户授权或回答的地方的对话。 */

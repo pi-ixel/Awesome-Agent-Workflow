@@ -1,5 +1,4 @@
-/** Supervisor 验收页里的三个 Bot：各自的配置、手上的工作、说过的话，和新建时给的建议。 */
-import type { BotProposal } from "../../src/plugins/supervisor/bots/advisor.ts";
+/** Supervisor 验收页里的三个 Bot：各自的配置、手上的工作和说过的话。 */
 import type { BotChange } from "../../src/plugins/supervisor/bots/config.ts";
 import {
   defaultPace,
@@ -353,68 +352,30 @@ export const botChanges: readonly BotChange[] = [
   },
 ];
 
-const nothing = { skills: [], rules: [], asks: [], timers: [] };
-export const proposals: readonly BotProposal[] = [
-  {
-    id: "weekly",
-    title: "整理周报",
-    seen: "近 30 天 4 次",
-    name: "周报",
-    duty: "汇总各项目的进展，形成周报",
-    takes: ["周报", "阶段总结"],
-    leaves: ["日报", "对外公告"],
-    skills: skills("report"),
-    tools: ["sessions", "files"],
-    rules: ["篇幅不超过一页"],
-    asks: ["引用数据"],
-    timers: [
-      {
-        id: "t-weekly",
-        name: "撰写本周周报",
-        prompt: "汇总本周各项目的进展，写成周报",
-        schedule: {
-          kind: "weekly",
-          weekdays: [5],
-          time: "16:00",
-          timeZone: "local",
-        },
-      },
-    ],
-    more: {
-      ...nothing,
-      skills: skills("survey"),
-      rules: ["数字写明口径和来源"],
-      asks: ["引用数据"],
-    },
+/** 还在实习的「测试」交来一份，照用户的意见改了自己的一步。 */
+export const trialReply = [
+  "退款没过：整单退款后，满减的优惠没有退回，少退了 5 元。下单 12 种情况都对。",
+  "",
+  "最拿不准的是跨门店退款：我按发货门店算的，请重点看这一处。完整记录在 `docs/回归记录.md`。",
+].join("\n");
+const checklist = (report: string) => ({
+  id: "own-checklist",
+  isOn: true,
+  own: {
+    name: "回归清单",
+    use: "上线前回归时",
+    text: `1. 先跑下单\n2. 再跑退款\n3. ${report}`,
   },
-  {
-    id: "deps",
-    title: "升级依赖",
-    seen: "近 30 天 3 次",
-    name: "依赖",
-    duty: "跟踪依赖的安全更新，安排会话升级并验证",
-    takes: ["安全更新", "大版本升级"],
-    leaves: ["业务功能"],
-    skills: skills("verify"),
-    tools: ["sessions", "works", "commands"],
-    rules: ["提交信息使用中文"],
-    asks: ["安装依赖"],
-    timers: [],
-    more: nothing,
+});
+export const trialChange: BotChange = {
+  id: "g-step",
+  at: at + 60_000,
+  botId: "bot-qa",
+  threadId: "bot-qa",
+  basis: "先说没过的，过了的一句带过",
+  edit: {
+    kind: "skill",
+    before: checklist("逐项写明结果"),
+    after: checklist("先写没通过的，通过的合成一句"),
   },
-  {
-    id: "answers",
-    title: "回复用户反馈",
-    seen: "近 30 天 6 次",
-    name: "反馈",
-    duty: "查清用户反馈的原因，写出回复",
-    takes: ["用户反馈", "客服转来的问题"],
-    leaves: ["修改代码"],
-    skills: skills("survey", "write"),
-    tools: ["sessions", "files"],
-    rules: ["先写结论，再写依据"],
-    asks: ["提到客户"],
-    timers: [],
-    more: nothing,
-  },
-];
+};

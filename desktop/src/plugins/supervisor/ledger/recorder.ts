@@ -48,6 +48,7 @@ export const toolTitles: Readonly<Record<string, string>> = {
   schedule_delete: "去掉定时任务",
   config_update: "改了设置",
   bot_read: "看 Bot 做得怎样",
+  bot_draft: "写 Bot 的稿子",
   bot_create: "新建 Bot",
   bot_improve: "改进 Bot",
   bot_manage: "管理 Bot",

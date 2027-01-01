@@ -47,7 +47,7 @@ function daysOf(value: unknown): readonly number[] {
 }
 
 /** 没给的部分沿用原来的。 */
-function scheduleOf(
+export function scheduleOf(
   args: Readonly<Record<string, unknown>>,
   current: TaskSchedule | undefined,
 ): TaskSchedule {

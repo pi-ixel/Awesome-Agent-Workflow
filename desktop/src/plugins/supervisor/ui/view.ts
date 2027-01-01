@@ -5,14 +5,15 @@ import { mainThread } from "../threads/threads.ts";
 
 export type SupervisorPage =
   | "chat"
-  /** 一个 Bot 手上的工作。 */
-  | "works"
+  /** 一个 Bot 做得怎样。 */
+  | "performance"
   | "settings"
-  | "create"
   | "inbox"
   | "records";
 /** 每个 Bot 都有的五页，Supervisor 多两页。 */
 export type SettingsTab = ConfigTab | "team" | "general";
+
+export type MatterGrouping = "project" | "owner";
 
 export interface KeptPlace {
   readonly project: string;
@@ -25,14 +26,14 @@ export interface SupervisorView {
   readonly page: SupervisorPage;
   /** 对话页上是哪段对话；某个 Bot 的主对话就是它的编号。 */
   readonly threadId: string;
-  /** 工作页和设置页上是哪个 Bot；main 是 Supervisor。 */
+  /** 表现页和设置页上是哪个 Bot；main 是 Supervisor。 */
   readonly botId: string;
   /** 每段对话的右侧边栏看哪个项目；没换过、也没开着面板的不记。 */
   readonly places: Readonly<Record<string, KeptPlace>>;
-  /** 新建 Bot 时右边的配置预览。 */
-  readonly previewWidth: number | undefined;
   readonly settingsTab: SettingsTab;
-  /** 侧栏里哪些项目收着，键是项目路径；没有的还没定过。 */
+  /** 侧栏的事项按什么分组。 */
+  readonly groupBy: MatterGrouping;
+  /** 侧栏里哪些组收着，键是项目路径或负责人；没有的还没定过。 */
   readonly folded: Readonly<Record<string, boolean>>;
   /** 记录页只看这个对话的。 */
   readonly recordsOf: string | null;
@@ -44,9 +45,8 @@ export interface SupervisorView {
 
 const pages: readonly SupervisorPage[] = [
   "chat",
-  "works",
+  "performance",
   "settings",
-  "create",
   "inbox",
   "records",
 ];
@@ -91,9 +91,8 @@ export function createView(raw: string | null) {
     botId:
       typeof saved.botId === "string" && saved.botId ? saved.botId : mainThread,
     places: parsePlaces(saved.places),
-    previewWidth:
-      typeof saved.previewWidth === "number" ? saved.previewWidth : undefined,
     settingsTab: "position",
+    groupBy: saved.groupBy === "owner" ? "owner" : "project",
     folded: parseFolded(saved.folded),
     recordsOf: null,
     highlighted: null,
@@ -107,7 +106,7 @@ export const serializeView = ({
   threadId,
   botId,
   places,
-  previewWidth,
+  groupBy,
   folded,
 }: SupervisorView) =>
   JSON.stringify({
@@ -115,6 +114,6 @@ export const serializeView = ({
     threadId,
     botId,
     places,
-    previewWidth,
+    groupBy,
     folded,
   });

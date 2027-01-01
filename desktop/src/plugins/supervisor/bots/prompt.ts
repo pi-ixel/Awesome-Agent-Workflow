@@ -21,8 +21,8 @@ import {
   type Pace,
 } from "./model.ts";
 
-/** 主对话、一件事自己的对话，和到点另开的对话。 */
-export type ThreadKind = "main" | "matter" | "run";
+/** 主对话、一件事自己的对话、到点另开的对话，和专门新建 Bot 的对话。 */
+export type ThreadKind = "main" | "matter" | "run" | "create";
 
 export interface PromptContext {
   readonly kind: ThreadKind;
@@ -55,6 +55,7 @@ const carried: Readonly<Record<ThreadKind, readonly string[]>> = {
   main: ["assign", "discuss", "delegate"],
   matter: ["assign", "discuss", "delegate", "advance", "accept"],
   run: ["discuss"],
+  create: ["create"],
 };
 /** Supervisor 自己的做法，给它或它自己补的，短的直接带上。 */
 const ownChars = 3000;
@@ -194,6 +195,7 @@ export function assemble(context: PromptContext): {
       : [
           identityText(bot),
           fixedContent.bot,
+          bot.isTrial ? fixedContent.botTrial : "",
           hasTool(bot, "works") ? fixedContent.botWorks : fixedContent.botOwn,
           ...skills,
           ownHandsText(bot),

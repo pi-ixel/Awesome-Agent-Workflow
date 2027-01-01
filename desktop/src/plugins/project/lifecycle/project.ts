@@ -800,7 +800,8 @@ export class DesktopProject {
     return this.navigationQueue.enqueue(task, cancelled);
   }
   isAgentSelected(agentKey: string): boolean {
-    return this.operations.selectedAgentKey?.() === agentKey;
+    const selected = this.operations.selectedAgentKey?.();
+    return selected !== undefined && sameSessionAgent(selected, agentKey);
   }
   focusSession(path: string, sessionId: string, agentKey?: string): boolean {
     this.assertOpen();

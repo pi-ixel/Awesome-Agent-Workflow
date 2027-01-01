@@ -116,7 +116,7 @@ function RemoveDialog({
     const isViewing =
       page === "chat"
         ? threadId === bot.id || own.some(({ id }) => id === threadId)
-        : (page === "works" || page === "settings") && botId === bot.id;
+        : (page === "performance" || page === "settings") && botId === bot.id;
     void run(lifecycle.remove(bot.id)).then((isRemoved) => {
       if (isRemoved && isViewing) go.settings(mainBot, "team");
       onClose();

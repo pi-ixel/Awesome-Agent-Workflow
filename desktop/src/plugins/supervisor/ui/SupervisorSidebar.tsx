@@ -1,32 +1,40 @@
-/** Supervisor 侧栏：最上面是它自己和汇报箱，接着是手下的 Bot，下面是它管的事项。 */
-import { useEffect, useRef, useState, type ReactNode } from "react";
+/** Supervisor 侧栏：最上面是它自己和汇报箱，接着是手下的 Bot，下面是所有事项，谁在办都列在一起。 */
+import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { createPortal } from "react-dom";
 import { useStore } from "zustand";
-import { pathKey } from "../../../shared/panelPaths.ts";
+import { isRemoteProjectPath, pathKey } from "../../../shared/panelPaths.ts";
 import { IconButton } from "../../../shared/ui/IconButton.tsx";
 import { NavigationRow } from "../../../shared/ui/NavigationRow.tsx";
 import { SidebarItemTitle } from "../../../shared/ui/SidebarItemTitle.tsx";
+import { TreeBranch } from "../../../shared/ui/TreeMotion.tsx";
 import {
-  TreeBranch,
-  treeChevronClass,
-} from "../../../shared/ui/TreeMotion.tsx";
+  TreeNodeGlyph,
+  TreeSection,
+  treeChildrenClass,
+} from "../../../shared/ui/TreeSection.tsx";
 import { HintSurface } from "../../../shared/ui/controls/HintSurface.tsx";
 import { StatusDot } from "../../../shared/ui/controls.tsx";
 import {
-  ChevronRightIcon,
+  BotIcon,
   ChevronUpIcon,
   CornerDownRightIcon,
+  FolderGlyph,
   InboxIcon,
   PlusIcon,
+  ProjectGlyph,
   SettingsIcon,
 } from "../../../shared/ui/icons.tsx";
 import { mainBot, type Bot } from "../bots/model.ts";
-import type { Permission } from "../ledger/ledger.ts";
-import { needsUser } from "../matters/asks.ts";
-import { isOpen, isOwnedBy, projectOf, type Matter } from "../matters/model.ts";
+import {
+  isOpen,
+  listed,
+  listedAs,
+  projectOf,
+  type Matter,
+} from "../matters/model.ts";
 import { mainThread } from "../threads/threads.ts";
 import { BotMenu } from "./bots/BotMenu.tsx";
-import { BotBadge } from "./bots/BotStanding.tsx";
+import { BotMark } from "./bots/BotStanding.tsx";
 import { BotFace } from "./fox/BotFace.tsx";
 import { isUnread } from "./notice.ts";
 import { iconClass, ProgressRing, useMatterStatus } from "./parts.tsx";
@@ -35,9 +43,11 @@ import {
   useAsking,
   useBot,
   useGo,
+  useHasBots,
   useInboxSummary,
   useProjects,
   useSupervisor,
+  useWaitingPart,
 } from "./supervisorHooks.ts";
 
 /** 一个项目先列这么多件，和项目里的会话一样。 */
@@ -48,6 +58,9 @@ const loose = { key: "", name: "其他" } as const;
 const endedKey = "#ended";
 /** 默认展开。 */
 const teamKey = "#bots";
+const mattersKey = "#matters";
+/** 按负责人分组时的键，和项目路径分得开。 */
+const ownerKey = (botId: string) => `@${botId}`;
 
 export function SupervisorSidebar() {
   return (
@@ -81,9 +94,7 @@ function Self() {
   const isCurrent = page === "chat" && threadId === mainThread;
   const news = isAsking ? "待授权" : hasReply ? "有新回复" : "";
   const isSettings =
-    page === "records" ||
-    page === "create" ||
-    (page === "settings" && botId === mainBot);
+    page === "records" || (page === "settings" && botId === mainBot);
   return (
     <div
       className={`flex shrink-0 items-center rounded-control pr-1 ${isCurrent ? "bg-linear-to-r from-skill-reference-lilac/15 to-(--color-selected) to-60%" : "hover:bg-surface-hover"}`}
@@ -156,24 +167,20 @@ function InboxEntry() {
 
 /** 手下的 Bot：能收起；悬停才有新建。一个都没有时不出现，去设置里建。 */
 function Team() {
-  const { view, bots, matters, ledger } = useSupervisor();
+  const { view, bots } = useSupervisor();
   const go = useGo();
   const all = useStore(bots.store, (state) => state.bots);
   const isFolded = useStore(view, ({ folded }) => folded[teamKey] === true);
-  const asking = useAsking();
-  const items = useStore(matters.store, (state) => state.items);
-  const permissions = useStore(ledger.store, (state) => state.permissions);
+  const isWaiting = useBotWaiting();
   const others = all.filter(({ id }) => id !== mainBot);
   if (!others.length) return null;
-  const isLit = others.some(({ id }) =>
-    isBotWaiting(id, items, permissions, asking),
-  );
+  const isLit = others.some(({ id }) => isWaiting(id));
   return (
-    <div className="max-h-2/5 shrink-0 overflow-y-auto border-b border-line pb-2">
-      <Group
-        name="Bot"
-        isOpen={!isFolded}
-        isLit={isLit}
+    <div className="max-h-2/5 shrink-0 overflow-y-auto">
+      <TreeSection
+        title="Bot"
+        isExpanded={!isFolded}
+        note={isFolded && isLit && <WaitingDot />}
         onToggle={() =>
           view.setState((state) => ({
             folded: { ...state.folded, [teamKey]: !isFolded },
@@ -191,45 +198,41 @@ function Team() {
           </IconButton>
         }
       >
-        {others.map((bot) => (
-          <TeamRow key={bot.id} bot={bot} />
-        ))}
-      </Group>
+        <ul className="flex flex-col gap-0.5">
+          {others.map((bot) => (
+            <TeamRow key={bot.id} bot={bot} />
+          ))}
+        </ul>
+      </TreeSection>
     </div>
   );
 }
 
-/** 它手上有事在等用户：要授权、要回答、要定。 */
-const isBotWaiting = (
-  botId: string,
-  items: readonly Matter[],
-  permissions: readonly Permission[],
-  asking: readonly string[],
-): boolean =>
-  asking.includes(botId) ||
-  permissions.some(
-    ({ status, bot }) => status === "pending" && bot === botId,
-  ) ||
-  items.some((matter) => isOwnedBy(matter, botId) && needsUser(matter, asking));
+/** 它自己的对话停下来等用户，或有不属于哪件事的许可申请；某件事在等的，亮在那件事上。 */
+function useBotWaiting(): (botId: string) => boolean {
+  const { matters, ledger, threads } = useSupervisor();
+  const items = useStore(matters.store, (state) => state.items);
+  const permissions = useStore(ledger.store, (state) => state.permissions);
+  const asking = useAsking();
+  return (botId) =>
+    asking.includes(botId) ||
+    permissions.some(({ status, bot, sessionId }) => {
+      if (status !== "pending" || bot !== botId) return false;
+      const threadId = sessionId && threads.threadOf(sessionId);
+      return !items.some(({ id }) => id === threadId);
+    });
+}
 
 function TeamRow({ bot }: { readonly bot: Bot }) {
-  const { view, matters, threads, ledger } = useSupervisor();
+  const { view, threads } = useSupervisor();
   const go = useGo();
-  const asking = useAsking();
-  const items = useStore(matters.store, (state) => state.items);
-  const own = items.filter((matter) => isOwnedBy(matter, bot.id));
-  const permissions = useStore(ledger.store, (state) => state.permissions);
-  const hasReply = useStore(
-    threads.store,
-    (state) =>
-      isUnread(state, bot.id) || own.some(({ id }) => isUnread(state, id)),
-  );
+  const hasReply = useStore(threads.store, (state) => isUnread(state, bot.id));
   const isCurrent = useStore(view, ({ page, threadId, botId }) =>
     page === "chat"
-      ? threadId === bot.id || own.some(({ id }) => id === threadId)
-      : (page === "works" || page === "settings") && botId === bot.id,
+      ? threadId === bot.id
+      : (page === "performance" || page === "settings") && botId === bot.id,
   );
-  const isLit = isBotWaiting(bot.id, items, permissions, asking);
+  const isLit = useBotWaiting()(bot.id);
   const news = isLit ? "有事等你" : hasReply ? "有新回复" : "";
   return (
     <li
@@ -238,16 +241,16 @@ function TeamRow({ bot }: { readonly bot: Bot }) {
       <NavigationRow
         aria-current={isCurrent || undefined}
         data-hint={[bot.duty, news].filter(Boolean).join("\n")}
-        className="min-w-0 flex-1 gap-2.5 bg-transparent! px-2 [@media(hover:none)]:pr-9"
+        className="min-w-0 flex-1 bg-transparent! pr-9 pl-2"
         onClick={() => go.thread(bot.id)}
       >
         <BotFace look={bot.look} size="tiny" isLit={isLit} />
-        <SidebarItemTitle>
-          <span className={hasReply ? "font-semibold" : ""}>{bot.name}</span>
-        </SidebarItemTitle>
-        {/* 和上面的数量右对齐；悬停时让出位置给更多操作。 */}
-        <span className="flex shrink-0 [@media(hover:hover)]:group-focus-within/bot:opacity-0 [@media(hover:hover)]:group-hover/bot:opacity-0">
-          <BotBadge bot={bot} />
+        {/* 标记紧跟着名字，右边一直空着给更多操作，互不让位。 */}
+        <span className="flex min-w-0 flex-1 items-center gap-1.5 *:flex-initial">
+          <SidebarItemTitle>
+            <span className={hasReply ? "font-semibold" : ""}>{bot.name}</span>
+          </SidebarItemTitle>
+          <BotMark bot={bot} isIcon />
         </span>
         {news && <span className="sr-only">{news}</span>}
       </NavigationRow>
@@ -259,14 +262,18 @@ function TeamRow({ bot }: { readonly bot: Bot }) {
   );
 }
 
-interface ProjectGroup {
+interface MatterGroup {
   readonly key: string;
   readonly name: string;
+  /** 项目在另一台机器上。 */
+  readonly isRemote?: boolean;
+  /** 按负责人分组时，是谁的。 */
+  readonly owner?: Bot;
   readonly list: readonly Matter[];
 }
 
 /** 先后和项目列表一样，不跟着进展跳来跳去；还没定项目的放最后。 */
-function useProjectGroups(items: readonly Matter[]): readonly ProjectGroup[] {
+function useProjectGroups(items: readonly Matter[]): readonly MatterGroup[] {
   const projects = useProjects();
   const groups = new Map<string, { path: string | null; list: Matter[] }>();
   for (const matter of items) {
@@ -287,6 +294,7 @@ function useProjectGroups(items: readonly Matter[]): readonly ProjectGroup[] {
     .map(([key, { path, list }]) => ({
       key,
       name: path === null ? loose.name : projects.name(path),
+      isRemote: path !== null && isRemoteProjectPath(path),
       list: list.sort((a, b) => b.createdAt - a.createdAt),
     }))
     .sort(
@@ -295,33 +303,80 @@ function useProjectGroups(items: readonly Matter[]): readonly ProjectGroup[] {
     );
 }
 
+/** 先后和上面的 Bot 一样，Supervisor 在最前；手上没事的不列。 */
+function useOwnerGroups(items: readonly Matter[]): readonly MatterGroup[] {
+  const { bots } = useSupervisor();
+  const all = useStore(bots.store, (state) => state.bots);
+  const ownerOf = ({ owner }: Matter) =>
+    all.some(({ id }) => id === owner) ? owner : mainBot;
+  return all.flatMap((owner) => {
+    const { id, name } = owner;
+    const list = items
+      .filter((matter) => ownerOf(matter) === id)
+      .sort((a, b) => b.createdAt - a.createdAt);
+    return list.length ? [{ key: ownerKey(id), name, owner, list }] : [];
+  });
+}
+
+/** 按项目还是按负责人分组，点一下换。 */
+function GroupingButton() {
+  const { view } = useSupervisor();
+  const isByOwner = useStore(view, ({ groupBy }) => groupBy === "owner");
+  const label = isByOwner ? "按项目分组" : "按负责人分组";
+  return (
+    <IconButton
+      iconSize="compact"
+      aria-label={label}
+      data-hint={label}
+      className={iconClass}
+      onClick={() =>
+        view.setState({ groupBy: isByOwner ? "project" : "owner" })
+      }
+    >
+      {isByOwner ? (
+        <FolderGlyph isExpanded={false} className="ui-icon-14" />
+      ) : (
+        <BotIcon className="ui-icon-14" />
+      )}
+    </IconButton>
+  );
+}
+
 function Matters() {
   const { view, matters } = useSupervisor();
-  // 交给 Bot 的那几份在它们自己那边看。
-  const items = useStore(matters.store, (state) => state.items).filter(
-    (matter) => isOwnedBy(matter, mainBot),
-  );
+  const all = useStore(matters.store, (state) => state.items);
+  const items = useMemo(() => listed(all), [all]);
+  const hasBots = useHasBots();
+  const isByOwner =
+    useStore(view, ({ groupBy }) => groupBy === "owner") && hasBots;
   const isLoaded = useStore(matters.store, (state) => state.isLoaded);
   const endedTotal = useStore(matters.store, (state) => state.endedTotal);
   const page = useStore(view, (state) => state.page);
   const threadId = useStore(view, (state) => state.threadId);
   const folded = useStore(view, (state) => state.folded);
-  const asking = useAsking();
-  const groups = useProjectGroups(items.filter(isOpen));
+  const waitingPart = useWaitingPart();
+  const open = items.filter(isOpen);
+  const byProject = useProjectGroups(open);
+  const byOwner = useOwnerGroups(open);
+  const groups = isByOwner ? byOwner : byProject;
+  const isFolded = folded[mattersKey] === true;
   const ended = items
     .filter((matter) => !isOpen(matter))
     .sort((a, b) => b.updatedAt - a.updatedAt);
-  const currentId = page === "chat" ? threadId : "";
-  const isWaiting = ({ list }: ProjectGroup) =>
-    list.some((matter) => needsUser(matter, asking));
-  const holdsCurrent = ({ list }: ProjectGroup) =>
+  const endedLoaded = all.filter((matter) => !isOpen(matter)).length;
+  // 正看着的是交给 Bot 的一份时，停在它归的那件上。
+  const viewed = all.find(({ id }) => page === "chat" && id === threadId);
+  const currentId = viewed ? listedAs(viewed, all).id : "";
+  const isWaiting = ({ list }: MatterGroup) =>
+    list.some((matter) => waitingPart(matter) !== undefined);
+  const holdsCurrent = ({ list }: MatterGroup) =>
     list.some(({ id }) => id === currentId);
   const fold = (key: string, isFolded: boolean) =>
     view.setState((state) => ({
       folded: { ...state.folded, [key]: isFolded },
     }));
 
-  // 第一次见到的项目：有事等用户就展开，没有就收着；之后照用户自己的来。
+  // 第一次见到的组：有事等用户就展开，没有就收着；之后照用户自己的来。
   const fresh = isLoaded
     ? groups.filter(({ key }) => folded[key] === undefined)
     : [];
@@ -336,7 +391,7 @@ function Matters() {
         ...state.folded,
       },
     }));
-    // 只在出现没见过的项目时定一次。
+    // 只在出现没见过的组时定一次。
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [freshKeys]);
 
@@ -345,107 +400,144 @@ function Matters() {
     ? endedKey
     : groups.find(holdsCurrent)?.key;
   useEffect(() => {
-    if (currentId && homeKey !== undefined) fold(homeKey, false);
+    if (!currentId || homeKey === undefined) return;
+    fold(homeKey, false);
+    if (homeKey !== endedKey) fold(mattersKey, false);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [currentId, homeKey]);
 
   return (
     <nav
       aria-label="事项"
-      className="flex min-h-0 flex-1 flex-col gap-2.5 overflow-y-auto pb-2"
+      className="flex min-h-0 flex-1 flex-col gap-3 overflow-y-auto pb-2"
     >
-      {groups.map((group) => (
-        <Group
-          key={group.key}
-          name={group.name}
-          isOpen={folded[group.key] === false}
-          isLit={isWaiting(group)}
-          onToggle={() => fold(group.key, folded[group.key] === false)}
+      {groups.length > 0 && (
+        <TreeSection
+          title="事项"
+          isExpanded={!isFolded}
+          onToggle={() => fold(mattersKey, !isFolded)}
+          note={isFolded && groups.some(isWaiting) && <WaitingDot />}
+          // 一个 Bot 都没有时都归 Supervisor，没什么可换的。
+          action={hasBots && <GroupingButton />}
+          isActionShown
         >
-          <Rows
-            list={group.list}
-            isKept={(matter) =>
-              matter.id === currentId || needsUser(matter, asking)
-            }
-          />
-        </Group>
-      ))}
-      {ended.length > 0 && (
-        <div className="border-t border-line pt-2.5">
-          <Group
-            name="已完成"
-            isOpen={folded[endedKey] === false}
-            onToggle={() => fold(endedKey, folded[endedKey] === false)}
-          >
-            {ended.map((matter) => (
-              <MatterRow key={matter.id} matter={matter} />
+          <ul className="flex flex-col gap-0.5">
+            {groups.map((group) => (
+              <GroupNode
+                key={group.key}
+                group={group}
+                isExpanded={folded[group.key] === false}
+                isLit={isWaiting(group)}
+                onToggle={() => fold(group.key, folded[group.key] === false)}
+              >
+                <Rows
+                  list={group.list}
+                  currentId={currentId}
+                  hasFace={hasBots && !isByOwner}
+                  isKept={(matter) =>
+                    matter.id === currentId || waitingPart(matter) !== undefined
+                  }
+                />
+              </GroupNode>
             ))}
-            {endedTotal > ended.length && (
+          </ul>
+        </TreeSection>
+      )}
+      {ended.length > 0 && (
+        <TreeSection
+          title="已完成"
+          isExpanded={folded[endedKey] === false}
+          onToggle={() => fold(endedKey, folded[endedKey] === false)}
+        >
+          <ul className="flex flex-col gap-0.5">
+            {ended.map((matter) => (
+              <MatterRow
+                key={matter.id}
+                matter={matter}
+                isCurrent={matter.id === currentId}
+                hasFace={hasBots}
+              />
+            ))}
+            {endedTotal > endedLoaded && (
               <MoreRow
                 icon={<CornerDownRightIcon className="ui-icon-14" />}
                 label="更早的"
                 onClick={() => void matters.loadEnded()}
               />
             )}
-          </Group>
-        </div>
+          </ul>
+        </TreeSection>
       )}
     </nav>
   );
 }
 
-function Group({
-  name,
-  isOpen: isExpanded,
-  isLit = false,
-  action,
+/** 收着的时候，里面有事等用户。 */
+const WaitingDot = () => (
+  <span className="flex w-6 shrink-0 justify-center">
+    <StatusDot tone="warn" label="有事等你" hint="有事等你" />
+  </span>
+);
+
+/** 一个项目或一个负责人，下面挂着它的事项；和会话页里的项目一个样子。 */
+function GroupNode({
+  group: { name, owner, isRemote = false },
+  isExpanded,
+  isLit,
   onToggle,
   children,
 }: {
-  readonly name: string;
-  readonly isOpen: boolean;
-  readonly isLit?: boolean;
-  /** 悬停到这一组才出来的操作，放在名字那一行的最右。 */
-  readonly action?: ReactNode;
+  readonly group: MatterGroup;
+  readonly isExpanded: boolean;
+  readonly isLit: boolean;
   readonly onToggle: () => void;
   readonly children: ReactNode;
 }) {
-  // 收着的时候，里面有事等用户，名字亮起来。
-  const tone =
-    isLit && !isExpanded ? "text-warn-ink" : "text-ink-mute hover:text-ink";
   return (
-    <section aria-label={name} className="group/section min-w-0">
-      <div className="flex items-center pr-1">
-        <NavigationRow
-          layout="tree"
-          aria-expanded={isExpanded}
-          className={`min-w-0 flex-1 gap-1 pl-2.5 text-ui-sm font-medium ${tone}`}
-          onClick={onToggle}
-        >
-          <span className="min-w-0 truncate">{name}</span>
-          <ChevronRightIcon
-            className={`ui-icon-14 shrink-0 text-ink-ghost ${treeChevronClass} ${isExpanded ? "rotate-90 opacity-0 group-focus-within/section:opacity-100 group-hover/section:opacity-100 [@media(hover:none)]:opacity-100" : ""}`}
-          />
-        </NavigationRow>
-        {action && (
-          <span className="flex shrink-0 opacity-0 transition-opacity group-hover/section:opacity-100 focus-within:opacity-100 [@media(hover:none)]:opacity-100">
-            {action}
-          </span>
-        )}
-      </div>
-      <TreeBranch open={isExpanded}>
-        <ul className="flex flex-col">{children}</ul>
-      </TreeBranch>
-    </section>
+    <li className="min-w-0">
+      <section aria-label={name}>
+        <div className="flex min-h-9 min-w-0 items-center gap-1 rounded-control pr-1 transition-colors hover:bg-hover">
+          <NavigationRow
+            layout="compound"
+            aria-expanded={isExpanded}
+            className={`min-h-9 items-center pr-1 ${owner ? "gap-2 pl-2" : "gap-2.5 pl-2.5"}`}
+            onClick={onToggle}
+          >
+            {owner ? (
+              <BotFace look={owner.look} size="tiny" />
+            ) : (
+              <TreeNodeGlyph isExpanded={isExpanded}>
+                <ProjectGlyph
+                  remote={isRemote}
+                  multiple={false}
+                  expanded={isExpanded}
+                />
+              </TreeNodeGlyph>
+            )}
+            <span className="min-w-0 flex-1 truncate text-ui-base font-medium text-ink">
+              {name}
+            </span>
+          </NavigationRow>
+          {!isExpanded && isLit && <WaitingDot />}
+        </div>
+        <TreeBranch open={isExpanded}>
+          <ul className={treeChildrenClass}>{children}</ul>
+        </TreeBranch>
+      </section>
+    </li>
   );
 }
 
 /** 事情多时先列几件；等用户的、正看着的不管排第几都在。 */
 function Rows({
   list,
+  currentId,
+  hasFace,
   isKept,
 }: {
   readonly list: readonly Matter[];
+  readonly currentId: string;
+  readonly hasFace: boolean;
   readonly isKept: (matter: Matter) => boolean;
 }) {
   const [isAll, setAll] = useState(false);
@@ -459,7 +551,12 @@ function Rows({
   return (
     <>
       {shown.map((matter) => (
-        <MatterRow key={matter.id} matter={matter} />
+        <MatterRow
+          key={matter.id}
+          matter={matter}
+          isCurrent={matter.id === currentId}
+          hasFace={hasFace}
+        />
       ))}
       {canFold && (
         <MoreRow
@@ -493,7 +590,7 @@ function MoreRow({
   return (
     <li>
       <NavigationRow
-        className="gap-2.5 px-2.5 text-ink-mute hover:text-ink"
+        className="min-h-[30px] gap-2.5 px-2.5 py-0.5 text-ink-mute hover:text-ink"
         onClick={onClick}
       >
         <span className="flex w-4 shrink-0 justify-center">{icon}</span>
@@ -506,15 +603,29 @@ function MoreRow({
 
 const cardDelayMs = 250;
 
-function MatterRow({ matter }: { readonly matter: Matter }) {
-  const { view, threads, openMatter } = useSupervisor();
-  const { part, isLit, text } = useMatterStatus(matter);
+function MatterRow({
+  matter,
+  isCurrent,
+  hasFace,
+}: {
+  readonly matter: Matter;
+  readonly isCurrent: boolean;
+  /** 在末尾画上谁在办。 */
+  readonly hasFace: boolean;
+}) {
+  const { view, threads, matters, openMatter } = useSupervisor();
+  const owner = useBot(matter.owner);
+  const all = useStore(matters.store, (state) => state.items);
+  const waiting = useWaitingPart()(matter);
+  const isLit = waiting !== undefined;
+  const { part } = useMatterStatus(matter);
+  // 等用户的是交出去的一份时，写那一份在等什么。
+  const { text } = useMatterStatus(waiting ?? matter);
   const hasReply = useStore(threads.store, (state) =>
-    isUnread(state, matter.id),
-  );
-  const isCurrent = useStore(
-    view,
-    ({ page, threadId }) => page === "chat" && threadId === matter.id,
+    all.some(
+      (item) =>
+        isUnread(state, item.id) && listedAs(item, all).id === matter.id,
+    ),
   );
   const isHighlighted = useStore(
     view,
@@ -544,7 +655,7 @@ function MatterRow({ matter }: { readonly matter: Matter }) {
     >
       <NavigationRow
         aria-current={isCurrent || undefined}
-        className={`gap-2.5 px-2.5 ${isHighlighted ? "bg-info-bg" : ""}`}
+        className={`min-h-[30px] gap-2.5 px-2.5 py-0.5 ${isHighlighted ? "bg-info-bg" : ""}`}
         onClick={() => openMatter(matter.id)}
       >
         <ProgressRing part={part} isLit={isLit} label={text} />
@@ -555,6 +666,11 @@ function MatterRow({ matter }: { readonly matter: Matter }) {
             {matter.title}
           </span>
         </SidebarItemTitle>
+        {hasFace && (
+          <span role="img" aria-label={`${owner.name}在办`} className="flex">
+            <BotFace look={owner.look} size="tiny" />
+          </span>
+        )}
       </NavigationRow>
       {hasCardMounted && (
         <MatterCard matter={matter} anchor={anchor} isLit={isLit} text={text} />
@@ -579,6 +695,8 @@ function MatterCard({
   readonly text: string;
 }) {
   const projects = useProjects();
+  const owner = useBot(matter.owner);
+  const hasBots = useHasBots();
   const project = projectOf(matter);
   return createPortal(
     <HintSurface
@@ -613,7 +731,11 @@ function MatterCard({
         {text}
       </span>
       <span className="text-ui-sm text-ink-ghost tabular-nums">
-        {[project && projects.name(project), timeText(matter.updatedAt)]
+        {[
+          project && projects.name(project),
+          hasBots && owner.name,
+          timeText(matter.updatedAt),
+        ]
           .filter(Boolean)
           .join(" · ")}
       </span>

@@ -978,13 +978,6 @@ for (const deviceScaleFactor of [1, 1.25]) {
         await expectSameInk(name, control);
       }
 
-      await page.goto("/tests/visual/supervisorFixture.html?page=create");
-      await page.getByRole("region", { name: "最近反复做的" }).getByText("整理周报").click();
-      for (let step = 0; step < 4; step += 1) await page.getByRole("button", { name: "下一步" }).click();
-      await applyAppearance();
-      await page.mouse.move(0, 0);
-      for (const name of switchCoverage["plugins/supervisor/ui/create/steps.tsx"].flat()) await expectSameInk(name);
-
       await page.goto("/tests/visual/scheduledTasksFixture.html?task=tickets");
       await applyAppearance();
       for (const name of switchCoverage["plugins/scheduledTasks/ui/TaskViews.tsx"].flat()) await expectSameInk(name);

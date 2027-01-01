@@ -8,6 +8,7 @@
 import { createStore } from "zustand/vanilla";
 import type { DocStore } from "../storage/docs.ts";
 import { skillText } from "./library.ts";
+import { stepsText } from "./method.ts";
 import {
   newRule,
   type Bot,
@@ -75,7 +76,7 @@ export interface BotChange {
 export const inSettings = "你写的";
 export const inCreation = "新建时选的";
 const byUndo = "撤回";
-const wordless: readonly string[] = [inSettings, inCreation, byUndo];
+export const wordless: readonly string[] = [inSettings, inCreation, byUndo];
 /** 存着的是这几个词，给人看时换成正式的说法。 */
 const sources: Readonly<Record<string, string>> = {
   [inSettings]: "手动添加",
@@ -180,6 +181,17 @@ const changed = (
       ? `${name}：${after}`
       : `${name}改为：${after}`;
 
+/** 只动了一份工作方法里怎么做的：是哪一份、动了哪一步。 */
+export function stepChange(
+  edit: BotEdit,
+): { readonly name: string; readonly text: string } | undefined {
+  if (edit.kind !== "skill") return undefined;
+  const [old, now] = [edit.before?.own, edit.after?.own];
+  return old && now && old.name === now.name && old.text !== now.text
+    ? { name: now.name, text: stepsText(old.text, now.text) }
+    : undefined;
+}
+
 /** 给人看的一句：改了什么。 */
 export function editText(edit: BotEdit): string {
   switch (edit.kind) {
@@ -196,6 +208,8 @@ export function editText(edit: BotEdit): string {
         skill && (skillText(skill)?.name ?? skill.id);
       if (edit.before && edit.after && edit.before.isOn !== edit.after.isOn)
         return `工作方法${edit.after.isOn ? "启用" : "停用"}：${nameOf(edit.after)!}`;
+      const step = stepChange(edit);
+      if (step) return `工作方法“${step.name}”：${step.text}`;
       return changed("工作方法", nameOf(edit.before), nameOf(edit.after));
     }
     case "value":
@@ -282,7 +296,10 @@ export function applyTo(
       };
     }
     case "value":
-      return { [edit.field]: edit.after };
+      return {
+        [edit.field]: edit.after,
+        ...(edit.field === "agentId" ? { isAgentChosen: !!edit.after } : {}),
+      };
     default:
       return null;
   }

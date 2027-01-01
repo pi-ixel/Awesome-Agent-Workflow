@@ -20,10 +20,13 @@ export interface BotDraft {
   readonly config: BotConfig;
   /** 要先问用户的几类事。 */
   readonly asks: readonly string[];
-  readonly timers: readonly Pick<
+  readonly timers: readonly (Pick<
     ScheduledTask,
     "name" | "prompt" | "schedule"
-  >[];
+  > & {
+    /** 接手原来的哪一条：这条建好后去掉它。 */
+    readonly replaces?: string;
+  })[];
 }
 
 export function createBotLifecycle(deps: {
@@ -62,7 +65,7 @@ export function createBotLifecycle(deps: {
   const unsubscribe = bots.store.subscribe(syncExecutors);
 
   async function create({ config, asks, timers }: BotDraft): Promise<Bot> {
-    // 建好就能干活，先标着实习，做几件真实的活再说靠不靠得住。
+    // 建好就能干活，标着实习，提醒用户头几次多看、多提意见。
     const bot = await bots.create({ ...config, isTrial: true });
     await deps.threads.ensure(bot.id, bot.name);
     for (const action of asks)
@@ -72,7 +75,7 @@ export function createBotLifecycle(deps: {
         project: null,
         bot: bot.id,
       });
-    for (const timer of timers)
+    for (const { replaces, ...timer } of timers) {
       await scheduledTasks.save({
         ...timer,
         executor: executorOf(bot.id),
@@ -80,6 +83,8 @@ export function createBotLifecycle(deps: {
         agent: "",
         notifications: "all",
       });
+      if (replaces) await scheduledTasks.change(replaces, { deleted: true });
+    }
     return bot;
   }
 

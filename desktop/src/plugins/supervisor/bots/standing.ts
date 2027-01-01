@@ -1,16 +1,16 @@
 /**
- * 一个 Bot 靠不靠得住，按它真实做过的活来定，不看它自己怎么说，也不由 Supervisor 随口定：
+ * 一个 Bot 带得怎样，按它真实做过的活来看，不看它自己怎么说，也不由 Supervisor 随口定：
  *
- * - 新建的先标「实习」：照样干活，连续几件一次通过、其中有一件用户看过或另外挑过错，就去掉；
+ * - 新建的先标「实习」：一句话建不出好用的 Bot，标着是提醒用户多看、多提意见；
+ *   他连着几次看过都没有要改的，就问他要不要放手，他点头才去掉。没看过的不算数；
  * - 同一份活打回两次，标「待改进」，写明是哪类活、差在哪；之后接连做对几件自动去掉；
  * - 标着的都能用，只是派活和收活的时候多留意。
  */
-import { critiqueOf } from "../works/critique.ts";
 import type { Matter } from "../matters/model.ts";
 import type { BotStore } from "./store.ts";
 import type { Bot } from "./model.ts";
 
-/** 连续几件一次通过，实习才算完。 */
+/** 用户连着几次看过都没有要改的，就问他要不要放手。 */
 export const trialGoal = 3;
 /** 标了待改进之后，再连续做对几件去掉。 */
 export const mendGoal = 2;
@@ -24,8 +24,8 @@ export interface Delivery {
   readonly isGood: boolean;
   /** 打回过几次，最近一次差在哪。 */
   readonly why: string;
-  /** 用户自己看过通过的，或经没参与的会话挑过错的。 */
-  readonly isChecked: boolean;
+  /** 用户自己看过通过的。 */
+  readonly isSeen: boolean;
 }
 
 /** 它做完、被收下的活，新的在前；没做完、不要了的不算。 */
@@ -47,7 +47,7 @@ export function deliveriesOf(
                 at,
                 isGood: !matter.rework,
                 why: matter.rework?.why ?? "",
-                isChecked: true,
+                isSeen: true,
               },
             ];
       const from = matters.find(({ id }) => id === parent.matterId);
@@ -59,9 +59,7 @@ export function deliveriesOf(
           at: work.endedAt ?? at,
           isGood: !work.rework,
           why: work.rework?.why ?? "",
-          isChecked:
-            critiqueOf(from) !== undefined ||
-            (from.outcome === "completed" && !from.endRecordId),
+          isSeen: from.outcome === "completed" && !from.endRecordId,
         },
       ];
     })
@@ -74,11 +72,34 @@ const streakOf = (deliveries: readonly Delivery[]) => {
   return broken < 0 ? deliveries : deliveries.slice(0, broken);
 };
 
-/** 实习到哪了，给人看的一句。 */
-export function trialText(bot: Bot, matters: readonly Matter[]): string {
-  const done = streakOf(deliveriesOf(bot.id, matters)).length;
-  return `新建的 Bot 处于实习阶段，优先承担易于挽回的工作。连续 ${trialGoal} 件一次通过，且其中至少 1 件经你验收或独立审查，即转为正式。当前 ${Math.min(done, trialGoal)} 件`;
+/** 用户连着几次看过它的活、都没有要改的：对话里点的，加上事项里亲自验收的。 */
+function seenGood(bot: Bot, matters: readonly Matter[]): number {
+  const { ok = 0, at: seenAt = 0, from = 0 } = bot.trial ?? {};
+  const deliveries = deliveriesOf(bot.id, matters);
+  const accepted = streakOf(deliveries).filter(
+    ({ isSeen, at }) => isSeen && at > from,
+  );
+  // 说没问题之后又返工过的，之前那几次不再算。
+  const isBroken = deliveries.some(({ isGood, at }) => !isGood && at > seenAt);
+  return (isBroken ? 0 : ok) + accepted.length;
 }
+/** 可以问用户要不要放手了；放不放由他定。 */
+export const canLetGo = (bot: Bot, matters: readonly Matter[]) =>
+  bot.isTrial === true && seenGood(bot, matters) >= trialGoal;
+
+/** 悬停时的一句：这段时间要用户做什么。 */
+export const trialHint = (bot: Bot, matters: readonly Matter[]) =>
+  canLetGo(bot, matters)
+    ? `实习中。最近 ${trialGoal} 次你都没有要改的，可以放手让它做了`
+    : "实习中，需要你带一带。交来的结果请仔细看，不合适就直接告诉它，它会照着改自己的做法";
+/** 说给 Supervisor 听的。 */
+export const trialText = (bot: Bot, matters: readonly Matter[]) =>
+  `还在实习，用户正在带它。他连着 ${seenGood(bot, matters)} 次看过没有要改的；满 ${trialGoal} 次可以问他要不要放手，放不放由他定`;
+
+const shortestResult = 80;
+/** 这一段像是交来的结果，值得请用户仔细看；应一声、反过来问他的不算。 */
+export const isResult = (reply: string) =>
+  reply.trim().length >= shortestResult && !/[？?][\s*_”」)）]*$/.test(reply);
 
 export const weakText = ({ what, why }: NonNullable<Bot["weak"]>[number]) =>
   `${what}：${why}`;
@@ -92,6 +113,23 @@ export function createStanding(deps: {
   const { bots } = deps;
 
   return {
+    /** 用户看过它交来的：没问题就往上数；有要改的、还想再带一带，从现在起重新数。 */
+    looked: (botId: string, isFine: boolean) =>
+      bots.change(botId, ({ trial }) => ({
+        trial: {
+          from: isFine ? (trial?.from ?? 0) : now(),
+          ok: isFine ? (trial?.ok ?? 0) + 1 : 0,
+          at: now(),
+        },
+      })),
+    /** 照他的意见改了做法：重新数；改好的这一稿他还没看过，接着请他看。 */
+    taught: (botId: string) =>
+      bots.change(botId, ({ trial }) => ({
+        trial: { from: now(), ok: 0, at: trial?.at ?? 0 },
+      })),
+    /** 用户说可以放手了：实习结束。 */
+    letGo: (botId: string) =>
+      bots.change(botId, () => ({ isTrial: false, trial: undefined })),
     /** 又打回了一次；到第二次就标出来。返回要告诉 Supervisor 的话。 */
     async struggled(
       botId: string,
@@ -112,24 +150,20 @@ export function createStanding(deps: {
     async settle(botId: string): Promise<string> {
       const bot = bots.get(botId);
       if (!bot) return "";
-      const deliveries = deliveriesOf(botId, deps.matters());
-      const streak = streakOf(deliveries);
-      const isDone =
+      const streak = streakOf(deliveriesOf(botId, deps.matters()));
+      // 刚够数时提一次，他不答应就不追着问。
+      const isReady =
         bot.isTrial === true &&
-        streak.length >= trialGoal &&
-        streak.some(({ isChecked }) => isChecked);
+        streak[0]?.isSeen === true &&
+        seenGood(bot, deps.matters()) === trialGoal;
       const left = (bot.weak ?? []).filter(
         ({ at }) => streak.filter((item) => item.at > at).length < mendGoal,
       );
       const isMended = left.length < (bot.weak?.length ?? 0);
-      if (!isDone && !isMended) return "";
-      await bots.change(botId, () => ({
-        ...(isDone ? { isTrial: false } : {}),
-        ...(isMended ? { weak: left } : {}),
-      }));
+      if (isMended) await bots.change(botId, () => ({ weak: left }));
       return [
-        isDone &&
-          `「${bot.name}」连续 ${trialGoal} 件一次通过，已经转正，顺口告诉用户一声。`,
+        isReady &&
+          `「${bot.name}」还在实习，用户最近 ${trialGoal} 次看它的活都没有要改的。顺口问他一句，以后要不要放手让它做；他答应了，用 bot_manage 的 let_go。`,
         isMended && `「${bot.name}」之前做不好的已经接连做对，标记去掉了。`,
       ]
         .filter(Boolean)
