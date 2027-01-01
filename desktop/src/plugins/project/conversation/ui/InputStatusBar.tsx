@@ -442,7 +442,7 @@ export function ModelTag(): React.JSX.Element {
         modelSelectionError
           ? `模型切换失败：${modelSelectionError}`
           : hoverLines([
-              `模型：${label ?? "—"}（仅本会话生效）`,
+              `模型：${label ?? "—"}（此 Agent 的新会话会优先使用上次确认的模型）`,
               thoughtLevel
                 ? `推理强度：${thoughtLevelName(thoughtLevel, thoughtLevel.current)}`
                 : "",

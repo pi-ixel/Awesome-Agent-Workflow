@@ -2165,6 +2165,7 @@ export function createSessionCoordinator({
       const binding = completeSessionIdentity(candidate, restoredId, {
         annotationDrafts: createFromDraft ? annotationDrafts : undefined,
         restored: restoredHistoric,
+        inheritModel: !restoredHistoric && !options.background,
         publish: () =>
           backfillSessionList(
             viewStore,

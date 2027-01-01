@@ -1,3 +1,4 @@
+import { preferredModel } from "../conversation/modelPreference.ts";
 import type { SessionPort } from "../../agentRuntime/types.ts";
 import { draftModelDomain, SessionClosedError } from "../../agentRuntime/service.ts";
 import { pathKey } from "../../../shared/panelPaths.ts";
@@ -17,12 +18,23 @@ interface SessionIdentity {
   readonly store: ReturnType<typeof createSessionStore>;
 }
 
+function selectPreferredModel(runtime: SessionIdentity) {
+  const state = runtime.store.getState();
+  if (!state.steerAgentId || state.pendingModelId !== null) return;
+  const modelId = preferredModel(state.steerAgentId);
+  if (
+    modelId && modelId !== state.currentModelId &&
+    state.availableModels.some((model) => model.modelId === modelId)
+  ) runtime.store.setState({ pendingModelId: modelId });
+}
+
 export function completeSessionIdentity(
   runtime: SessionIdentity,
   sessionId: string,
   options: {
     annotationDrafts?: AnnotationDraftService;
     restored?: boolean;
+    inheritModel?: boolean;
     publish: () => void;
   },
 ): void | Promise<void> {
@@ -41,6 +53,7 @@ export function completeSessionIdentity(
     runtime.session.models?.availableModels ?? [],
     runtime.session.models?.currentModelId ?? null,
   );
+  if (options.inheritModel) selectPreferredModel(runtime);
   state.setSessionModes(
     runtime.session.modes?.availableModes ?? [],
     runtime.session.modes?.currentModeId,
@@ -75,14 +88,20 @@ export function prepareDraftPromotion(
   publish: (sessionId: string) => void,
 ): void {
   const session = runtime.session;
+  let initialized = false;
   draftModelDomain(session).prepare(runtime.cwd ?? runtime.workspacePath, (models) => {
-    if (!runtime.disposed && !runtime.recovering && runtime.session === session)
+    if (!runtime.disposed && !runtime.recovering && runtime.session === session) {
       runtime.store
         .getState()
         .setSessionModels(
           models.availableModels,
           models.currentModelId ?? null,
         );
+      if (!initialized && models.availableModels.length && !session.sessionId) {
+        initialized = true;
+        selectPreferredModel(runtime);
+      }
+    }
   });
   const assertBound = () => {
     if (runtime.disposed || runtime.recovering || runtime.session !== session)

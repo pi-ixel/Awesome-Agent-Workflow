@@ -1,3 +1,4 @@
+import { rememberModel } from "./modelPreference.ts";
 import { createSteering } from "./steering.ts";
 import { blockedEditorReplay, blockedReference } from "./editorReplay.ts";
 import { editorFields, editorWire, readEditorContext, type EditorContext } from "./editorContext.ts";
@@ -226,7 +227,15 @@ export function createSessionActions(
   };
 
   let modelChangeGeneration = 0;
+  let manualModel: string | null = null;
+  const rememberConfirmed = (binding: SessionBinding, modelId: string) => {
+    if (manualModel === modelId && binding.steerAgentId) {
+      rememberModel(binding.steerAgentId, modelId);
+      manualModel = null;
+    }
+  };
   const resetModelSelection = () => {
+    manualModel = null;
     modelChangeGeneration += 1;
     set({
       pendingModelId: null,
@@ -274,6 +283,7 @@ export function createSessionActions(
             }
           }
           if (!ownsApplication()) return;
+          rememberConfirmed(binding, modelId);
           set({
             currentModelId: modelId,
             ...(get().pendingModelId === modelId
@@ -333,6 +343,7 @@ export function createSessionActions(
           }
         }
         if (!owns()) return false;
+        rememberConfirmed(binding, modelId);
         set({
           currentModelId: modelId,
           ...(get().pendingModelId === modelId
@@ -562,6 +573,9 @@ export function createSessionActions(
         )
       )
         return;
+      manualModel = modelId;
+      if (!isApplyingModel && modelId === currentModelId)
+        rememberConfirmed(binding, modelId);
       set({
         pendingModelId:
           !isApplyingModel && modelId === currentModelId ? null : modelId,
