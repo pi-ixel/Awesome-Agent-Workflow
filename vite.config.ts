@@ -117,8 +117,8 @@ export default defineConfig({
         : {
             ignored: [
               "**/src-tauri/**",
-              "**/workflow-engine-rs/**",
-              "**/prototypes/**",
+              "**/services/workflow-engine/**",
+              "**/services/**",
               "**/docs/**",
             ],
           },

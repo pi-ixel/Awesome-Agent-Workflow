@@ -78,7 +78,7 @@ pub(crate) fn binary_name() -> &'static str {
 /// 定位 `agent-browser` 可执行文件：
 /// 1. `AGENT_BROWSER_BIN` 环境变量显式指定；
 /// 2. Tauri 打包资源目录 `<resource_dir>/agent-browser/agent-browser(.exe)`；
-/// 3. 开发工作区 `<manifest_dir>/../agent-browser/dist/agent-browser(.exe)`；
+/// 3. 开发工作区 `<manifest_dir>/../services/agent-browser/dist/agent-browser(.exe)`；
 /// 4. 系统 PATH 中的 `agent-browser`。
 pub(crate) fn resolve_binary(app: Option<&AppHandle>) -> Result<PathBuf, String> {
     if let Ok(explicit) = std::env::var("AGENT_BROWSER_BIN") {
@@ -109,7 +109,7 @@ pub(crate) fn resolve_binary(app: Option<&AppHandle>) -> Result<PathBuf, String>
         }
     }
     let dev_dist = Path::new(env!("CARGO_MANIFEST_DIR"))
-        .join("../agent-browser/dist")
+        .join("../services/agent-browser/dist")
         .join(name);
     if dev_dist.is_file() {
         return Ok(dev_dist);

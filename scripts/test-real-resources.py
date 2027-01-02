@@ -30,7 +30,7 @@ with tempfile.TemporaryDirectory(prefix="d010-") as name:
     if root.drive.lower() == app.drive.lower():
         parser.error("请把 TEMP 和 TMP 设置到另一卷")
     shutil.copytree(app / "tinyasr", root / "tinyasr")
-    shutil.copyfile(desktop / "voice-input/dictionary.json", root / "dictionary.json")
+    shutil.copyfile(desktop / "services/voice-input/dictionary.json", root / "dictionary.json")
     key = Ed25519PrivateKey.generate()
     public = encode(key.public_key().public_bytes_raw())
     (root / "pub").write_text(public, encoding="ascii")

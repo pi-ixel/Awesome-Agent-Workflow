@@ -1,9 +1,9 @@
 /**
- * 构建并暂存 Rust 工作流服务（workflow-engine-rs 的 sidecar）。
+ * 构建并暂存 Rust 工作流服务（services/workflow-engine 的 sidecar）。
  *
  * - 默认 release（`npm run workflow:build`，也是打包时的工作流服务构建入口）；
  * - `--debug` 走 debug profile（`npm run workflow:build:debug`，dev 迭代快）；
- * - 产物统一暂存到 workflow-engine-rs/dist/workflow_service(.exe)——tauri
+ * - 产物统一暂存到 services/workflow-engine/dist/workflow_service(.exe)——tauri
  *   bundle 的 resources 指向这个稳定路径，target/ 目录不直接进包。
  *   预置工作流（workflows/）和独立的问题池 MCP 与可执行文件一同暂存。
  */
@@ -14,7 +14,7 @@ import { join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 
 const root = fileURLToPath(new URL("..", import.meta.url));
-const crate = join(root, "workflow-engine-rs");
+const crate = join(root, "services/workflow-engine");
 const targetDir = process.env.CARGO_TARGET_DIR ? resolve(process.env.CARGO_TARGET_DIR) : join(crate, "target");
 const debug = process.argv.includes("--debug");
 const cachedRelease = !debug && process.argv.includes("--cached-release");
@@ -45,7 +45,7 @@ if (cachedRelease) {
   await copyFile(join(targetProfile, exeName), stagedExecutable);
 }
 // The question tracker remains a separate MCP executable owned by the run.
-const trackerSource = join(root, "..", "skills", "question-tracker-mcp", "bin", process.platform === "win32" ? "windows" : "linux", process.platform === "win32" ? "mcp_server.exe" : "mcp_server");
+const trackerSource = join(root, "services", "question-tracker", "bin", process.platform === "win32" ? "windows" : "linux", process.platform === "win32" ? "mcp_server.exe" : "mcp_server");
 const trackerName = process.platform === "win32" ? "question-tracker.exe" : "question-tracker";
 async function copyTrackerIfChanged(destination) {
   const digest = (content) => createHash("sha256").update(content).digest("hex");

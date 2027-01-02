@@ -1,1 +1,1 @@
-{"bundle":{"resources":{"../voice-input/dist/":"voice-input/"}}}
+{"bundle":{"resources":{"../services/voice-input/dist/":"voice-input/"}}}

@@ -288,7 +288,7 @@ pub(crate) fn sidecar_exe<R: tauri::Runtime>(app: &AppHandle<R>) -> PathBuf {
         return PathBuf::from(path);
     }
     let bundled =
-        PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../sidecar/deskpilot/deskpilot.exe");
+        PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../services/deskpilot/deskpilot.exe");
     if bundled.is_file() {
         return bundled;
     }
@@ -299,7 +299,7 @@ pub(crate) fn sidecar_exe<R: tauri::Runtime>(app: &AppHandle<R>) -> PathBuf {
 }
 
 fn sidecar_policy<R: tauri::Runtime>(app: &AppHandle<R>) -> PathBuf {
-    let bundled = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../sidecar/deskpilot/policy.yml");
+    let bundled = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../services/deskpilot/policy.yml");
     if bundled.is_file() {
         return bundled;
     }
@@ -4008,7 +4008,7 @@ fn main() {
         let _environment = ENVIRONMENT.lock().unwrap();
         let temporary = tempfile::tempdir().unwrap();
         let executable =
-            PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../sidecar/deskpilot/deskpilot.exe");
+            PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../services/deskpilot/deskpilot.exe");
         unsafe {
             std::env::set_var("AAW_DESKPILOT_EXE", &executable);
             std::env::set_var("AAW_DESKPILOT_HOME", temporary.path().join("home"));
@@ -4116,7 +4116,7 @@ fn main() {
         let _environment = ENVIRONMENT.lock().unwrap();
         let temporary = tempfile::tempdir().unwrap();
         let executable =
-            PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../sidecar/deskpilot/deskpilot.exe");
+            PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../services/deskpilot/deskpilot.exe");
         let integration_home = std::env::var_os("AAW_DESKPILOT_HOME")
             .map(PathBuf::from)
             .unwrap_or_else(|| temporary.path().join("home"));
@@ -4265,7 +4265,7 @@ fn main() {
         let _environment = ENVIRONMENT.lock().unwrap();
         let temporary = tempfile::tempdir().unwrap();
         let executable =
-            PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../sidecar/deskpilot/deskpilot.exe");
+            PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../services/deskpilot/deskpilot.exe");
         unsafe {
             std::env::set_var("AAW_DESKPILOT_EXE", &executable);
             std::env::set_var("AAW_DESKPILOT_HOME", temporary.path().join("home"));

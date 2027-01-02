@@ -4,12 +4,12 @@ param([Parameter(Mandatory)][string]$Output,
 $ErrorActionPreference="Stop"
 $env:VITE_FULL_OFFLINE="1"
 New-Item -ItemType Directory -Path $Output -Force | Out-Null
-& ./voice-input/stage.ps1 -Model $Model
+& ./services/voice-input/stage.ps1 -Model $Model
 $flags=@("build","--bundles","nsis","--features","full-offline","--config","src-tauri/tauri.full-offline.conf.json")
 if($Prepared){
 & ./node_modules/.bin/vite.cmd build
 if($LASTEXITCODE){throw "frontend failed"}
-$flags+=@("--config","voice-input/prepared.json")
+$flags+=@("--config","services/voice-input/prepared.json")
 }
 & ./node_modules/.bin/tauri.cmd @flags
 if($LASTEXITCODE){throw "bundle failed"}

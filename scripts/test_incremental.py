@@ -248,7 +248,7 @@ class Release(unittest.TestCase):
         import shutil
 
         shutil.copyfile(
-            Path(__file__).parents[1] / "voice-input" / "dictionary.json",
+            Path(__file__).parents[1] / "services/voice-input" / "dictionary.json",
             self.root / "dictionary.json",
         )
         env = dict(

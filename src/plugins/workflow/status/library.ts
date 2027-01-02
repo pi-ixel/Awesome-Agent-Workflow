@@ -1,6 +1,6 @@
 /**
  * 工作流库的引擎返回 → 界面类型（宽容解析，坏数据不炸面板）。
- * 引擎侧见 workflow-engine-rs/src/package.rs 与 workflow_service.rs 的
+ * 引擎侧见 services/workflow-engine/src/package.rs 与 workflow_service.rs 的
  * `workflows` / `workflow` 请求。
  */
 import type {

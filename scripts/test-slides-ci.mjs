@@ -5,7 +5,7 @@ import { fileURLToPath } from "node:url";
 import { join } from "node:path";
 
 const cwd = fileURLToPath(
-  new URL("../prototypes/presentation/", import.meta.url),
+  new URL("../services/presentation/", import.meta.url),
 );
 const dir = join(cwd, "target", "ci-tests");
 const test = join(dir, "slides-tests.exe");

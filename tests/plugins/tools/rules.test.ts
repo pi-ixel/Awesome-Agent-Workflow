@@ -158,7 +158,7 @@ it("the framework file list the manual prints is the exact one the checker uses"
 it("keeps the manual and the checker on the same rule ids", () => {
   // vitest 在 jsdom 环境下 import.meta.url 不是 file:，用 cwd 定位仓库根更稳。
   const manual = readFileSync(
-    resolve(process.cwd(), "../skills/tool-dev/SKILL.md"),
+    resolve(process.cwd(), "skills/tool-dev/SKILL.md"),
     "utf8",
   );
   const guide = toolGuide({ id: "demo", name: "演示" });
@@ -172,7 +172,7 @@ it("the committed skill manual is exactly the generated one (no drift)", () => {
   // 仓库里的 SKILL.md 是 `npm run tools:guide-skill` 的产物，不允许手改——
   // 一旦手改就会和运行时写进用户技能目录的版本漂移（历史上真实发生过）。
   const manual = readFileSync(
-    resolve(process.cwd(), "../skills/tool-dev/SKILL.md"),
+    resolve(process.cwd(), "skills/tool-dev/SKILL.md"),
     "utf8",
   );
   expect(manual).toBe(toolGuideSkill());

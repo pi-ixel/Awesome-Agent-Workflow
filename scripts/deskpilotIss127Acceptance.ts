@@ -1,3 +1,4 @@
+import { resolve } from "node:path";
 import { execFileSync, spawn } from "node:child_process";
 import { existsSync, readFileSync, writeFileSync } from "node:fs";
 import { createServer } from "node:http";
@@ -467,7 +468,7 @@ async function openRealSession() {
     if (!project) throw new Error("AAW 项目服务未就绪");
     window.__iss127Project = project;
     const result = await project.sessions.openSession(
-      "C:/code/workspace/Awesome-Agent-Workflow/desktop/audit/aaw-manual/workspace-glass",
+      resolve(import.meta.dirname, "../audit/aaw-manual/workspace-glass"),
       { forceNew: true },
     );
     return result.sessionId;

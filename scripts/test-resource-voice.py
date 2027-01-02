@@ -29,7 +29,7 @@ with tempfile.TemporaryDirectory() as tmp:
         inputs[2]["text"],
     ]
 
-    data = Path(__file__).resolve().parents[1] / "voice-input" / "dist"
+    data = Path(__file__).resolve().parents[1] / "services/voice-input" / "dist"
     exe = Path(sys.argv[1]).resolve()
     result = subprocess.run(
         [exe, "--probe", "model"], cwd=data, capture_output=True, check=True, timeout=15

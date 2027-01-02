@@ -1,8 +1,8 @@
 //! Desktop-owned workflow service process. It survives a WebView reload.
 //!
-//! 服务本体是 workflow-engine-rs 构建的 sidecar，定义、知识和独立问题池
+//! 服务本体是 services/workflow-engine 构建的 sidecar，定义、知识和独立问题池
 //! 随可执行文件提供，一次运行使用固定快照。debug 构建优先用
-//! workflow-engine-rs/target/debug 的增量产物（beforeDevCommand 构建），
+//! services/workflow-engine/target/debug 的增量产物（beforeDevCommand 构建），
 //! 发布构建使用随包资源（workflow:build 暂存到 dist/ 后由 tauri 打包）。
 use std::path::PathBuf;
 use std::process::Stdio;
@@ -45,9 +45,9 @@ fn log_tail(path: &std::path::Path, lines: usize) -> Vec<String> {
 pub(crate) fn sidecar_path(app: &tauri::AppHandle) -> Result<PathBuf, String> {
     let exe = if cfg!(windows) { "workflow_service.exe" } else { "workflow_service" };
     if cfg!(debug_assertions) {
-        let debug = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../workflow-engine-rs/target/debug").join(exe);
+        let debug = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../services/workflow-engine/target/debug").join(exe);
         if debug.is_file() { return Ok(debug); }
-        let staged = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../workflow-engine-rs/dist").join(exe);
+        let staged = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../services/workflow-engine/dist").join(exe);
         if staged.is_file() { return Ok(staged); }
         return Err("Rust 工作流服务尚未构建，请先运行 npm run workflow:build:debug".into());
     }
@@ -178,8 +178,8 @@ mod tests {
         // debug 解析在两个候选都不存在时必须显式报构建指引，不静默返回
         // 不存在的路径（spawn 失败信息会更难读）。
         let exe = if cfg!(windows) { "workflow_service.exe" } else { "workflow_service" };
-        let debug = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../workflow-engine-rs/target/debug").join(exe);
-        let staged = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../workflow-engine-rs/dist").join(exe);
+        let debug = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../services/workflow-engine/target/debug").join(exe);
+        let staged = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../services/workflow-engine/dist").join(exe);
         if debug.is_file() || staged.is_file() {
             return; // 本机已构建：解析必成功，路径形态由 e2e 覆盖
         }

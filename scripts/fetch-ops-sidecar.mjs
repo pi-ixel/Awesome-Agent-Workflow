@@ -7,7 +7,7 @@ import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 
-const sidecarDir = fileURLToPath(new URL("../ops-sidecar/", import.meta.url));
+const sidecarDir = fileURLToPath(new URL("../services/ops-sidecar/", import.meta.url));
 const dist = join(sidecarDir, "dist");
 const receipt = join(sidecarDir, ".build-receipt.json");
 const manifestBytes = await readFile(join(sidecarDir, "version.json"));

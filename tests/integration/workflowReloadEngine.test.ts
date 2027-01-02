@@ -17,7 +17,7 @@ import { attachNodeSessionHost, type NodeSessionPort } from "../../src/plugins/w
 import type { WorkflowEvent } from "../../src/plugins/workflow/engine/protocol.ts";
 import { standardAcpPeer } from "../helpers/standardAcpPeer.ts";
 
-const binary = resolve("workflow-engine-rs/dist", process.platform === "win32" ? "workflow_service.exe" : "workflow_service");
+const binary = resolve("services/workflow-engine/dist", process.platform === "win32" ? "workflow_service.exe" : "workflow_service");
 const realEngineTest = existsSync(binary) ? it : it.skip;
 
 realEngineTest.each([true, false])("real engine reconnects through the selected Agent after reload (loadSession=%s)", async (supportsLoad) => {

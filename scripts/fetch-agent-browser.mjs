@@ -3,7 +3,7 @@ import { chmod, mkdir, readFile, rename, rm, writeFile } from "node:fs/promises"
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 
-const sidecarDir = fileURLToPath(new URL("../agent-browser/", import.meta.url));
+const sidecarDir = fileURLToPath(new URL("../services/agent-browser/", import.meta.url));
 const dist = join(sidecarDir, "dist");
 const receipt = join(sidecarDir, ".fetch-receipt.json");
 const manifestBytes = await readFile(join(sidecarDir, "version.json"));

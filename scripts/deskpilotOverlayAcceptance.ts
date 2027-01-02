@@ -1,3 +1,4 @@
+import { resolve } from "node:path";
 import { execFileSync, spawn } from "node:child_process";
 import { mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { createServer } from "node:http";
@@ -36,7 +37,7 @@ type ToolPayload = {
 
 const acceptanceWorkspace =
   process.env.AAW_ACCEPTANCE_WORKSPACE ??
-  "C:/code/workspace/Awesome-Agent-Workflow/desktop/audit/aaw-manual/workspace-glass";
+  resolve(import.meta.dirname, "../audit/aaw-manual/workspace-glass");
 
 const win32Definitions = String.raw`
 using System;
@@ -161,7 +162,7 @@ if ($action -eq 'list') {
   Stop-Process -Id $values.pid;
 } elseif ($action -eq 'stop-sidecar') {
   Get-CimInstance Win32_Process -Filter "Name='deskpilot.exe'" |
-    Where-Object { $_.ExecutablePath -eq ${JSON.stringify(process.env.AAW_DESKPILOT_SIDECAR_EXE ?? "C:/code/workspace/Awesome-Agent-Workflow/desktop/sidecar/deskpilot/deskpilot.exe")} } |
+    Where-Object { $_.ExecutablePath -eq ${JSON.stringify(process.env.AAW_DESKPILOT_SIDECAR_EXE ?? resolve(import.meta.dirname, "../services/deskpilot/deskpilot.exe"))} } |
     ForEach-Object { Stop-Process -Id $_.ProcessId };
 } elseif ($action -eq 'hold-escape') {
   $registered = [DeskPilotAcceptanceNative]::RegisterHotKey([IntPtr]::Zero, 53101, 0, 0x1b);
@@ -2053,7 +2054,7 @@ async function verifyMultiSessionResume() {
   let sessionA: string;
   let sessionB: string;
   const workspace =
-    "C:/code/workspace/Awesome-Agent-Workflow/desktop/audit/aaw-manual/workspace-glass";
+    resolve(import.meta.dirname, "../audit/aaw-manual/workspace-glass");
   try {
     await invoke(client, "deskpilot_shutdown");
     sessionA = await openRealSession(client);

@@ -11,7 +11,7 @@ use serde_json::{Value, json};
 use std::{path::PathBuf, sync::Arc};
 
 /// 按既有规则解析 tracker 可执行文件：服务 exe 同目录优先，开发态回落
-/// 仓库 skills/question-tracker-mcp/bin（构建脚本把两者暂存到同一目录）。
+/// 仓库 services/question-tracker/bin（构建脚本把两者暂存到同一目录）。
 fn tracker_executable() -> Result<PathBuf, String> {
     let name = if cfg!(windows) {
         "question-tracker.exe"
@@ -28,7 +28,7 @@ fn tracker_executable() -> Result<PathBuf, String> {
             "linux/mcp_server"
         };
         path = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
-            .join("../../skills/question-tracker-mcp/bin")
+            .join("../question-tracker/bin")
             .join(platform);
     }
     if !path.is_file() {

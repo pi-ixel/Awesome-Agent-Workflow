@@ -95,7 +95,7 @@ public String listing(){return "";}
             "Caller.java".into(),
             std::fs::read_to_string(
                 std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
-                    .join("../java-navigation-g1/fixture/Caller.java"),
+                    .join("../tools/java-navigation-g1/fixture/Caller.java"),
             )
             .unwrap()
             .into(),
@@ -104,7 +104,7 @@ public String listing(){return "";}
             "Api.java".into(),
             std::fs::read_to_string(
                 std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
-                    .join("../java-navigation-g1/fixture/Api.java"),
+                    .join("../tools/java-navigation-g1/fixture/Api.java"),
             )
             .unwrap()
             .into(),

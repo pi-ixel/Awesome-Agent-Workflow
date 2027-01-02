@@ -43,7 +43,7 @@ const buildSlides = () =>
 
 async function prepareSlides() {
   if (!ciRelease) return buildSlides();
-  const root = new URL("../prototypes/presentation/", import.meta.url);
+  const root = new URL("../services/presentation/", import.meta.url);
   // 摘要保留在 dist 外，避免被打进安装包。
   const receipt = new URL(".release.sha256", root);
   const binary = process.platform === "win32" ? "aaw-slides.exe" : "aaw-slides";

@@ -897,7 +897,7 @@ pub(super) async fn sync(app: &AppHandle, requested: bool) {
     change(app, |s| s.voice_updates = available);
 }
 
-const BUILTIN: &str = include_str!("../../../voice-input/bundled.json");
+const BUILTIN: &str = include_str!("../../../services/voice-input/bundled.json");
 type Digests<'a> = std::collections::BTreeMap<&'a str, String>;
 const PATHS: [&str; 2] = ["tinyasr/zh.tzf", "tinyasr/silero_vad.onnx"];
 fn same_file(a: &File, b: &File) -> bool {

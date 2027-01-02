@@ -19,7 +19,7 @@ use std::{
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
 pub struct TrackerStartParams {
     /// tracker 可执行文件路径（引擎按既有规则解析：服务 exe 同目录，
-    /// 开发态回落仓库 skills/question-tracker-mcp/bin）。
+    /// 开发态回落仓库 services/question-tracker/bin）。
     pub executable: PathBuf,
     /// tracker 进程的工作目录：池子状态文件路径规则按 cwd 派生，必须与
     /// 迁移前一致（`QUESTION_TRACKER_HOME/<cwd 派生名>`）。

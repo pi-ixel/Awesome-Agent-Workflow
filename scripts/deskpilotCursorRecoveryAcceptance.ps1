@@ -7,7 +7,7 @@
 
 $ErrorActionPreference = "Stop"
 $desktopRoot = Split-Path -Parent $PSScriptRoot
-$sidecarPath = [IO.Path]::GetFullPath((Join-Path $desktopRoot "sidecar/deskpilot/deskpilot.exe"))
+$sidecarPath = [IO.Path]::GetFullPath((Join-Path $desktopRoot "services/deskpilot/deskpilot.exe"))
 $resolvedEvidence = [IO.Path]::GetFullPath((Join-Path $desktopRoot $EvidencePath))
 
 Add-Type -TypeDefinition @"

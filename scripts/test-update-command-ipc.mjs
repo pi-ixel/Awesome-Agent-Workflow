@@ -1193,14 +1193,14 @@ async function prepareInstalledUpdate(binary, config, updates, privateKey, build
   assert.doesNotMatch(isolatedSource, /AAWDesktop\.OpenProject|aaw\.exe" path (?:add|remove)/);
   await fs.writeFile(template, isolatedSource);
   // Full NSIS installs require both TinyASR files before committing the swap.
-  const assets = JSON.parse(await fs.readFile("voice-input/bundled.json", "utf8"));
+  const assets = JSON.parse(await fs.readFile("services/voice-input/bundled.json", "utf8"));
   for (const [file, expected] of Object.entries(assets)) {
-    const data = await fs.readFile(path.join("voice-input/dist", file));
+    const data = await fs.readFile(path.join("services/voice-input/dist", file));
     assert.equal(createHash("sha256").update(data).digest("hex"), expected, file);
   }
   const bundle = {
     windows: { nsis: { template } },
-    resources: { "../voice-input/dist/tinyasr/": "voice-input/tinyasr/" },
+    resources: { "../services/voice-input/dist/tinyasr/": "voice-input/tinyasr/" },
   };
   await fs.copyFile(binary, path.join(debug, "desktop.exe"));
   await fs.copyFile(path.resolve(binary, "../../aaw.exe"), path.join(debug, "aaw.exe"));

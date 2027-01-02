@@ -3,7 +3,7 @@
 [CmdletBinding()]
 param([switch]$StageOnly)
 $ErrorActionPreference = 'Stop'
-$repoDesktop = Join-Path (git -C $PSScriptRoot rev-parse --show-toplevel) "desktop"
+$repoDesktop = git -C $PSScriptRoot rev-parse --show-toplevel
 $versions = [ordered]@{
     '1e5ac1f8b3a36b167ede1b56b20ed54c3a5bb1c5' = '7-10-9'
     'c8331eafd054a0fff565670def526a88e27811c6' = '9-15-11'
@@ -20,7 +20,7 @@ $target = Join-Path $base 'target'
 foreach ($rev in $versions.Keys) {
     $zip = Join-Path $base "$rev.zip"
     $dest = Join-Path $base $rev
-    git -C "$repoDesktop" archive --format=zip --output=$zip $rev -- java-navigation-g1 src-tauri/src/language_services
+    git -C "$repoDesktop" archive --format=zip --output=$zip "${rev}:desktop" -- java-navigation-g1 src-tauri/src/language_services
     if ($LASTEXITCODE) { throw "Missing snapshot $rev" }
     Expand-Archive -LiteralPath $zip -DestinationPath $dest
     $crate = Join-Path $dest 'java-navigation-g1'

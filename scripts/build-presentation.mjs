@@ -14,7 +14,7 @@ import { join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 
 const crate = fileURLToPath(
-  new URL("../prototypes/presentation/", import.meta.url),
+  new URL("../services/presentation/", import.meta.url),
 );
 const profile = process.argv.includes("--debug") ? "debug" : "release";
 const target = process.env.CARGO_TARGET_DIR

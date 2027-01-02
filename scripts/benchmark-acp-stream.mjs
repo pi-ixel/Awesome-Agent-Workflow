@@ -1,4 +1,4 @@
-// 在 desktop/ 运行 node scripts/benchmark-acp-stream.mjs。仅连接本机测试对端，报文内的命令不会执行。
+// 在仓库根目录运行 node scripts/benchmark-acp-stream.mjs。仅连接本机测试对端，报文内的命令不会执行。
 /* global window, document, location, MutationObserver, requestAnimationFrame */
 import { readFileSync } from "node:fs";
 import { createServer } from "vite";

@@ -6,8 +6,8 @@ import subprocess
 import sys
 import tempfile
 
-desktop = Path(__file__).resolve().parents[2]
-dist = desktop / "voice-input/dist"
+desktop = Path(__file__).resolve().parents[3]
+dist = desktop / "services/voice-input/dist"
 compiler = os.environ.get("AAW_MAKENSIS") or Path(os.environ["LOCALAPPDATA"]) / "tauri/NSIS-3.13/makensis.exe"
 template = (desktop / "src-tauri/installer/installer.nsi").read_text(encoding="utf8")
 block = template.split("  ; Copy main executable", 1)[1].split("  ; Copy external binaries", 1)[0]
@@ -55,7 +55,7 @@ FunctionEnd
         package = root / (name + ".exe")
         subprocess.run(f'"{package}" /S /UPDATE /D={dest}', check=True, timeout=90)
         voice = dest / "voice-input"
-        subprocess.run([sys.executable, "-X", "utf8", desktop / "voice-input/tests/trial.py",
+        subprocess.run([sys.executable, "-X", "utf8", desktop / "services/voice-input/tests/trial.py",
                         voice / "aaw-voice.exe"], check=True)
         for source, relative in names.items():
             assert (dest / relative).read_bytes() == source.read_bytes(), relative

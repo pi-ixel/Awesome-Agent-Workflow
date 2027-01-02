@@ -28,10 +28,10 @@ export default tseslint.config(
       "src-tauri/gen/**",
       // Tauri 原版脚本由 Rust 构建时填入模板变量，不参与本项目的 JS lint。
       "src-tauri/vendor/**",
-      "prototypes/presentation/vendor/**",
+      "services/presentation/vendor/**",
       // 迭代 1 交互原型的快照，依赖确认时的看板源码，不再构建。
       "prototypes/supervisor/**",
-      "prototypes/presentation/target/**",
+      "services/presentation/target/**",
       "node_modules/**",
       ".office-build/**",
       // ZCode 本地运行时产物（workflow 草稿/运行脚本）与界面设计评审留档：
@@ -135,7 +135,7 @@ export default tseslint.config(
   },
   // 原型验收通过 Node 启动浏览器，页面回调使用浏览器全局。
   {
-    files: ["prototypes/presentation/verify-*.{cjs,mjs}", "java-navigation-g1/smoke.mjs"],
+    files: ["services/presentation/verify-*.{cjs,mjs}", "tools/java-navigation-g1/smoke.mjs"],
     languageOptions: {
       globals: globals.browser,
     },
@@ -145,7 +145,7 @@ export default tseslint.config(
   },
   // Playwright 回调读取嵌入式编辑器脚本提供的状态。
   {
-    files: ["prototypes/presentation/verify-{ui,native-presentation}.cjs"],
+    files: ["services/presentation/verify-{ui,native-presentation}.cjs"],
     languageOptions: {
       globals: {
         state: "readonly", page: "readonly", objectNumber: "readonly",

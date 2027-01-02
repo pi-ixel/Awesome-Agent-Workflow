@@ -57,7 +57,7 @@ await build({
 });
 const guide = await import(pathToFileURL(skillEntry).href);
 const skillMd = guide.toolGuideSkill();
-const target = join(dirname(desktop), "skills", "tool-dev", "SKILL.md");
+const target = join(desktop, "skills", "tool-dev", "SKILL.md");
 mkdirSync(dirname(target), { recursive: true });
 writeFileSync(target, skillMd);
 // 同步配套参考卡与零依赖测试基座到仓库 skills/tool-dev/，保持与前端运行时打包同一真源。

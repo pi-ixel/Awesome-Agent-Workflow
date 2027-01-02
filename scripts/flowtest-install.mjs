@@ -1,5 +1,5 @@
 /**
- * 把复测用工作流（workflow-engine-rs/testdata/aaw-flowtest）装进测试实例的「我的工作流」。
+ * 把复测用工作流（services/workflow-engine/testdata/aaw-flowtest）装进测试实例的「我的工作流」。
  *
  *   node scripts/flowtest-install.mjs [--identifier com.aaw.desktop.flowtest]
  *
@@ -23,7 +23,7 @@ if (!appData) {
   console.error("找不到 APPDATA。");
   process.exit(1);
 }
-const source = join(dirname(fileURLToPath(import.meta.url)), "..", "workflow-engine-rs", "testdata", "aaw-flowtest");
+const source = join(dirname(fileURLToPath(import.meta.url)), "..", "services/workflow-engine", "testdata", "aaw-flowtest");
 const target = join(appData, identifier, "workflow-engine", "workflows", "aaw-flowtest");
 await rm(target, { recursive: true, force: true });
 await cp(source, target, { recursive: true });

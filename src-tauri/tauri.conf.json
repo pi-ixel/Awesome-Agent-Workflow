@@ -34,11 +34,11 @@
   "bundle": {
     "active": true,
     "resources": {
-      "../workflow-engine-rs/dist/": "workflow-engine/",
-      "../prototypes/presentation/dist/": "presentation/",
-      "../ops-sidecar/dist/": "ops-sidecar/",
-      "../agent-browser/dist/": "agent-browser/",
-      "../sidecar/deskpilot/": "deskpilot/"
+      "../services/workflow-engine/dist/": "workflow-engine/",
+      "../services/presentation/dist/": "presentation/",
+      "../services/ops-sidecar/dist/": "ops-sidecar/",
+      "../services/agent-browser/dist/": "agent-browser/",
+      "../services/deskpilot/": "deskpilot/"
     },
     "windows": {
       "nsis": {

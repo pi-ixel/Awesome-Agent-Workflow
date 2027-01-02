@@ -16,7 +16,7 @@
     "format:check": "prettier --check .",
     "test": "vitest run",
     "test:visual": "playwright test",
-    "test:presentation-perf": "node prototypes/presentation/verify-history-perf.cjs",
+    "test:presentation-perf": "node services/presentation/verify-history-perf.cjs",
     "ui:audit": "tsx scripts/reportUiInventory.ts",
     "tauri": "tauri",
     "codehub:demo": "node scripts/codehub-mock/dev.mjs --review-only",

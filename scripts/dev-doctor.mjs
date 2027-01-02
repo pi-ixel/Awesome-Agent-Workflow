@@ -7,7 +7,7 @@
  * 实际踩过的两种占用：
  *
  * 1. 上一次 dev 没退干净：`desktop.exe` 或它拉起的 `workflow_service.exe`
- *    还在跑，`cargo`/`copyFile` 动不了 `target/debug`、`workflow-engine-rs/dist`。
+ *    还在跑，`cargo`/`copyFile` 动不了 `target/debug`、`services/workflow-engine/dist`。
  * 2. 上一次的 vite 还占着 1420（beforeDevCommand 失败时子进程常常不跟着退），
  *    下一次直接 `Port 1420 is already in use`。
  *
@@ -29,13 +29,12 @@ import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 
 const root = fileURLToPath(new URL("..", import.meta.url));
-const repoRoot = fileURLToPath(new URL("..", new URL("..", import.meta.url)));
 const fix = process.argv.includes("--fix");
 const devPort = 1420;
 /** 会被 dev 流程写入的产物：写不进去就是被占用了。 */
 const artifacts = [
   "src-tauri/target/debug/desktop.exe",
-  "workflow-engine-rs/dist/workflow_service.exe",
+  "services/workflow-engine/dist/workflow_service.exe",
 ];
 const watched = ["desktop.exe", "workflow_service.exe"];
 
@@ -60,15 +59,13 @@ const normalize = (value) => value.replace(/\\/g, "/").toLowerCase();
 const inRepo = (path) => {
   if (!path) return false;
   const value = normalize(path);
-  return (
-    value.startsWith(normalize(root)) || value.startsWith(normalize(repoRoot))
-  );
+  return value.startsWith(normalize(root));
 };
 /** 命令行：路径可能出现在任意位置（`"node" "E:\...\vite.js"`），只能查包含。 */
 const commandInRepo = (command) => {
   if (!command) return false;
   const value = normalize(command);
-  return value.includes(normalize(root)) || value.includes(normalize(repoRoot));
+  return value.includes(normalize(root));
 };
 
 /**

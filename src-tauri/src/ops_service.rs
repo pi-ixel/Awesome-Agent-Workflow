@@ -66,7 +66,7 @@ fn sidecar_path(app: &tauri::AppHandle) -> Result<PathBuf, String> {
     };
     if cfg!(debug_assertions) {
         let staged = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
-            .join("../ops-sidecar/dist")
+            .join("../services/ops-sidecar/dist")
             .join(exe);
         if staged.is_file() {
             return Ok(staged);

@@ -379,7 +379,7 @@ export interface RunSessionLinks {
 }
 
 // ---------------------------------------------------------------------------
-// 工作流库（引擎 workflows / workflow；源码格式见 workflow-engine-rs/docs）
+// 工作流库（引擎 workflows / workflow；源码格式见 services/workflow-engine/docs）
 // ---------------------------------------------------------------------------
 
 /** 起点需要的一项输入。 */

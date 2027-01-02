@@ -91,7 +91,7 @@ fn executable(app: &tauri::AppHandle) -> Result<PathBuf, String> {
     };
     let dir = if cfg!(debug_assertions) {
         let root = Path::new(env!("CARGO_MANIFEST_DIR"))
-            .join("../prototypes/presentation/target/desktop-dist");
+            .join("../services/presentation/target/desktop-dist");
         dev_directory(&root)?
     } else {
         app.path()

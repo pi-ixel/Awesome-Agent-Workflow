@@ -128,7 +128,7 @@ tauri-runtime-wry = "2.13.0"
 
 [[bin]]
 name = "navigation-probe"
-path = "../java-navigation-g1/native.rs"
+path = "../tools/java-navigation-g1/native.rs"
 required-features = ["navigation-probe"]
 test = false
 

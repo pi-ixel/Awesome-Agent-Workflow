@@ -4,7 +4,7 @@ import { resolve } from "node:path";
 import { expect, it } from "vitest";
 
 const root = resolve(import.meta.dirname, "../../..");
-const directory = resolve(root, "sidecar/deskpilot");
+const directory = resolve(root, "services/deskpilot");
 const executable = resolve(directory, "deskpilot.exe");
 const manifestPath = resolve(directory, "manifest.json");
 const policyPath = resolve(directory, "policy.yml");
@@ -51,5 +51,5 @@ it("Tauri 打包配置包含独立 DeskPilot 资源目录", () => {
     resolve(root, "src-tauri/tauri.conf.json"),
     "utf8",
   );
-  expect(configuration).toContain('"../sidecar/deskpilot/": "deskpilot/"');
+  expect(configuration).toContain('"../services/deskpilot/": "deskpilot/"');
 });

@@ -36,7 +36,7 @@ mod uuid {
 // Compile both production modules in one crate, as Desktop does. This keeps
 // the generation check private to its crate, including in the fixture.
 #[allow(dead_code)]
-#[path = "../../src-tauri/src/language_services/mod.rs"]
+#[path = "../../../src-tauri/src/language_services/mod.rs"]
 mod language_services;
 mod storage_preferences {
     use super::*;
@@ -95,7 +95,7 @@ impl Drop for Scope {
         }
     }
 }
-#[path = "../../src-tauri/src/live_navigation/lifecycle.rs"]
+#[path = "../../../src-tauri/src/live_navigation/lifecycle.rs"]
 mod lifecycle;
 #[test]
 fn last_reader_and_exit() {
@@ -257,7 +257,7 @@ fn native_policy_restart_and_disable() {
         lifecycle::finish_registry();
     }
 }
-#[path = "../../src-tauri/src/live_navigation/private.rs"]
+#[path = "../../../src-tauri/src/live_navigation/private.rs"]
 mod private;
 #[cfg(windows)]
 #[test]
@@ -275,7 +275,7 @@ fn owner_directory_is_rechecked() {
     std::fs::create_dir_all(other.join("navigation-v1")).unwrap();
     assert!(private::home(&other, &other, true).is_none());
 }
-#[path = "../../src-tauri/src/live_navigation/memory.rs"]
+#[path = "../../../src-tauri/src/live_navigation/memory.rs"]
 mod memory;
 #[cfg(all(windows, target_arch = "x86_64"))]
 #[test]

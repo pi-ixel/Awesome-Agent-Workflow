@@ -173,7 +173,7 @@ fn cursor_guardian_exe<R: Runtime>(app: &AppHandle<R>) -> std::path::PathBuf {
     #[cfg(test)]
     {
         let bundled = std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR"))
-            .join("../sidecar/deskpilot/deskpilot.exe");
+            .join("../services/deskpilot/deskpilot.exe");
         if bundled.is_file() {
             return bundled;
         }
