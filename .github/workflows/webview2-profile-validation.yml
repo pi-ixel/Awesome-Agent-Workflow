@@ -19,7 +19,6 @@ jobs:
     timeout-minutes: 50
     defaults:
       run:
-        working-directory: desktop
         shell: pwsh
     env:
       CARGO_INCREMENTAL: "0"
@@ -32,13 +31,13 @@ jobs:
         with:
           node-version: "24"
           cache: npm
-          cache-dependency-path: desktop/package-lock.json
+          cache-dependency-path: package-lock.json
       - name: Cache Rust compilation
         uses: Swatinem/rust-cache@e9d7b9f1e587218970671bac74e5511ed9506e6a
         with:
           workspaces: |
-            desktop/src-tauri -> target
-            desktop/workflow-engine-rs -> target
+            src-tauri -> target
+            services/workflow-engine -> target
           cache-on-failure: true
       - name: Build UI and sidecar
         run: |

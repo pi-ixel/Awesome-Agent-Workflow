@@ -52,11 +52,11 @@ it("routes native Desktop hints and rich tooltips through the shared controls", 
 
 it("routes embedded Slides hints and context menus through Desktop shared surfaces", () => {
   const editor = readFileSync(
-    "prototypes/presentation/src/editor.html",
+    "services/presentation/src/editor.html",
     "utf8",
   );
   const ribbon = readFileSync(
-    "prototypes/presentation/src/home-ribbon.js",
+    "services/presentation/src/home-ribbon.js",
     "utf8",
   );
   const bridge = readFileSync(

@@ -21,5 +21,5 @@ def build_key(tree):
 
 if __name__ == "__main__":
     print(build_key(subprocess.check_output(
-        ["git", "ls-tree", "--full-tree", "-z", "HEAD:desktop/prototypes/presentation"]
+        ["git", "ls-tree", "--full-tree", "-z", "HEAD:services/presentation"]
     )))

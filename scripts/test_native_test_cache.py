@@ -4,7 +4,7 @@ from pathlib import Path
 from native_test_cache import build_key, cache_scopes, exact_cache, workflow_inputs
 
 
-WORKFLOW = (Path(__file__).resolve().parents[2] / ".github/workflows/desktop.yml").read_text("utf8")
+WORKFLOW = (Path(__file__).resolve().parents[1] / ".github/workflows/desktop.yml").read_text("utf8")
 MAIN = "refs/heads/main"
 
 

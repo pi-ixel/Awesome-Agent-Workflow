@@ -17,7 +17,7 @@ it("桌面仅随包交付 Rust PPTX 编辑器并继续禁止旧转换运行时",
     build: { beforeBuildCommand: string; beforeDevCommand: string };
     bundle: { resources: Record<string, string> };
   };
-  expect(config.bundle.resources["../prototypes/presentation/dist/"]).toBe(
+  expect(config.bundle.resources["../services/presentation/dist/"]).toBe(
     "presentation/",
   );
   expect(config.build.beforeBuildCommand).toBe(
@@ -38,7 +38,7 @@ it("同一台 Windows 机器检查应用和 Node 类型并构建生产资源", (
   const { scripts } = JSON.parse(readFileSync("package.json", "utf8")) as {
     scripts: { build: string; typecheck: string };
   };
-  const workflow = readFileSync("../.github/workflows/desktop.yml", "utf8");
+  const workflow = readFileSync(".github/workflows/desktop.yml", "utf8");
   expect(scripts.build).toBe("tsc --noEmit && vite build");
   expect(scripts.typecheck).toBe(
     "tsc --noEmit && tsc --noEmit -p tsconfig.node.json",
@@ -50,7 +50,7 @@ it("同一台 Windows 机器检查应用和 Node 类型并构建生产资源", (
 });
 
 it("发布校验覆盖全部前端和 Rust 矩阵作业", () => {
-  const workflow = readFileSync("../.github/workflows/desktop.yml", "utf8");
+  const workflow = readFileSync(".github/workflows/desktop.yml", "utf8");
   const frontend = Array.from(workflow.matchAll(/^\s*- \{ task:/gm)).length;
   const rust = workflow.match(/^\s+suite: \[(.+)\]$/m)?.[1]?.split(",").length;
   const native = workflow.match(/^\s+group: \[(.+)\]$/m)?.[1]?.split(",");
@@ -68,20 +68,20 @@ it("发布校验覆盖全部前端和 Rust 矩阵作业", () => {
 });
 
 it("随 Rust 编辑器打包的内联脚本可以解析", () => {
-  const html = readFileSync("prototypes/presentation/src/editor.html", "utf8");
+  const html = readFileSync("services/presentation/src/editor.html", "utf8");
   const scripts = Array.from(html.matchAll(/<script>([\s\S]*?)<\/script>/g));
   expect(scripts.length).toBeGreaterThan(0);
   for (const script of scripts) {
     new Script(script[1] ?? "", { filename: "presentation/editor.html" });
   }
   new Script(
-    readFileSync("prototypes/presentation/src/home-ribbon.js", "utf8"),
+    readFileSync("services/presentation/src/home-ribbon.js", "utf8"),
   );
 });
 
 it("PPTX 表格工具共用版本化布局事务、画布文字编辑与 Desktop 菜单", () => {
   const source = (name: string) =>
-    readFileSync(`prototypes/presentation/src/${name}`, "utf8");
+    readFileSync(`services/presentation/src/${name}`, "utf8");
   const tools = source("table-tools.js");
   const editor = source("editor.html");
   const main = source("main.rs");
@@ -145,7 +145,7 @@ it("PPTX 表格工具共用版本化布局事务、画布文字编辑与 Desktop
 });
 
 it("表格格式重选继承同一选区令牌，按排队后的版本写入，结构变化中断继承", () => {
-  const editor = readFileSync("prototypes/presentation/src/editor.html", "utf8");
+  const editor = readFileSync("services/presentation/src/editor.html", "utf8");
   const edits = editor.slice(editor.indexOf("function editTable("), editor.indexOf("const fillDetails", editor.indexOf("function editTable(")));
   expect(edits).toContain("queueHistory(async () =>");
   expect(edits).toContain("current?.selectionToken !== context.selectionToken");
@@ -153,7 +153,7 @@ it("表格格式重选继承同一选区令牌，按排队后的版本写入，�
   expect(edits).toContain("version: current.table.structure_version");
   expect(edits).toContain("build(current.items)");
   expect(edits).toContain("insert|delete|divide|merge|split");
-  const tools = readFileSync("prototypes/presentation/src/table-tools.js", "utf8");
+  const tools = readFileSync("services/presentation/src/table-tools.js", "utf8");
   expect(tools.match(/const tableBorderKinds =/g)).toHaveLength(1);
   expect(tools).toContain('diagonalDown:"斜下框线", diagonalUp:"斜上框线"');
   expect(tools).toContain("syncBorderPen(context)");
@@ -162,7 +162,7 @@ it("表格格式重选继承同一选区令牌，按排队后的版本写入，�
 
 it("表格图库预览和提交共用一次 Rust 样式变更，重排不触发指针预览", () => {
   const source = (name: string) =>
-    readFileSync("prototypes/presentation/src/" + name, "utf8");
+    readFileSync("services/presentation/src/" + name, "utf8");
   const tools = source("table-tools.js");
   const gallery = tools.slice(
     tools.indexOf("function tablePresets("),
@@ -189,7 +189,7 @@ it("表格图库预览和提交共用一次 Rust 样式变更，重排不触发�
 });
 
 it("原件和副本都在编辑队列内提交输入、测量并写盘，轮询不抢先接收结果", () => {
-  const editor = readFileSync("prototypes/presentation/src/editor.html", "utf8");
+  const editor = readFileSync("services/presentation/src/editor.html", "utf8");
   const saves = editor.slice(
     editor.indexOf("function saveDocument("),
     editor.indexOf('$("undo").onclick = action'),
@@ -204,7 +204,7 @@ it("原件和副本都在编辑队列内提交输入、测量并写盘，轮询�
 });
 
 it("表格格式回包只续接未冲突的原格文字，失败时先清理外层预览", () => {
-  const editor = readFileSync("prototypes/presentation/src/editor.html", "utf8");
+  const editor = readFileSync("services/presentation/src/editor.html", "utf8");
   const transaction = editor.slice(
     editor.indexOf("const transaction =", editor.indexOf("function editTable(")),
     editor.indexOf("const apply = (edit,offset)"),
@@ -227,9 +227,9 @@ it("表格格式回包只续接未冲突的原格文字，失败时先清理外�
 });
 
 it("演示文稿批量读取恢复文件，连续改色复用旧批次并原子保存", () => {
-  const draft = readFileSync("prototypes/presentation/src/draft.rs", "utf8");
+  const draft = readFileSync("services/presentation/src/draft.rs", "utf8");
   const recovery = readFileSync(
-    "prototypes/presentation/src/draft/recovery.rs",
+    "services/presentation/src/draft/recovery.rs",
     "utf8",
   );
   const checkpoint = draft.split("pub fn checkpoint(")[1]?.split("pub fn recover(")[0];
@@ -254,14 +254,14 @@ it("演示文稿按开发构建复用程序，首屏不等待字体枚举", () =
   expect(launcher).not.toContain("fs::copy(");
   expect(launcher).toContain('session.path().join("session.json")');
   const editor = readFileSync(
-    "prototypes/presentation/src/editor.html",
+    "services/presentation/src/editor.html",
     "utf8",
   );
   const ribbon = readFileSync(
-    "prototypes/presentation/src/home-ribbon.js",
+    "services/presentation/src/home-ribbon.js",
     "utf8",
   );
-  const sidecar = readFileSync("prototypes/presentation/src/main.rs", "utf8");
+  const sidecar = readFileSync("services/presentation/src/main.rs", "utf8");
   const serve =
     sidecar.split("fn serve(")[1]?.split("fn send_editor_response(")[0] ?? "";
   expect(serve.split('op == "fontFamilies"')[0]).not.toContain("fonts::installed");
@@ -278,7 +278,7 @@ it("演示文稿按开发构建复用程序，首屏不等待字体枚举", () =
 });
 
 it("表格和开始页共用字体列表，首帧不为全部字体排版，关闭时回收预览任务", () => {
-  const ribbon = readFileSync("prototypes/presentation/src/home-ribbon.js", "utf8");
+  const ribbon = readFileSync("services/presentation/src/home-ribbon.js", "utf8");
   const render = ribbon.slice(ribbon.indexOf("function displayFonts()"), ribbon.indexOf('void cmd({ op: "fontFamilies"'));
   expect(render).toContain("fontObserver.observe(button)");
   expect(render).not.toMatch(/style\.fontFamily|style\.setProperty\(["']font-family/);
@@ -290,7 +290,7 @@ it("表格和开始页共用字体列表，首帧不为全部字体排版，关�
 
 it("单个文本框和形状的属性响应校验版本，复用绘制器局部更新画布与缩略图", () => {
   const source = (name: string) =>
-    readFileSync("prototypes/presentation/src/" + name, "utf8");
+    readFileSync("services/presentation/src/" + name, "utf8");
   const rust = source("main.rs");
   const editor = source("editor.html");
   const local = editor
@@ -310,7 +310,7 @@ it("单个文本框和形状的属性响应校验版本，复用绘制器局部�
 });
 
 it("批量框线操作按阶段合并，稳定选区只更新框线层", () => {
-  const source = (name: string) => readFileSync("prototypes/presentation/src/" + name, "utf8");
+  const source = (name: string) => readFileSync("services/presentation/src/" + name, "utf8");
   const rust = source("pptx/table.rs");
   const tools = source("table-tools.js");
   const editor = source("editor.html");
@@ -330,7 +330,7 @@ it("批量框线操作按阶段合并，稳定选区只更新框线层", () => {
 });
 
 it("表格边框与全字替换由 CLI 和编辑器共用 Rust 写入规则", () => {
-  const source = (name: string) => readFileSync('prototypes/presentation/src/' + name, "utf8");
+  const source = (name: string) => readFileSync('services/presentation/src/' + name, "utf8");
   const tools = source("table-tools.js");
   const table = source("pptx/table.rs");
   expect(tools).toContain("if (count < max)");
@@ -359,7 +359,7 @@ it("表格边框与全字替换由 CLI 和编辑器共用 Rust 写入规则", ()
 });
 
 it("形状与文字特效复用 Rust 默认值和版本事务，预览不提交或重建画布", () => {
-  const source = (name: string) => readFileSync(`prototypes/presentation/src/${name}`, "utf8");
+  const source = (name: string) => readFileSync(`services/presentation/src/${name}`, "utf8");
   const fx = source("object-effects.js");
   const editor = source("editor.html");
   const main = source("main.rs");
@@ -390,7 +390,7 @@ it("形状与文字特效复用 Rust 默认值和版本事务，预览不提交�
 
 it("PPTX 字体选择共用系统字体目录和选区解析，预览不写入草稿", () => {
   const source = (file: string) =>
-    readFileSync(`prototypes/presentation/src/${file}`, "utf8");
+    readFileSync(`services/presentation/src/${file}`, "utf8");
   const ribbon = source("home-ribbon.js");
   const editor = source("editor.html");
   expect(source("main.rs")).toContain("fonts::installed()");
@@ -408,7 +408,7 @@ it("PPTX 字体选择共用系统字体目录和选区解析，预览不写入�
 
 it("独立 PPTX 编辑器使用 Desktop 控件 token，功能区命令与选区批注共用浮层样式", () => {
   const editor = readFileSync(
-    "prototypes/presentation/src/editor.html",
+    "services/presentation/src/editor.html",
     "utf8",
   );
   const host = readFileSync(
@@ -416,7 +416,7 @@ it("独立 PPTX 编辑器使用 Desktop 控件 token，功能区命令与选区�
     "utf8",
   );
   const ribbon = readFileSync(
-    "prototypes/presentation/src/home-ribbon.js",
+    "services/presentation/src/home-ribbon.js",
     "utf8",
   );
   for (const token of [
@@ -487,7 +487,7 @@ it("独立 PPTX 编辑器使用 Desktop 控件 token，功能区命令与选区�
 });
 
 it("PPTX 选区浮条与属性面板复用画布、表格、文字和 Rust 批次入口", () => {
-  const source = (name: string) => readFileSync(`prototypes/presentation/src/${name}`, "utf8");
+  const source = (name: string) => readFileSync(`services/presentation/src/${name}`, "utf8");
   const tools = source("selection-tools.js");
   const editor = source("editor.html");
   const ribbon = source("home-ribbon.js");
@@ -510,11 +510,11 @@ it("PPTX 选区浮条与属性面板复用画布、表格、文字和 Rust 批�
 
 it("PPTX 属性开关、原位文本和插入入口复用同一编辑路径", () => {
   const editor = readFileSync(
-    "prototypes/presentation/src/editor.html",
+    "services/presentation/src/editor.html",
     "utf8",
   );
   const ribbon = readFileSync(
-    "prototypes/presentation/src/home-ribbon.js",
+    "services/presentation/src/home-ribbon.js",
     "utf8",
   );
   for (const [command, menu] of [
@@ -549,7 +549,7 @@ it("PPTX 属性开关、原位文本和插入入口复用同一编辑路径", ()
 });
 
 it("正式安装包包含语音和唯一的 PPTX 编辑器，沿用现有更新通道", () => {
-  const workflow = readFileSync("../.github/workflows/desktop.yml", "utf8");
+  const workflow = readFileSync(".github/workflows/desktop.yml", "utf8");
   const verifier = readFileSync("scripts/test-package-contents.ps1", "utf8");
   expect(workflow).not.toMatch(/portable\.zip|AAW_FULL_OFFLINE|desktop-update-full-offline/);
   expect(workflow).toContain('VITE_FULL_OFFLINE = "1"');
@@ -560,7 +560,7 @@ it("正式安装包包含语音和唯一的 PPTX 编辑器，沿用现有更新�
   expect(verifier).toContain("aaw-voice.exe");
   expect(workflow).toContain("./scripts/test-package-contents.ps1 -Installer");
   expect(workflow).toContain(
-    "-SlidesBinary prototypes/presentation/dist/aaw-slides.exe",
+    "-SlidesBinary services/presentation/dist/aaw-slides.exe",
   );
   expect(verifier).toContain("$setup.Length -gt 512MB");
   expect(verifier).toContain("$editors.Count -ne 1");
@@ -581,14 +581,14 @@ it("正式安装包包含语音和唯一的 PPTX 编辑器，沿用现有更新�
 
 it("PPTX 形状和字体工具复用文稿渲染与格式化能力", () => {
   const source = readFileSync(
-    "prototypes/presentation/src/editor.html",
+    "services/presentation/src/editor.html",
     "utf8",
   );
   const ribbon = readFileSync(
-    "prototypes/presentation/src/home-ribbon.js",
+    "services/presentation/src/home-ribbon.js",
     "utf8",
   );
-  const service = readFileSync("prototypes/presentation/src/main.rs", "utf8");
+  const service = readFileSync("services/presentation/src/main.rs", "utf8");
   expect(source).not.toContain('list="homeFonts"');
   for (const name of [
     "homeFontChoices",
@@ -624,11 +624,11 @@ it("PPTX 形状和字体工具复用文稿渲染与格式化能力", () => {
 
 it("PPTX 格式控件共用图形预览，色标只在拖动结束时提交", () => {
   const editor = readFileSync(
-    "prototypes/presentation/src/editor.html",
+    "services/presentation/src/editor.html",
     "utf8",
   );
   const ribbon = readFileSync(
-    "prototypes/presentation/src/home-ribbon.js",
+    "services/presentation/src/home-ribbon.js",
     "utf8",
   );
   expect(editor).toContain("formatPicker(select, shapeGalleryIcon)");
@@ -654,11 +654,11 @@ it("PPTX 格式控件共用图形预览，色标只在拖动结束时提交", ()
 
 it("PPTX 缩略图和属性栏共用抽屉动画，选中指示器只动画 transform", () => {
   const editor = readFileSync(
-    "prototypes/presentation/src/editor.html",
+    "services/presentation/src/editor.html",
     "utf8",
   );
   const ribbon = readFileSync(
-    "prototypes/presentation/src/home-ribbon.js",
+    "services/presentation/src/home-ribbon.js",
     "utf8",
   );
   expect(editor).toContain('createPptxDrawer($("slideList"), "left"');
@@ -681,11 +681,11 @@ it("PPTX 缩略图和属性栏共用抽屉动画，选中指示器只动画 tran
 
 it("PPTX 静态及动态表单共享 Desktop 箭头、输入框和主题", () => {
   const editor = readFileSync(
-    "prototypes/presentation/src/editor.html",
+    "services/presentation/src/editor.html",
     "utf8",
   );
   const ribbon = readFileSync(
-    "prototypes/presentation/src/home-ribbon.js",
+    "services/presentation/src/home-ribbon.js",
     "utf8",
   );
   const host = readFileSync(
@@ -700,10 +700,10 @@ it("PPTX 静态及动态表单共享 Desktop 箭头、输入框和主题", () =>
   const path = "m6 9 6 6 6-6";
   expect(icons).toContain(path);
   const icon = readFileSync(
-    "prototypes/presentation/src/chevron-down.svg",
+    "services/presentation/src/chevron-down.svg",
     "utf8",
   );
-  const server = readFileSync("prototypes/presentation/src/main.rs", "utf8");
+  const server = readFileSync("services/presentation/src/main.rs", "utf8");
   expect(icon).toContain(path);
   expect(server).toContain('path == "/chevron-down.svg"');
   expect(css).toContain('--down-icon: url("/chevron-down.svg")');
@@ -738,7 +738,7 @@ it("PPTX 静态及动态表单共享 Desktop 箭头、输入框和主题", () =>
 
 it("动画面板在标题下独立滚动，动作路径预览不撑宽窄栏", () => {
   const editor = readFileSync(
-    "prototypes/presentation/src/editor.html",
+    "services/presentation/src/editor.html",
     "utf8",
   );
   const pane = editor

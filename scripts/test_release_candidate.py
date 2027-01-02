@@ -5,7 +5,7 @@ from pathlib import Path
 from tempfile import TemporaryDirectory
 import unittest
 
-from release_candidate import candidate_key, git, validate_head
+from release_candidate import candidate_key, git, validate_head, version
 
 
 class ReleaseCandidateTest(unittest.TestCase):
@@ -19,7 +19,7 @@ class ReleaseCandidateTest(unittest.TestCase):
         git("config", "user.email", "test@example.invalid")
         git("config", "core.autocrlf", "false")
         git("config", "commit.gpgsign", "false")
-        self.root = Path("desktop")
+        self.root = Path(".")
         (self.root / "src-tauri").mkdir(parents=True)
         (self.root / "release-notes").mkdir()
         self.version("0.1.99")
@@ -39,6 +39,18 @@ class ReleaseCandidateTest(unittest.TestCase):
         git("add", ".")
         git("commit", "-qm", message)
         return git("rev-parse", "HEAD").decode().strip()
+
+    def test_read_pre_migration_version_without_accepting_a_corrupt_root(self):
+        Path("desktop").mkdir()
+        Path("package.json").rename("desktop/package.json")
+        legacy = self.commit("legacy layout")
+        self.assertEqual(version(legacy), "0.1.100")
+        self.assertEqual(version(self.base), "0.1.99")
+        Path("package.json").write_text('{"version":"bad"}', encoding="utf8")
+        with self.assertRaises(ValueError):
+            version(self.commit("bad root"))
+        with self.assertRaises(ValueError):
+            validate_head(self.head, legacy)
 
     def test_squash_matches_but_changed_inputs_never_do(self):
         validate_head(self.base, self.head)

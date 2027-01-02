@@ -1,4 +1,4 @@
-// Explicit, standalone audit from desktop/ on a fresh Windows runner. Use
+// Explicit, standalone audit from the repository root on a fresh Windows runner. Use
 // instead of check-workbench-receipt.mjs, which writes its summary exclusively.
 // This does not authorize publication or attest to the trace producer.
 import assert from "node:assert/strict";
@@ -22,7 +22,7 @@ async function input(name) {
 }
 const raw = await input("acceptance");
 const plan = execFileSync("git", ["cat-file", "blob",
-  commit + ":desktop/scripts/editor-acceptance-plan.json"], { maxBuffer: 64 * 1024 * 1024 });
+  commit + ":scripts/editor-acceptance-plan.json"], { maxBuffer: 64 * 1024 * 1024 });
 const traces = {};
 for (const name of traceNames) traces[name] = await input(name);
 

@@ -18,9 +18,9 @@ with tempfile.TemporaryDirectory(dir=".") as temp:
         os.link(file, root / file.name)
     subprocess.run(
         [
-            sys.executable, "desktop/scripts/sign-update.py",
+            sys.executable, "scripts/sign-update.py",
             "--directory", temp, "--version", version,
-            "--notes-file", f"desktop/release-notes/{version}.md",
+            "--notes-file", f"release-notes/{version}.md",
         ],
         env=dict(
             os.environ,

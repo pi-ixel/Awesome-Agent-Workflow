@@ -5,7 +5,7 @@ import { setTimeout as sleep } from "node:timers/promises";
 
 const repository = "github.com/pi-ixel/Awesome-Agent-Workflow";
 const workflow = readFileSync(
-  new URL("../../.github/workflows/desktop.yml", import.meta.url),
+  new URL("../.github/workflows/desktop.yml", import.meta.url),
   "utf8",
 );
 const frontend = Array.from(
@@ -223,7 +223,7 @@ export async function mergeDesktopPr(args, gh = runGh, wait = sleep) {
     args.length === 2 &&
       /^[1-9]\d*$/.test(number) &&
       /^[a-f0-9]{40}$/.test(sha),
-    "用法 node desktop/scripts/merge-desktop-pr.mjs PR编号 完整提交SHA",
+    "用法 node scripts/merge-desktop-pr.mjs PR编号 完整提交SHA",
   );
   const read = () =>
     JSON.parse(

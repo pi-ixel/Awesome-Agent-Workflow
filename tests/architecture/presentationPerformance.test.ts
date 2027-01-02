@@ -3,11 +3,11 @@ import { createRequire } from "node:module";
 import { expect, it } from "vitest";
 
 const { checkPerformance } = createRequire(import.meta.url)(
-  "../../prototypes/presentation/verify-history-perf.cjs",
+  "../../services/presentation/verify-history-perf.cjs",
 ) as { checkPerformance: (metrics: Record<string, number | number[]>) => void };
 
 it("拖动直接改变编辑器视口，跨进程合成帧必须通过位置门禁", () => {
-  const root = "prototypes/presentation/";
+  const root = "services/presentation/";
   const runner = readFileSync(root + "verify-history-perf.cjs", "utf8");
   const panel = readFileSync("src/plugins/office/ui/PresentationEditor.tsx", "utf8");
   const editor = readFileSync(root + "src/editor.html", "utf8");
@@ -28,7 +28,7 @@ it("拖动直接改变编辑器视口，跨进程合成帧必须通过位置门�
   ]) expect(harness).toContain(step);
 
   const { checkPositions } = createRequire(import.meta.url)(
-    "../../prototypes/presentation/verify-divider-stability.cjs",
+    "../../services/presentation/verify-divider-stability.cjs",
   ) as { checkPositions: (samples: number[], left: number, right: number) => void };
   const ok = [704, 703, 704, 702, 704, 701, 704, 704];
   expect(() => checkPositions(ok, 701, 704)).not.toThrow();
@@ -41,7 +41,7 @@ it("拖动直接改变编辑器视口，跨进程合成帧必须通过位置门�
 });
 
 it("分隔栏门禁覆盖短稿、长稿和浏览全稿后，两侧必须持续重排", () => {
-  const root = "prototypes/presentation/";
+  const root = "services/presentation/";
   const runner = readFileSync(root + "verify-history-perf.cjs", "utf8");
   const harness = readFileSync(root + "verify-desktop-editor.cjs", "utf8");
   const divider = readFileSync(root + "verify-divider.cjs", "utf8");
@@ -64,7 +64,7 @@ it("分隔栏门禁覆盖短稿、长稿和浏览全稿后，两侧必须持续�
   expect(thumbnails).toMatch(/cache.delete\(button\);\s*button.prepend\(saved\)/);
   expect(thumbnails).toContain("preview.parentNode !== button");
   const { checkDivider } = createRequire(import.meta.url)(
-    "../../prototypes/presentation/verify-divider.cjs",
+    "../../services/presentation/verify-divider.cjs",
   ) as { checkDivider: (result: Record<string, number>) => void };
   const ok = { frames: 72, widths: 13, chatHeights: 13, live: 1, bitmaps: 4, p95: 33.4, max: 50 };
   expect(() => checkDivider(ok)).not.toThrow();
@@ -77,7 +77,7 @@ it("分隔栏门禁覆盖短稿、长稿和浏览全稿后，两侧必须持续�
 });
 
 it("Windows 的 Slides 必过任务实际运行带历史的性能检查", () => {
-  const workflow = readFileSync("../.github/workflows/desktop.yml", "utf8");
+  const workflow = readFileSync(".github/workflows/desktop.yml", "utf8");
   const rust =
     workflow
       .replaceAll("\r", "")
@@ -85,7 +85,7 @@ it("Windows 的 Slides 必过任务实际运行带历史的性能检查", () => 
       ?.split(/\n {2}[a-z_]+:\n/)[0] ?? "";
   expect(rust).toMatch(/suite: \[[^\]]*presentation/);
   expect(rust).toMatch(
-    /if: matrix.suite == 'presentation'\s+uses: .\/desktop\/scripts\/ci-node/,
+    /if: matrix.suite == 'presentation'\s+uses: .\/scripts\/ci-node/,
   );
   expect(rust).toMatch(
     /if: matrix.suite == 'presentation'\s+timeout-minutes: \d+\s+run: npm run test:presentation-perf\s*$/m,
@@ -95,9 +95,9 @@ it("Windows 的 Slides 必过任务实际运行带历史的性能检查", () => 
     scripts: Record<string, string>;
   };
   expect(pkg.scripts["test:presentation-perf"]).toBe(
-    "node prototypes/presentation/verify-history-perf.cjs",
+    "node services/presentation/verify-history-perf.cjs",
   );
-  const root = "prototypes/presentation/";
+  const root = "services/presentation/";
   const runner = readFileSync(root + "verify-history-perf.cjs", "utf8");
   expect(runner).toContain("tests::build_history_perf_fixtures");
   expect(runner).not.toContain('execFileSync(env.AAW_SLIDES_EXE, ["--help"]');
@@ -181,7 +181,7 @@ it("点击到首屏可编辑上限为 1000 ms，色板和改色任一超限或�
 
 it("文稿加载与脚本解析并行，首次绘制完成后再绘制可见缩略图", () => {
   const editor = readFileSync(
-    "prototypes/presentation/src/editor.html",
+    "services/presentation/src/editor.html",
     "utf8",
   );
   expect(editor).toMatch(
@@ -205,7 +205,7 @@ it("文稿加载与脚本解析并行，首次绘制完成后再绘制可见缩�
 });
 
 it("缩放使用文稿原始尺寸，不得在拖动结束后重新排版", () => {
-  const root = "prototypes/presentation/";
+  const root = "services/presentation/";
   const editor = readFileSync(root + "src/editor.html", "utf8");
   expect(editor).toMatch(
     /:is\(#canvas, \.thumb\) > \.sheet\s*\{[^}]*width: var\(--page-width\);[^}]*scale: var\(--view-scale\)/,
@@ -244,7 +244,7 @@ it("缩放使用文稿原始尺寸，不得在拖动结束后重新排版", () =
 
 it("连续缩放样本缺失、持续掉帧或发生长停顿时阻断", () => {
   const { checkZoomFrames } = createRequire(import.meta.url)(
-    "../../prototypes/presentation/verify-zoom.cjs",
+    "../../services/presentation/verify-zoom.cjs",
   ) as { checkZoomFrames: (times: number[]) => void };
   const normal = Array<number>(40).fill(16.7);
   expect(() => checkZoomFrames(normal)).not.toThrow();
@@ -286,7 +286,7 @@ it("贴底对齐只作用于整列消息，在正常排版时完成，不对每�
 });
 
 it("原生拖动必须同时量两栏行程、正文换行、进程树私有内存与帧耗时", () => {
-  const root = "prototypes/presentation/";
+  const root = "services/presentation/";
   const runner = readFileSync(root + "verify-native-presentation.cjs", "utf8");
   const probe = readFileSync(root + "verify-pane-resize.cjs", "utf8");
   expect(runner).toContain("AAW_RESIZE_PANE");

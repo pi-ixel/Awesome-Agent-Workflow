@@ -168,7 +168,7 @@ test("首次暂存和缓存命中都先独立运行限时探测，再并行执�
   }
   // 只有四机分工模式才分出两个限时用例，独立运行仍需覆盖全部用例。
   const workflow = readFileSync(
-    new URL("../../.github/workflows/desktop.yml", import.meta.url),
+    new URL("../.github/workflows/desktop.yml", import.meta.url),
     "utf8",
   );
   const names = [

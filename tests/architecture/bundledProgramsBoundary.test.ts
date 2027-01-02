@@ -54,12 +54,12 @@ const PROGRAMS: readonly Program[] = [
   {
     exe: "presentation\\aaw-slides.exe",
     exit: "stdin",
-    source: "prototypes/presentation/src/main.rs",
+    source: "services/presentation/src/main.rs",
   },
   {
     exe: "voice-input\\aaw-voice.exe",
     exit: "stdin",
-    source: "voice-input/src/main.rs",
+    source: "services/voice-input/src/main.rs",
   },
   {
     exe: "bin\\aaw.exe",

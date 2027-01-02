@@ -14,7 +14,9 @@ def git(*args):
 
 
 def version(ref):
-    value = json.loads(git("show", f"{ref}:desktop/package.json"))["version"]
+    # 迁移之前的版本只在 desktop/ 下有清单。根清单存在但无效时必须报错。
+    path = "package.json" if git("ls-tree", ref, "--", "package.json") else "desktop/package.json"
+    value = json.loads(git("show", f"{ref}:{path}"))["version"]
     if not re.fullmatch(r"(?:0|[1-9][0-9]*)(?:\.(?:0|[1-9][0-9]*)){2}", value):
         raise ValueError("无效的 Desktop 版本")
     return value
@@ -32,11 +34,11 @@ def validate_tree(base, head):
     old, new = version(base), version(head)
     if tuple(map(int, new.split("."))) <= tuple(map(int, old.split("."))):
         raise ValueError("版本必须递增")
-    note = f"desktop/release-notes/{new}.md"
+    note = f"release-notes/{new}.md"
     files = {
-        "desktop/package.json": 1, "desktop/package-lock.json": 2,
-        "desktop/src-tauri/tauri.conf.json": 1, "desktop/src-tauri/Cargo.toml": 1,
-        "desktop/src-tauri/Cargo.lock": 1,
+        "package.json": 1, "package-lock.json": 2,
+        "src-tauri/tauri.conf.json": 1, "src-tauri/Cargo.toml": 1,
+        "src-tauri/Cargo.lock": 1,
     }
     # 同时检查变更类型、完整路径和文件模式，拒绝额外文件、符号链接和子模块。
     changes = git("diff", "--no-renames", "--name-status", "-z", base, head).decode().split("\0")
@@ -64,6 +66,9 @@ def candidate_key(ref, env=os.environ):
 
 
 if __name__ == "__main__":
+    if len(sys.argv) == 3 and sys.argv[1] == "--version-at":
+        print(version(sys.argv[2]))
+        sys.exit(0)
     sha = os.environ["GITHUB_SHA"]
     if os.environ["GITHUB_EVENT_NAME"] == "pull_request":
         try:

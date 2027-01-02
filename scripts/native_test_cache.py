@@ -30,9 +30,9 @@ def source_tree(root):
     # 直接读取编译机实际检出的文件。S 是稀疏检出排除项，工作流另按编译范围计算。
     index = subprocess.check_output(["git", "ls-files", "--stage", "-t", "-z"], cwd=root)
     digest = hashlib.sha256()
-    required = {WORKFLOW, "desktop/src-tauri/Cargo.toml", "desktop/src-tauri/Cargo.lock",
-                "desktop/src-tauri/build.rs", "desktop/scripts/native_test_cache.py",
-                "desktop/scripts/build-native-tests.mjs", "desktop/scripts/ci-wry.py"}
+    required = {WORKFLOW, "src-tauri/Cargo.toml", "src-tauri/Cargo.lock",
+                "src-tauri/build.rs", "scripts/native_test_cache.py",
+                "scripts/build-native-tests.mjs", "scripts/ci-wry.py"}
     for entry in index.rstrip(b"\0").split(b"\0"):
         if entry.startswith(b"S "):
             continue

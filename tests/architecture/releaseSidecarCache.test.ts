@@ -14,7 +14,7 @@ import { expect, it } from "vitest";
 
 it("预热按命中情况构建 sidecar，校验缓存文件且不运行前端", () => {
   const root = mkdtempSync(join(tmpdir(), "aaw-release-sidecars-"));
-  const slides = join(root, "prototypes/presentation/dist");
+  const slides = join(root, "services/presentation/dist");
   const binary = process.platform === "win32" ? "aaw-slides.exe" : "aaw-slides";
   try {
     mkdirSync(join(root, "scripts"));
@@ -39,7 +39,7 @@ it("预热按命中情况构建 sidecar，校验缓存文件且不运行前端",
       join(root, "scripts/build-presentation.mjs"),
       `import { writeFileSync } from "node:fs";
        if (process.env.CARGO_PROFILE_RELEASE_LTO) process.exit(1);
-       writeFileSync("prototypes/presentation/dist/${binary}", "slides");
+       writeFileSync("services/presentation/dist/${binary}", "slides");
        console.log("compiled slides");`,
     );
     writeFileSync(
@@ -96,7 +96,7 @@ it("预热按命中情况构建 sidecar，校验缓存文件且不运行前端",
 });
 
 it("仅在 main 推送和分支手动构建时保存二进制缓存，冷构建跳过读写", () => {
-  const workflow = readFileSync("../.github/workflows/desktop.yml", "utf8");
+  const workflow = readFileSync(".github/workflows/desktop.yml", "utf8");
   const steps = workflow.split("      - name: ");
   for (const id of ["workflow_cache", "slides_cache", "ops_cache"]) {
     const restore = steps.find((step) => step.includes(`id: ${id}`));
@@ -148,7 +148,7 @@ it("前端依赖缓存忽略应用版本，依赖摘要发生变化必须失效"
 });
 
 it("原生缓存覆盖所有嵌入文件，普通前端改动无需重编 Rust", () => {
-  const workflow = readFileSync("../.github/workflows/desktop.yml", "utf8");
+  const workflow = readFileSync(".github/workflows/desktop.yml", "utf8");
   const build = workflow.slice(
     workflow.indexOf("  native_build:"),
     workflow.indexOf("  native:"),
@@ -156,8 +156,7 @@ it("原生缓存覆盖所有嵌入文件，普通前端改动无需重编 Rust",
   expect(build).toContain("sparse-checkout-cone-mode: false");
   // Cargo 通过 libgit2 读取父目录的忽略规则，部分克隆必须提前拿到对应的 Git 对象。
   expect(build).toMatch(/^ +\/\.gitignore\r?$/m);
-  expect(build).toMatch(/^ +\/desktop\/\.gitignore\r?$/m);
-  const inputs = [...build.matchAll(/^ +\/desktop\/(.+?)\/?\r?$/gm)].map(
+  const inputs = [...build.matchAll(/^ +\/(.+?)\/?\r?$/gm)].map(
     (line) => line[1]!,
   );
   expect(inputs).toContain("src-tauri");
@@ -195,7 +194,7 @@ it("原生缓存覆盖所有嵌入文件，普通前端改动无需重编 Rust",
 });
 
 it("原生缓存只代替编译，分片必须连续且完整，预构建不直接发布", () => {
-  const workflow = readFileSync("../.github/workflows/desktop.yml", "utf8");
+  const workflow = readFileSync(".github/workflows/desktop.yml", "utf8");
   const build = workflow.slice(
     workflow.indexOf("  native_build:"),
     workflow.indexOf("  native:"),
@@ -212,7 +211,7 @@ it("原生缓存只代替编译，分片必须连续且完整，预构建不直�
     "scripts/ci-wry.py",
     "scripts/native_test_cache.py",
   ]) {
-    expect(build).toContain(`/desktop/${input}`);
+    expect(build).toContain(`/${input}`);
   }
   for (const input of [
     '"rustc", "-vV"',
@@ -232,7 +231,7 @@ it("原生缓存只代替编译，分片必须连续且完整，预构建不直�
     /name: Native Rust tests\s+if: matrix.group == 'unit'\s+env:/,
   );
   expect(workflow).toContain("if ($actual -cne $env:WORKBENCH_EXE_SHA)");
-  expect(workflow).toContain("python3 desktop/scripts/verify_native_jobs.py");
+  expect(workflow).toContain("python3 scripts/verify_native_jobs.py");
   expect(workflow).toContain("needs.workbench_gate.result == 'success'");
   for (const [task, command] of [
     ["edge", "test:visual"],

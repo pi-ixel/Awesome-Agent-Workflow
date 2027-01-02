@@ -4,7 +4,7 @@ import sys
 import subprocess as sp
 from pathlib import Path
 
-root = Path(__file__).resolve().parents[2] / "out"
+root = Path(__file__).resolve().parents[1] / "out"
 root.mkdir(exist_ok=True)
 nsis = Path(sys.argv[1])
 
@@ -14,7 +14,7 @@ def digest(f):
         return hashlib.file_digest(stream, "sha256").hexdigest()
 
 
-voice = root.parent / "desktop/voice-input"
+voice = root.parent / "services/voice-input"
 assets = json.loads((voice / "bundled.json").read_text())
 lines = [
     "Unicode true",
@@ -29,13 +29,13 @@ lines = [
     'CreateDirectory "$INSTDIR\\tinyasr"',
 ]
 files = [
-    "voice-input/dist/aaw-voice.exe",
-    "workflow-engine-rs/dist/workflow_service.exe",
-    "prototypes/presentation/dist/aaw-slides.exe",
-    "workflow-engine-rs/dist/question-tracker.exe",
+    "services/voice-input/dist/aaw-voice.exe",
+    "services/workflow-engine/dist/workflow_service.exe",
+    "services/presentation/dist/aaw-slides.exe",
+    "services/workflow-engine/dist/question-tracker.exe",
 ]
 for path in files:
-    f = voice.parent / path
+    f = root.parent / path
     lines.append(f"; {digest(f)}")
     lines.append(f'File "{f}"')
 for name, h in assets.items():

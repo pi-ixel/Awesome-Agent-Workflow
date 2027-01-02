@@ -3,7 +3,7 @@ import { readFileSync } from "node:fs";
 import { expect, it } from "vitest";
 
 const workflow = readFileSync(
-  "../.github/workflows/desktop.yml",
+  ".github/workflows/desktop.yml",
   "utf8",
 ).replaceAll("\r", "");
 
@@ -38,7 +38,7 @@ it("命中演示文稿缓存仍运行 Rust 测试，生成样本并执行全部�
   `;
   const result = spawnSync(
     process.execPath,
-    ["-e", probe, "./prototypes/presentation/verify-history-perf.cjs"],
+    ["-e", probe, "./services/presentation/verify-history-perf.cjs"],
     {
       encoding: "utf8",
       env: {
@@ -74,7 +74,7 @@ it("演示文稿测试程序只能按完整编译输入复用，缓存命中仍�
   );
   for (const input of [
     "rustc -vV",
-    "prototypes/presentation",
+    "services/presentation",
     "scripts/test-slides-ci.mjs",
     ".github/workflows/desktop.yml",
     "CARGO_PROFILE_DEV_DEBUG",
