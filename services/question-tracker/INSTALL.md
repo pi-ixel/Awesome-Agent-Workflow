@@ -2,11 +2,11 @@
 
 工作流引擎为运行中的 Agent 节点提供按会话隔离的问题池。Desktop 开发启动和打包会由 [构建脚本](../../scripts/build-workflow-service.mjs) 选择当前平台的预编译文件，与工作流服务一起暂存。日常开发不用安装 Go 或手动注册 MCP。
 
-| 文件 | 用途 |
-| --- | --- |
-| `bin/windows/mcp_server.exe` | Windows 运行文件 |
-| `bin/linux/mcp_server` | Linux 运行文件 |
-| `go/` | Go 实现与回归测试 |
+| 文件                         | 用途              |
+| ---------------------------- | ----------------- |
+| `bin/windows/mcp_server.exe` | Windows 运行文件  |
+| `bin/linux/mcp_server`       | Linux 运行文件    |
+| `go/`                        | Go 实现与回归测试 |
 
 在仓库根目录验证问题池源码：
 
@@ -16,7 +16,6 @@ go test -count=1 ./...
 ```
 
 ## 独立调试
-
 
 将本目录复制到目标位置后，向 Agent 的 MCP 配置中添加（command 为二进制的**绝对路径**，全部使用正斜杠）：
 
@@ -101,19 +100,19 @@ MCP 调用异常时，在 Agent 的 MCP 配置 `env` 中加入并重启宿主：
 
 ## 工具一览
 
-| 工具 | session | 作用 |
-|---|---|---|
-| `create_session` | 必填 | 新建问题池（唯一建池入口；同名池已存在时幂等返回） |
-| `add_questions` | 必填 | 批量添加问题；池须已存在（先 `create_session` 建池） |
-| `answer_question` | 必填 | 记录用户答案 |
-| `update_answer` | 必填 | 修改已记录问题的答案（保留历史） |
-| `get_status` | 必填 | 查看所有问题及状态（含已答答案） |
-| `finalize_questions` | 必填 | 闭环确认；ready 后该池自动归档至 `.archive/` |
-| `reset_questions` | 必填 | 重置问题池 |
-| `list_sessions` | 不需要 | 列出当前项目下所有问题池（发现与审计入口） |
-| `reopen_session` | 必填 | 将已归档的池重开回活跃区 |
-| `delete_session` | 必填 | 删除活跃池（需 confirm: true） |
-| `cleanup_sessions` | 不需要 | 归档池受控清理（默认只列不删，purge 需 confirm: true） |
+| 工具                 | session | 作用                                                   |
+| -------------------- | ------- | ------------------------------------------------------ |
+| `create_session`     | 必填    | 新建问题池（唯一建池入口；同名池已存在时幂等返回）     |
+| `add_questions`      | 必填    | 批量添加问题；池须已存在（先 `create_session` 建池）   |
+| `answer_question`    | 必填    | 记录用户答案                                           |
+| `update_answer`      | 必填    | 修改已记录问题的答案（保留历史）                       |
+| `get_status`         | 必填    | 查看所有问题及状态（含已答答案）                       |
+| `finalize_questions` | 必填    | 闭环确认；ready 后该池自动归档至 `.archive/`           |
+| `reset_questions`    | 必填    | 重置问题池                                             |
+| `list_sessions`      | 不需要  | 列出当前项目下所有问题池（发现与审计入口）             |
+| `reopen_session`     | 必填    | 将已归档的池重开回活跃区                               |
+| `delete_session`     | 必填    | 删除活跃池（需 confirm: true）                         |
+| `cleanup_sessions`   | 不需要  | 归档池受控清理（默认只列不删，purge 需 confirm: true） |
 
 ### 调用纪律
 

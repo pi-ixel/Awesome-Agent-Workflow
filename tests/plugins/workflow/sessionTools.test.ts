@@ -212,7 +212,10 @@ it("给会话的工具名单与引擎能执行的一致，SDK 模式也放行这
     engine.indexOf("\nfn artifact_call("),
   );
   const names = [...list.matchAll(/\{"name":"(\w+)"/g)].map(([, name]) => name);
-  const pool = readFileSync("services/workflow-engine/src/question_pool.rs", "utf8");
+  const pool = readFileSync(
+    "services/workflow-engine/src/question_pool.rs",
+    "utf8",
+  );
   const allowed =
     /const \w+: \[&str; \d+\] = \[([^\]]+)\]|for name in \[([^\]]+)\]|\[\s*"add_questions",([^\]]+)\]/.exec(
       pool,

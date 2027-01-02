@@ -6,14 +6,14 @@
 
 在「设置 → 通用 → Desktop 更新」配置：
 
-| 配置 | 默认 | 行为 |
-| --- | --- | --- |
-| 自动检查更新 | 开启 | 控制启动检查和定时检查；关闭后仍可手动检查 |
-| 检查间隔 | 30 分钟 | 支持 1–1440 分钟整数，修改后按新间隔重新计时 |
-| 自动下载更新 | 开启 | 关闭后仅显示发现的版本，点击“下载”才获取安装包 |
-| 更新加速服务器 | `http://39.108.107.148:18081` | 可配置完整 HTTP/HTTPS 地址 |
-| 使用服务器加速下载 | 开启 | 关闭后从 GitHub 下载 |
-| 帮助分发更新 | 开启 | 上传已验证的官方安装包；失败不影响本机更新 |
+| 配置               | 默认                          | 行为                                           |
+| ------------------ | ----------------------------- | ---------------------------------------------- |
+| 自动检查更新       | 开启                          | 控制启动检查和定时检查；关闭后仍可手动检查     |
+| 检查间隔           | 30 分钟                       | 支持 1–1440 分钟整数，修改后按新间隔重新计时   |
+| 自动下载更新       | 开启                          | 关闭后仅显示发现的版本，点击“下载”才获取安装包 |
+| 更新加速服务器     | `http://39.108.107.148:18081` | 可配置完整 HTTP/HTTPS 地址                     |
+| 使用服务器加速下载 | 开启                          | 关闭后从 GitHub 下载                           |
+| 帮助分发更新       | 开启                          | 上传已验证的官方安装包；失败不影响本机更新     |
 
 配置写入更新缓存目录的 `preferences.json`，重启后恢复。旧配置缺少新增字段时补齐默认值。关闭自动检查或自动下载不取消已经开始的任务；后续检查遵循新设置。关闭自动检查时仍可预先修改自动下载策略，手动检查也遵循此策略。发现新版本与安装包已就绪是独立状态，安装始终需要用户确认。
 
@@ -33,7 +33,16 @@ Windows x64 安装版后台下载，验证后在 Logo 旁显示“更新”。�
 签名为 Ed25519，对 payload 解码后的原始 UTF-8 字节签名，**不是**对重新序列化的 JSON 签名。payload 包含：
 
 ```json
-{"schema":1,"version":"0.2.0","platform":"windows-x86_64","kind":"nsis","file_name":"AAW-Desktop-0.2.0-windows-x64-setup.exe","size":12345,"sha256":"64位小写十六进制","notes":"更新说明"}
+{
+  "schema": 1,
+  "version": "0.2.0",
+  "platform": "windows-x86_64",
+  "kind": "nsis",
+  "file_name": "AAW-Desktop-0.2.0-windows-x64-setup.exe",
+  "size": 12345,
+  "sha256": "64位小写十六进制",
+  "notes": "更新说明"
+}
 ```
 
 服务端和客户端都验证签名、平台、稳定版本、精确文件名、大小上限和 SHA256。客户端仅使用固定仓库的 GitHub 官方 Assets API，以版本列表中的数字 asset ID 获取清单和安装包，不接受上传者指定的 URL。网络客户端读取 Windows 系统代理，跟随用户的系统网络配置；签名及哈希校验不变。此签名是更新来源验证，不代替 Windows Authenticode。
@@ -67,12 +76,12 @@ gh variable list -R pi-ixel/Awesome-Agent-Workflow
 
 本仓维护客户端和发布签名。缓存服务由外部部署，须使用与客户端一致的公钥。可在设置中关闭加速和协助分发，仅使用 GitHub 发布源。以下为客户端使用的接口，路径相对更新服务器地址。
 
-| 接口 | 作用 |
-| --- | --- |
-| `GET /api/v1/desktop/latest` | 返回已完成且签名有效的最高版本 envelope，无包时为 null |
-| `POST /api/v1/desktop/uploads` | 提交 envelope，返回 ready / busy / upload；upload 包含临时 token 和哈希 |
-| `PUT /api/v1/desktop/uploads/{sha256}` | `Authorization: Bearer <token>`，流式接收原始安装包 |
-| `GET /api/v1/desktop/packages/{sha256}` | 下载已验证完成的包 |
+| 接口                                    | 作用                                                                    |
+| --------------------------------------- | ----------------------------------------------------------------------- |
+| `GET /api/v1/desktop/latest`            | 返回已完成且签名有效的最高版本 envelope，无包时为 null                  |
+| `POST /api/v1/desktop/uploads`          | 提交 envelope，返回 ready / busy / upload；upload 包含临时 token 和哈希 |
+| `PUT /api/v1/desktop/uploads/{sha256}`  | `Authorization: Bearer <token>`，流式接收原始安装包                     |
+| `GET /api/v1/desktop/packages/{sha256}` | 下载已验证完成的包                                                      |
 
 ## 发布日志
 

@@ -115,11 +115,7 @@ export default defineConfig({
       testCache === "playwright"
         ? null
         : {
-            ignored: [
-              "**/src-tauri/**",
-              "**/services/**",
-              "**/docs/**",
-            ],
+            ignored: ["**/src-tauri/**", "**/services/**", "**/docs/**"],
           },
   },
 });

@@ -459,7 +459,8 @@ async function uiaCase(
 }
 
 async function openRealSession() {
-  const workspace = process.env.AAW_ACCEPTANCE_WORKSPACE ??
+  const workspace =
+    process.env.AAW_ACCEPTANCE_WORKSPACE ??
     resolve(import.meta.dirname, "../audit/aaw-manual/workspace-glass");
   return (await client.evaluate(`(async () => {
     const url = performance.getEntriesByType("resource")

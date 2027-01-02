@@ -30,12 +30,12 @@ Agent MCP 的最小集已确定为 `read_file`、`edit_file`、`write_file`、`r
 
 ## 穿刺代码入口
 
-| 入口                                                                                                                                                                                      | 当前实现                                                                                                                |
-| ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------- |
-| AAW [原生 sidecar 宿主](../../../../src-tauri/src/ops_service.rs)                                                                                                                         | Tauri 从暂存目录启动 `ops-sidecar`，通过 stdio 传递操作与审批事件。验证使用调试启动参数 `--project-spike`。             |
-| AAW [会话工具入口](../../project/sessions/sessionTools.ts) 和 [会话协调器](../../project/sessions/sessionCoordinator.ts)                                                                  | 用已有登记点给 ACP 会话挂载工具，提供当前会话的审批入口。                                                               |
-| AAW [测试桥](../spike/native-fixture.mjs) 和 [权限配置](../spike/approval-profile.mjs)                                                                                                    | 测试桥绑定项目、会话和 MCP 凭据，按两套已知 OpenCode 配置判断操作是否需要询问。需要询问时交给 AAW 现有会话审批。        |
-| OpsCopilot sidecar 入口（OpsCopilot `cmd/ops-sidecar/main.go`） 和 项目工具（OpsCopilot `pkg/projectspike/project.go`） | 提供四个工具、校验路径和文件版本，经 SSH/SFTP 执行，并按宿主的决策继续操作。调试 fixture 通过低权限账号运行远端 Shell。 |
+| 入口                                                                                                                     | 当前实现                                                                                                                |
+| ------------------------------------------------------------------------------------------------------------------------ | ----------------------------------------------------------------------------------------------------------------------- |
+| AAW [原生 sidecar 宿主](../../../../src-tauri/src/ops_service.rs)                                                        | Tauri 从暂存目录启动 `ops-sidecar`，通过 stdio 传递操作与审批事件。验证使用调试启动参数 `--project-spike`。             |
+| AAW [会话工具入口](../../project/sessions/sessionTools.ts) 和 [会话协调器](../../project/sessions/sessionCoordinator.ts) | 用已有登记点给 ACP 会话挂载工具，提供当前会话的审批入口。                                                               |
+| AAW [测试桥](../spike/native-fixture.mjs) 和 [权限配置](../spike/approval-profile.mjs)                                   | 测试桥绑定项目、会话和 MCP 凭据，按两套已知 OpenCode 配置判断操作是否需要询问。需要询问时交给 AAW 现有会话审批。        |
+| OpsCopilot sidecar 入口（OpsCopilot `cmd/ops-sidecar/main.go`） 和 项目工具（OpsCopilot `pkg/projectspike/project.go`）  | 提供四个工具、校验路径和文件版本，经 SSH/SFTP 执行，并按宿主的决策继续操作。调试 fixture 通过低权限账号运行远端 Shell。 |
 
 **权限适配落在 AAW 一侧。** 当前映射属于验证代码。产品接入时，需要按当前 Agent 的实际权限与当前会话设置判定，从同一类操作的本地行为验收。测试桥采用的固定 OpenCode 配置是复验基准。
 
