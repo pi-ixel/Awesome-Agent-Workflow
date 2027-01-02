@@ -2053,8 +2053,7 @@ async function verifyMultiSessionResume() {
   let notepadPid = 0;
   let sessionA: string;
   let sessionB: string;
-  const workspace =
-    resolve(import.meta.dirname, "../audit/aaw-manual/workspace-glass");
+  const workspace = acceptanceWorkspace;
   try {
     await invoke(client, "deskpilot_shutdown");
     sessionA = await openRealSession(client);

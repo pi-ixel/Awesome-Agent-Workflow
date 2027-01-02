@@ -31,3 +31,25 @@ audit/aaw-manual/
 *.sw?
 
 /.office-build/
+
+# Python / Rust / Go
+__pycache__/
+*.pyc
+.pytest_cache/
+.ruff_cache/
+.venv/
+target/
+target-run/
+/src-tauri/.cargo/
+/services/question-tracker/go/mcp_server_test.exe
+
+# 本地运行、验收与打包产物
+.env
+.aaw/
+.zcode/
+Thumbs.db
+Desktop.ini
+/test-results/
+/playwright-report/
+/out/
+/artifacts/

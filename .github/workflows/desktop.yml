@@ -818,7 +818,7 @@ jobs:
           # The test job and release evidence retain the complete tree.
           $slidesSource = python scripts/slides_build_key.py
           if ($LASTEXITCODE -ne 0 -or !$slidesSource) { throw 'Cannot determine presentation editor cache inputs' }
-          $opsSource = git rev-parse HEAD:ops-sidecar
+          $opsSource = git rev-parse HEAD:services/ops-sidecar
           if ($LASTEXITCODE -ne 0 -or !$opsSource) { throw 'Cannot determine ops-sidecar cache inputs' }
           $go = (Get-Content services/ops-sidecar/version.json -Raw | ConvertFrom-Json).goToolchain
           if ($go -cnotmatch '^go(\d+\.\d+\.\d+)$') { throw 'Expected a pinned ops-sidecar Go toolchain' }

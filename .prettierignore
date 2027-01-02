@@ -4,4 +4,4 @@ node_modules/
 .office-build/
 package-lock.json
 services/presentation/vendor/
-services/presentation/target/
+target/
