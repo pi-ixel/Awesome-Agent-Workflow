@@ -459,6 +459,8 @@ async function uiaCase(
 }
 
 async function openRealSession() {
+  const workspace = process.env.AAW_ACCEPTANCE_WORKSPACE ??
+    resolve(import.meta.dirname, "../audit/aaw-manual/workspace-glass");
   return (await client.evaluate(`(async () => {
     const url = performance.getEntriesByType("resource")
       .map((entry) => entry.name)
@@ -468,7 +470,7 @@ async function openRealSession() {
     if (!project) throw new Error("AAW 项目服务未就绪");
     window.__iss127Project = project;
     const result = await project.sessions.openSession(
-      resolve(import.meta.dirname, "../audit/aaw-manual/workspace-glass"),
+      ${JSON.stringify(workspace)},
       { forceNew: true },
     );
     return result.sessionId;

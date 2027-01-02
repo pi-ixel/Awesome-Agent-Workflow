@@ -46,6 +46,7 @@
     "workflow:build:debug": "node scripts/build-workflow-service.mjs --debug",
     "presentation:build": "node scripts/build-presentation.mjs",
     "presentation:build:debug": "node scripts/build-presentation.mjs --debug",
+    "services:prepare": "npm run agent-browser:fetch && npm run ops:fetch",
     "ops:build": "node scripts/build-ops-sidecar.mjs",
     "ops:fetch": "node scripts/fetch-ops-sidecar.mjs",
     "agent-browser:fetch": "node scripts/fetch-agent-browser.mjs"

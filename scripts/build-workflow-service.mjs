@@ -8,7 +8,7 @@
  *   预置工作流（workflows/）和独立的问题池 MCP 与可执行文件一同暂存。
  */
 import { spawnSync } from "node:child_process";
-import { copyFile, cp, mkdir, readFile, rm, stat } from "node:fs/promises";
+import { chmod, copyFile, cp, mkdir, readFile, rm, stat } from "node:fs/promises";
 import { createHash } from "node:crypto";
 import { join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -55,6 +55,8 @@ async function copyTrackerIfChanged(destination) {
     throw error;
   });
   if (currentHash !== sourceHash) await copyFile(trackerSource, destination);
+  // 跨平台检出和解压可能丢失源文件的执行位，命中缓存也要保证子进程可启动。
+  if (process.platform === "linux") await chmod(destination, 0o755);
 }
 // 预置工作流（workflows/<id>/ 源码目录）随可执行文件暂存：服务从可执行文件旁的
 // workflows/ 读取。先清掉旧的暂存，删掉的预置不会残留。
