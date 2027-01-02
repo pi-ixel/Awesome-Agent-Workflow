@@ -1,154 +1,64 @@
-# Awesome-Agent-Workflow (AAW)
+# AAW 桌面客户端
 
-**AAW** 是一套**基于 AI Agent 的软件研发工具集**：以阶段化技能串联从需求设计到代码实现的完整研发管道，并提供深度研究、代码检查、AI 代码评审、Mermaid 绘图和正式文档写作五个独立通用 Skill。
+通过 ACP（Agent Client Protocol，JSON-RPC over stdio）连接本机 iCode
+（原 chrys，命令 `icode acp`；iCode 0.30 起命令由 chrys 改名 icode，配置目录
+仍为 %APPDATA%/chrys），承载 AAW 工作流（AAW skills + aaw CLI，流程状态在项目
+`.sdd/` 下）开发交互的桌面应用。
 
-## 核心理念
+技术栈：Tauri 2 + React + TypeScript（strict）+ Vite；状态管理 zustand；
+测试 vitest。
 
-| 理念 | 说明 |
-|------|------|
-| **规格驱动开发 (SDD)** | 先设计后编码，所有实现都追溯到设计文档 |
-| **证据链闭环** | 需求 → AS-IS 代码证据 → TO-BE 设计决策→ 测试用例，环环相扣 |
-| **关注点分离** | AS-IS 分析、TO-BE 设计、测试设计、质量把关各自独立，互不越界 |
-| **对抗式审查** | 边界设计和质量门禁阶段通过子 Agent 以「假设文档有错」的视角进行对抗性审查 |
-| **单一任务锁** | 任务实现严格按序执行，禁止跨任务工作 |
+开发指南见 [Desktop 文档](docs/README.md)，包括 Cordis 插件架构、Agent 方言扩展与前端风格约束。
 
-## 工作流总览
+文档批注的操作与恢复说明见 [文档批注](docs/features/document-annotations.md)。
 
-```mermaid
-flowchart TD
-    subgraph Init["🔧 初始化"]
-        A["repo-init<br/>仓库初始化"]
-    end
+个人 JavaScript 工具的开发规范与红线见 [工具开发技能手册](../skills/tool-dev/SKILL.md)；工具专栏的架构设计、变更清单与各轮整改记录统一收录在独立文档仓库，不在本代码仓维护。
 
-    subgraph Design["📋 系统设计"]
-        B["sr-design<br/>系统需求设计"] --> C["ar-clarify<br/>AR 需求澄清"]
-        C --> D["module-boundary-design<br/>模块边界设计"]
-    end
+## 常用命令
 
-    subgraph Detail["📐 详细设计"]
-        E["module-detail-design-split<br/>设计组拆分"] --> F["module-asis-analysis<br/>AS-IS 逆向分析"]
-        F --> G["module-tobe-design<br/>TO-BE 目标态设计"]
-        G --> H["module-test-design<br/>测试用例设计"]
-    end
-
-    subgraph Gate["🚦 质量门禁"]
-        I["module-design-gate<br/>7 维度评审"]
-    end
-
-    subgraph Impl["⚡ 编码实现"]
-        J["task-split<br/>任务拆分"] --> K["task-dev<br/>任务实现"]
-    end
-
-    Init --> Design
-    Design --> Detail
-    Detail --> Gate
-    Gate -->|"✅ Pass"| Impl
-    Gate -->|"❌ Fail / Blocked"| Detail
-```
-
-### 10 阶段说明
-
-| 阶段 | 技能 | 职责 | 输出物 |
-|------|------|------|--------|
-| 初始化 | `repo-init` | 创建 `.sdd/` 目录结构，生成架构模板、编码规范、AGENTS.md | 仓库初始化完成 |
-| 1 | `sr-design` | 通过决策树式问答引导用户完成系统需求设计 | `SR-design.md` |
-| 2 | `ar-clarify` | 从 SR 提取单个 AR 的需求范围，结合代码实际做差距分析 | `AR-clarify.md` |
-| 3 | `module-boundary-design` | 识别受影响模块，定义模块边界、职责、交互序列，对抗审查 | 模块边界设计文档 |
-| 4 | `module-detail-design-split` | 将受影响模块按耦合度拆分为设计组 (2-4 个模块/组) | 设计组划分 |
-| 5 | `module-asis-analysis` | 逆向分析现有代码，建立事实索引 (E1, E2...)，仅写入模块目录下的 `.context/详细设计上下文.md` | 上下文分析文档 |
-| 6 | `module-tobe-design` | **唯一可编辑正式规格文档的阶段**，基于 AS-IS 证据进行目标态设计 | 9 章模块详细设计 |
-| 7 | `module-test-design` | 按「最小充分验证集」理念设计测试用例 (P0/P1/P2) | 独立测试设计文档 |
-| 8 | `module-design-gate` | 7 维度严格质量评审：证据充分性、边界清晰度、决策终局性等 | Pass / Fail / Blocked |
-| 9 | `task-split` | 将已通过评审的设计组织为薄任务计划；T1/T2 只作为调度标识 | `<模块或模块组>/tasks-overview.md` |
-| 10 | `task-dev` | 按计划逐任务读取权威详细设计和测试设计，完成实现、验证与执行记录 | 代码实现 + `tasks-overview.md` 执行记录 |
-
-## 独立通用 Skill
-
-以下 Skill 不参与工作流编排，可单独使用：
-
-| Skill | 用途 |
-|---|---|
-| `module-deep-research` | 对代码库或技术问题执行独立的深度研究 |
-| `code-check` | 调用配套 CLI 检查代码，修复低风险问题并升级高影响决策 |
-| `open-code-review` | 调用 alibaba/open-code-review 对 Git 变更做语义级 AI 评审：确定性选文件与匹配规则，产出按严重度分级的行级意见（委托模式无需额外配置 LLM） |
-| `mermaid-diagram` | 选择并编写最小必要 Mermaid 图，通过内置编译器离线检查 `.mmd` 或 Markdown 中的图 |
-| `effective-document-writing` | 控制主线、术语和信息密度，清除黑话、空话、重复内容及对话过程痕迹 |
-
-## 五大质量链条
-
-1. **证据链**：需求 → AS-IS 证据 → TO-BE 决策
-2. **边界链**：模块边界 → 职责分配 → 交互约束
-3. **执行链**：TO-BE 决策 → 工程落脚点 → AI 编码可执行性
-4. **验证链**：TO-BE 决策 → 可测试性输入 → 覆盖目标 → 测试用例 → 断言
-5. **风险链**：触发风险 → 缓解设计 → 验证/回滚
-
-## 两种模式
-
-| 模式 | 适用场景 |
-|------|----------|
-| **免拆分 AR** | SR 直接驱动所有后续步骤，适用于中小需求 |
-| **拆分 AR** | SR 拆分为多个 AR，每个 AR 独立追踪步骤 2-10 的进度矩阵 |
-
-## 快速开始
-
-### 前置条件
-
-- AI 编码助手（如 Claude Code / opencode）
-- Python 3.8+（用于 `sr-design` 的 MCP 问答服务）
-
-### 使用步骤
-
-1. **初始化仓库**
-
-   ```
-   /repo-init
-   ```
-
-   Agent 会自动创建 `.sdd/` 目录、`software_architecture.md`、`AGENTS.md` 以及对应语言的编码规范。
-
-2. **进入工作流**
-
-   ```
-   /aaw-workflow
-   ```
-
-   Agent 加载 `aaw-workflow`，扫描已有进度，从当前阶段继续。
-
-3. **逐步推进**
-
-   每个阶段完成后，Agent 通过 `aaw status / next / done` 推进流程，进度记录在 `.sdd/{SR}/workflow.yaml` 中，你可以随时中断和恢复。
-
-4. **质量门禁通过后编码**
-
-   只有通过 `module-design-gate` (Pass) 的设计才会进入 `task-split` → `task-dev` 最终编码实现。
+| 命令                              | 作用                                      |
+| --------------------------------- | ----------------------------------------- |
+| `npm run dev`                     | 启动 Vite 前端开发服务（端口 1420）       |
+| `npm run tauri dev`               | 启动完整桌面应用（Rust 壳 + 前端）        |
+| `npm run typecheck`               | TypeScript 类型检查（主项目 + node 配置） |
+| `npm run lint`                    | ESLint 检查（含禁止 any 的类型感知规则）  |
+| `npm run format` / `format:check` | Prettier 格式化 / 校验                    |
+| `npm run test`                    | Vitest 全量测试（`vitest run`，非 watch） |
+| `npm run build`                   | 类型检查 + 生产构建（输出 `dist/`）       |
+| `npm run tauri build`             | 打包桌面安装产物                          |
 
 ## 目录结构
 
 ```
-Awesome-Agent-Workflow/
-├── LICENSE                      # MIT
-├── README.md
-└── skills/
-    ├── aaw-workflow/            # 工作流编排器（主入口；workflows/ 含 chrys 工作流模式驱动器）
-    ├── module-deep-research/    # 独立深度研究
-    ├── code-check/              # 独立 CodeCheck 检查
-    ├── mermaid-diagram/         # 独立 Mermaid 绘图与编译验证
-    ├── effective-document-writing/  # 独立正式文档写作指导
-    ├── repo-init/               # 仓库初始化
-    ├── sr-design/               # 系统需求设计 + MCP 问答服务
-    ├── ar-clarify/              # AR 需求范围澄清
-    ├── module-boundary-design/  # 模块边界设计
-    ├── module-detail-design-split/  # 设计组拆分
-    ├── module-asis-analysis/    # AS-IS 代码逆向分析
-    ├── module-tobe-design/      # TO-BE 目标态设计
-    ├── module-test-design/      # 测试用例设计
-    ├── module-design-gate/      # 质量门禁审查
-    ├── task-split/              # 任务拆分
-    └── task-dev/                # 任务实现
+desktop/
+├── docs/            # 架构、开发维护、功能说明和历史记录
+├── src/
+│   ├── bootstrap/   # 创建 Cordis 上下文并装配插件
+│   ├── contracts/   # 标准 ACP 线协议契约
+│   ├── plugins/     # 各功能的服务、生命周期与界面
+│   └── shared/      # 通用基础工具和展示组件
+├── tests/           # 按插件归属、集成场景和架构规则组织的 Vitest 用例
+└── src-tauri/       # Rust 壳（Tauri 2；含 ACP 长连接 stdio 命令集 + 关闭守卫）
 ```
 
-每个技能目录下包含 `SKILL.md`（核心指令）、参考文档、模板资源等。
+## 主界面结构
 
-## 许可证
+工作台按项目组织会话，并提供文档、Git、终端、工作流和设置入口。界面职责和功能入口见[界面功能参考](docs/features/ui-reference.md)。工作流引擎是 Rust sidecar（`workflow-engine-rs/`），以 Cordis 插件 `plugins/workflow` 接入，详见 [workflow-engine-rs/README.md](workflow-engine-rs/README.md) 与 ADR 024。
 
-[MIT License](LICENSE)
+插件职责和依赖关系见 [Cordis 插件架构](docs/architecture/cordis-plugin-architecture.md)和[依赖图](docs/architecture/cordis-plugin-dependencies.md)。历史架构与迁移记录收录在[文档索引](docs/README.md)。
+
+工作流的架构决策见 [docs/workflow/adr.md](docs/workflow/adr.md)；早期 SkillSplice 协议设想与原型验证记录归档在 [docs/history/skillsplice](docs/history/skillsplice/000-overview.md)。
+
+## 协议参考
+
+ACP 连接、运行时和 Agent 方言扩展见 [ACP 架构说明](docs/architecture/acp-architecture.md)。
+
+## IDE
+
+- [VS Code](https://code.visualstudio.com/) +
+  [Tauri](https://marketplace.visualstudio.com/items?itemName=tauri-apps.tauri-vscode)
+  - [rust-analyzer](https://marketplace.visualstudio.com/items?itemName=rust-lang.rust-analyzer)
+
+## Windows CI/CD
+
+GitHub Actions 自动检查并构建 Windows x64 安装包和便携 ZIP；推送 `desktop-vX.Y.Z` 标签后自动发布正式 GitHub Release。版本规则、下载与发布步骤见 [CI/CD 手册](docs/engineering/CI-CD.md)。
