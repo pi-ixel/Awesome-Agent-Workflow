@@ -3,7 +3,7 @@ import { createStore } from "zustand/vanilla";
 import type { TaskSchedule } from "../../scheduledTasks/service.ts";
 import type { DocStore } from "../storage/docs.ts";
 import type { BotLifecycle } from "./lifecycle.ts";
-import type { Bot } from "./model.ts";
+import { parseLook, type Bot, type BotLook } from "./model.ts";
 import {
   draftOf,
   editsText,
@@ -32,7 +32,9 @@ const isPlan = (value: unknown): value is BotPlan => {
   return (
     typeof plan?.threadId === "string" &&
     typeof plan.name === "string" &&
+    plan.look !== null &&
     typeof plan.look === "object" &&
+    plan.notes !== null &&
     typeof plan.notes === "object" &&
     [
       plan.parts,
@@ -124,6 +126,18 @@ export function createPlans(deps: {
     }).catch(() => {});
   }
 
+  /** 在稿子上直接调整形象：马上显示，写盘排着，改稿时保留。 */
+  function setLook(threadId: string, look: BotLook) {
+    const plan = get(threadId);
+    if (!plan) return;
+    const next: BotPlan = { ...plan, look };
+    show(next);
+    void enqueue(async () => {
+      const current = get(threadId);
+      if (current) await save(current);
+    }).catch(() => {});
+  }
+
   const making = new Map<string, Promise<Bot>>();
 
   return {
@@ -131,11 +145,14 @@ export function createPlans(deps: {
     get,
     latest,
     note,
+    setLook,
     load: () =>
       enqueue(async () => {
         const { docs } = await deps.docs.list({ kind });
         const saved = docs.flatMap(({ id, data }) =>
-          isPlan(data) ? [{ id, plan: data }] : [],
+          isPlan(data)
+            ? [{ id, plan: { ...data, look: parseLook(data.look) } }]
+            : [],
         );
         store.setState({
           plans: Object.fromEntries(

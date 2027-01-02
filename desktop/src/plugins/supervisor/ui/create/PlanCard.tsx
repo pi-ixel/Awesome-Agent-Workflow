@@ -29,7 +29,7 @@ import {
   type PlanLine,
   type PlanSection,
 } from "../../bots/plan.ts";
-import { BotFace } from "../fox/BotFace.tsx";
+import { FacePicker } from "../settings/FacePicker.tsx";
 import { useIsThinking, useRun, useSupervisor } from "../supervisorHooks.ts";
 
 /** 点哪处、写完去哪，由整份稿子管。 */
@@ -116,7 +116,12 @@ function Card({ plan }: { readonly plan: BotPlan }) {
       }}
     >
       <header className="flex items-start gap-3 px-6 pt-5 pb-4">
-        <BotFace look={plan.look} size="shelf" />
+        <FacePicker
+          look={plan.look}
+          isMain={false}
+          size="shelf"
+          onChange={(look) => plans.setLook(threadId, look)}
+        />
         <div className="min-w-0 flex-1">
           <h3 className="truncate text-ui-base font-semibold text-ink">
             {plan.name}

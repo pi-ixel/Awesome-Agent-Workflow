@@ -4657,7 +4657,8 @@
   "plugins/supervisor/ui/fox/BotFace.tsx": {
     "definitions": {
       "图标与内容标识": [
-        "BotFace"
+        "BotFace",
+        "SandwichStack"
       ]
     },
     "targets": []
@@ -4762,14 +4763,9 @@
     "definitions": {
       "选择控件": [
         "FacePicker"
-      ],
-      "命令按钮": [
-        "FacePicker/plugins/supervisor/ui/Popover.tsx#Popover@trigger"
       ]
     },
-    "targets": [
-      "FacePicker/plugins/supervisor/ui/Popover.tsx#Popover@trigger → (inline)"
-    ]
+    "targets": []
   },
   "plugins/supervisor/ui/settings/PositionSettings.tsx": {
     "definitions": {

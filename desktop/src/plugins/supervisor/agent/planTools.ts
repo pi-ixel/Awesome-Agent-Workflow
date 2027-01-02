@@ -5,7 +5,12 @@
  * - 改稿子只交改动的那几块，没提到的原样留着。
  */
 import { isPreset } from "../bots/library.ts";
-import { botName, toolIds, type BotLook } from "../bots/model.ts";
+import {
+  botName,
+  toolIds,
+  type BotLook,
+  type BotLookHint,
+} from "../bots/model.ts";
 import {
   editsOf,
   isWellMarked,
@@ -48,7 +53,7 @@ export function createPlanTools(deps: {
     readonly id: string;
     readonly name: string;
   }[];
-  readonly freeLook: (used: readonly BotLook[]) => BotLook;
+  readonly freeLook: (used: readonly BotLook[], hint?: BotLookHint) => BotLook;
   /** 文件或目录在不在；在的话返回完整路径。 */
   readonly findPath: (path: string) => Promise<string>;
 }) {
@@ -169,7 +174,12 @@ export function createPlanTools(deps: {
       threadId,
       name,
       duty,
-      look: known?.look ?? deps.freeLook(bots.others().map(({ look }) => look)),
+      look:
+        known?.look ??
+        deps.freeLook(
+          bots.others().map(({ look }) => look),
+          { name, duty, takes },
+        ),
       parts,
       takes,
       leaves: pick("leaves", () => texts(args.leaves), known?.leaves),

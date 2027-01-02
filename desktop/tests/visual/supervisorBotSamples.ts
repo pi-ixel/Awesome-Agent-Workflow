@@ -4,6 +4,7 @@ import {
   defaultPace,
   type Bot,
 } from "../../src/plugins/supervisor/bots/model.ts";
+import { freeLook } from "../../src/plugins/supervisor/ui/fox/faces.ts";
 import type {
   Matter,
   Work,
@@ -41,7 +42,10 @@ const bot = (id: string, name: string, extra: Partial<Bot>): Bot => ({
 
 export const bots: readonly Bot[] = [
   bot("bot-dev", "开发", {
-    look: { face: "goggles", tint: "blue" },
+    look: freeLook([], {
+      name: "开发",
+      duty: "拆分开发工作，安排会话完成并核对",
+    }),
     duty: "拆分开发工作，安排会话完成并核对",
     takes: ["跨项目的功能", "分几步做的改造", "涉及多处的缺陷修复"],
     leaves: ["一个会话能改完的小改动", "上线前回归", "合入和发布"],
@@ -62,7 +66,7 @@ export const bots: readonly Bot[] = [
     createdAt: at - 30 * day,
   }),
   bot("bot-qa", "测试", {
-    look: { face: "think", tint: "green" },
+    look: freeLook([], { name: "测试", duty: "上线前回归和问题复现" }),
     duty: "上线前回归和问题复现",
     takes: ["上线前回归", "问题复现", "修复后的复测"],
     leaves: ["修改代码", "补写单元测试"],
@@ -72,6 +76,7 @@ export const bots: readonly Bot[] = [
     createdAt: at - 20 * day,
   }),
   bot("bot-write", "文案", {
+    look: freeLook([], { name: "文案", duty: "撰写和修改对外发布的文字" }),
     duty: "撰写和修改对外发布的文字",
     takes: ["上线公告", "用户故事", "已有稿件的修改"],
     leaves: ["接口文档", "代码注释"],
