@@ -1,7 +1,0 @@
-dist/
-src-tauri/
-node_modules/
-.office-build/
-package-lock.json
-prototypes/presentation/vendor/
-prototypes/presentation/target/

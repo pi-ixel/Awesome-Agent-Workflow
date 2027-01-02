@@ -1,9 +1,0 @@
-name: "{模块组名}-module-asis-analysis"
-execution: skill
-skill: [module-asis-analysis]
-input:
-  - path: ".sdd/{SR}/{AR}/module-boundary-design.md"
-    required: true
-output:
-  - path: ".sdd/{SR}/{AR}/{模块组名}/.context/详细设计上下文.md"
-    required: true

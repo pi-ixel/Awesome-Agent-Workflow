@@ -1,57 +1,55 @@
-# macOS
-.DS_Store
+# Logs
+logs
+*.log
+npm-debug.log*
+yarn-debug.log*
+yarn-error.log*
+pnpm-debug.log*
+lerna-debug.log*
 
-# Python
+node_modules
+dist
+dist-ssr
+*.local
+
+# 界面设计评审截图：本地生成、只作评审留档，不入库
+design-review/
+
+# DeskPilot 集成技术穿刺：隔离原型、日志、截图和测试 profile
+audit/spikes/deskpilot-integration/
+audit/aaw-manual/
+
+# Editor directories and files
+.vscode/*
+!.vscode/extensions.json
+.idea
+.DS_Store
+*.suo
+*.ntvs*
+*.njsproj
+*.sln
+*.sw?
+
+/.office-build/
+
+# Python / Rust / Go
 __pycache__/
 *.pyc
 .pytest_cache/
 .ruff_cache/
-dist/
-*.egg-info/
 .venv/
-
-# Node
-node_modules/
-
-# AAW workflow runtime
-.aaw/
-.aaw-update.lock
-.aaw-update-*/
-.aaw-stage-*/
-.aaw-txn-*/
-.aaw-handoff-*
-
-# IDE / Editor
-*.code-workspace
-.vscode/
-.idea/
-*.swp
-*.swo
-*~
-
-# Windows
-Thumbs.db
-Desktop.ini
-
-# Environment
-.env
-
-# Keep local results from older checkouts out of Git
-.skill-eval-data/
-
-# Telemetry local runtime & agent workspace
-.zcode/
-logs/
-telemetry-server/data/
-telemetry-server/logs/
-
-# Workflow engine build artifacts and local runs (added before acceptance commit 2026-11-08)
 target/
 target-run/
-desktop/--help
+/src-tauri/.cargo/
+/services/question-tracker/go/mcp_server_test.exe
 
-# Large vendored/bundled runtime copies are built by build scripts, not tracked
-desktop/workflow-engine-rs/dist/
-
-# Local build overrides (e.g. crates mirror for a restricted network)
-desktop/src-tauri/.cargo/
+# 本地运行、验收与打包产物
+.env
+.aaw/
+.zcode/
+Thumbs.db
+Desktop.ini
+/test-results/
+/playwright-report/
+/out/
+/artifacts/

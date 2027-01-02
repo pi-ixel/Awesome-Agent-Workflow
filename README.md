@@ -1,154 +1,64 @@
-# Awesome-Agent-Workflow (AAW)
+# AAW Desktop
 
-**AAW** 是一套**基于 AI Agent 的软件研发工具集**：以阶段化技能串联从需求设计到代码实现的完整研发管道，并提供深度研究、代码检查、AI 代码评审、Mermaid 绘图和正式文档写作五个独立通用 Skill。
+AAW Desktop 是一个面向 AI 编程的桌面工作台。在同一个项目里，可以让不同 Agent 处理任务，查看它们的改动，直接编辑文件、检查 Git 差异并在终端中验证结果。
 
-## 核心理念
+[下载安装包](https://github.com/pi-ixel/Awesome-Agent-Workflow/releases) · [使用指南](docs/features/ui-reference.md) · [开发文档](docs/README.md) · [版本记录](release-notes/)
 
-| 理念 | 说明 |
-|------|------|
-| **规格驱动开发 (SDD)** | 先设计后编码，所有实现都追溯到设计文档 |
-| **证据链闭环** | 需求 → AS-IS 代码证据 → TO-BE 设计决策→ 测试用例，环环相扣 |
-| **关注点分离** | AS-IS 分析、TO-BE 设计、测试设计、质量把关各自独立，互不越界 |
-| **对抗式审查** | 边界设计和质量门禁阶段通过子 Agent 以「假设文档有错」的视角进行对抗性审查 |
-| **单一任务锁** | 任务实现严格按序执行，禁止跨任务工作 |
+## 开始使用
 
-## 工作流总览
+1. 在 Releases 中选择最新的正式 **desktop-v** 版本，下载 `AAW-Desktop-<版本号>-windows-x64-setup.exe`。Windows x64 安装包内置本地语音资源。
+2. 安装并打开 AAW Desktop，选择项目文件夹。也可以通过 SSH 打开远程项目。
+3. 选择已安装、配置好的 Agent，新建会话并发送任务。可以用 iCode、Codex、Antigravity 等，也可以接入支持 ACP 的 Agent。
+4. 在右栏查看文件和变更，在终端执行项目的验证命令。后续可在设置中检查更新。
 
-```mermaid
-flowchart TD
-    subgraph Init["🔧 初始化"]
-        A["repo-init<br/>仓库初始化"]
-    end
+## 工作台能力
 
-    subgraph Design["📋 系统设计"]
-        B["sr-design<br/>系统需求设计"] --> C["ar-clarify<br/>AR 需求澄清"]
-        C --> D["module-boundary-design<br/>模块边界设计"]
-    end
+- **会话与任务**　切换 Agent 和模型，管理历史会话、审批和[任务看板](docs/features/task-board.md)，用 [Supervisor](docs/features/supervisor.md) 跟进多个会话。
+- **代码与文档**　搜索、编辑、跳转到定义，检查 [Git 工作区](docs/features/git-workspace.md)，在文档中[添加批注](docs/features/document-annotations.md)。
+- **自动化**　使用[工作流](docs/workflow/ui-guide.md)串联步骤，通过 MCP、[技能](docs/features/skills.md)和[个人工具](skills/tool-dev/SKILL.md)扩展 Agent 能力。
+- **本地与远程操作**　使用内嵌浏览器、桌面操作和远程项目能力。语音输入和演示文稿编辑均有独立的本地组件。
 
-    subgraph Detail["📐 详细设计"]
-        E["module-detail-design-split<br/>设计组拆分"] --> F["module-asis-analysis<br/>AS-IS 逆向分析"]
-        F --> G["module-tobe-design<br/>TO-BE 目标态设计"]
-        G --> H["module-test-design<br/>测试用例设计"]
-    end
+## 本地开发
 
-    subgraph Gate["🚦 质量门禁"]
-        I["module-design-gate<br/>7 维度评审"]
-    end
+完整桌面环境以 Windows x64 为主。准备 Git、Node.js 24 和 npm、Rust stable（MSVC）、Visual Studio C++ 构建工具、Windows SDK、WebView2 Runtime，以及 Go 1.25 或支持自动选择 Go 工具链的版本。安装与首次构建需要访问 npm、Cargo、GitHub 和 Go 模块源。
 
-    subgraph Impl["⚡ 编码实现"]
-        J["task-split<br/>任务拆分"] --> K["task-dev<br/>任务实现"]
-    end
+在仓库根目录运行：
 
-    Init --> Design
-    Design --> Detail
-    Detail --> Gate
-    Gate -->|"✅ Pass"| Impl
-    Gate -->|"❌ Fail / Blocked"| Detail
+```powershell
+npm ci
+npm run tauri dev
 ```
 
-### 10 阶段说明
+完整启动会检查本工作树的进程和端口，准备浏览器、运维组件、工作流引擎及演示编辑器。首次构建可能需要较长时间。只调试界面可运行 `npm run dev`，需要浏览器开发桥时运行 `npm run dev:web`。更多说明见[开发与故障排查](docs/engineering/development.md)。
 
-| 阶段 | 技能 | 职责 | 输出物 |
-|------|------|------|--------|
-| 初始化 | `repo-init` | 创建 `.sdd/` 目录结构，生成架构模板、编码规范、AGENTS.md | 仓库初始化完成 |
-| 1 | `sr-design` | 通过决策树式问答引导用户完成系统需求设计 | `SR-design.md` |
-| 2 | `ar-clarify` | 从 SR 提取单个 AR 的需求范围，结合代码实际做差距分析 | `AR-clarify.md` |
-| 3 | `module-boundary-design` | 识别受影响模块，定义模块边界、职责、交互序列，对抗审查 | 模块边界设计文档 |
-| 4 | `module-detail-design-split` | 将受影响模块按耦合度拆分为设计组 (2-4 个模块/组) | 设计组划分 |
-| 5 | `module-asis-analysis` | 逆向分析现有代码，建立事实索引 (E1, E2...)，仅写入模块目录下的 `.context/详细设计上下文.md` | 上下文分析文档 |
-| 6 | `module-tobe-design` | **唯一可编辑正式规格文档的阶段**，基于 AS-IS 证据进行目标态设计 | 9 章模块详细设计 |
-| 7 | `module-test-design` | 按「最小充分验证集」理念设计测试用例 (P0/P1/P2) | 独立测试设计文档 |
-| 8 | `module-design-gate` | 7 维度严格质量评审：证据充分性、边界清晰度、决策终局性等 | Pass / Fail / Blocked |
-| 9 | `task-split` | 将已通过评审的设计组织为薄任务计划；T1/T2 只作为调度标识 | `<模块或模块组>/tasks-overview.md` |
-| 10 | `task-dev` | 按计划逐任务读取权威详细设计和测试设计，完成实现、验证与执行记录 | 代码实现 + `tasks-overview.md` 执行记录 |
+| 目录                                 | 职责                                                         |
+| ------------------------------------ | ------------------------------------------------------------ |
+| [src/](src/)                         | React、TypeScript、Cordis 插件、共享控件和协议               |
+| [src-tauri/](src-tauri/)             | Rust 原生宿主、Agent 进程、文件系统、窗口和更新              |
+| [services/](services/)               | 工作流引擎、问题池、演示文稿、语音、浏览器、运维和 DeskPilot |
+| [tools/](tools/)                     | 工具调试、代码导航探针和缓存回放                             |
+| [skills/tool-dev/](skills/tool-dev/) | 个人工具开发手册和配套测试脚本                               |
+| [scripts/](scripts/)                 | 开发、构建、验证和发布脚本                                   |
+| [tests/](tests/)                     | 架构、单元、集成与界面测试                                   |
 
-## 独立通用 Skill
+## 构建与测试
 
-以下 Skill 不参与工作流编排，可单独使用：
+| 命令                                                                      | 用途                                 |
+| ------------------------------------------------------------------------- | ------------------------------------ |
+| `npm run check`                                                           | 快速检查工作区变更                   |
+| `npm run typecheck`、`npm run lint`、`npm run format:check`               | 类型、代码规则和格式                 |
+| `npm test`、`npm run test:visual`                                         | Vitest 全量测试、Playwright 界面回归 |
+| `npm run build`                                                           | 构建生产前端到 `dist/`               |
+| `npm run services:prepare`                                                | 获取浏览器和运维组件，校验已有产物   |
+| `npm run workflow:build`、`npm run presentation:build`                    | 分别构建工作流与演示服务             |
+| `cargo test --locked --manifest-path src-tauri/Cargo.toml`                | 准备好上述资源后测试桌面宿主         |
+| `cargo test --locked --manifest-path services/workflow-engine/Cargo.toml` | 运行工作流引擎测试                   |
+| `npm run tauri build`                                                     | 构建本地安装包                       |
 
-| Skill | 用途 |
-|---|---|
-| `module-deep-research` | 对代码库或技术问题执行独立的深度研究 |
-| `code-check` | 调用配套 CLI 检查代码，修复低风险问题并升级高影响决策 |
-| `open-code-review` | 调用 alibaba/open-code-review 对 Git 变更做语义级 AI 评审：确定性选文件与匹配规则，产出按严重度分级的行级意见（委托模式无需额外配置 LLM） |
-| `mermaid-diagram` | 选择并编写最小必要 Mermaid 图，通过内置编译器离线检查 `.mmd` 或 Markdown 中的图 |
-| `effective-document-writing` | 控制主线、术语和信息密度，清除黑话、空话、重复内容及对话过程痕迹 |
+正式安装包、签名清单和增量更新由 [Windows CI/CD](docs/engineering/CI-CD.md) 管理。客户端支持 GitHub Releases 和可选的[更新加速服务](docs/desktop-updates.md)。加速服务独立部署。
 
-## 五大质量链条
+## 贡献与许可
 
-1. **证据链**：需求 → AS-IS 证据 → TO-BE 决策
-2. **边界链**：模块边界 → 职责分配 → 交互约束
-3. **执行链**：TO-BE 决策 → 工程落脚点 → AI 编码可执行性
-4. **验证链**：TO-BE 决策 → 可测试性输入 → 覆盖目标 → 测试用例 → 断言
-5. **风险链**：触发风险 → 缓解设计 → 验证/回滚
+开发前请阅读 [AGENTS.md](AGENTS.md)、[Cordis 插件架构](docs/architecture/cordis-plugin-architecture.md)和 [Agent 接入指南](docs/architecture/acp-architecture.md)。
 
-## 两种模式
-
-| 模式 | 适用场景 |
-|------|----------|
-| **免拆分 AR** | SR 直接驱动所有后续步骤，适用于中小需求 |
-| **拆分 AR** | SR 拆分为多个 AR，每个 AR 独立追踪步骤 2-10 的进度矩阵 |
-
-## 快速开始
-
-### 前置条件
-
-- AI 编码助手（如 Claude Code / opencode）
-- Python 3.8+（用于 `sr-design` 的 MCP 问答服务）
-
-### 使用步骤
-
-1. **初始化仓库**
-
-   ```
-   /repo-init
-   ```
-
-   Agent 会自动创建 `.sdd/` 目录、`software_architecture.md`、`AGENTS.md` 以及对应语言的编码规范。
-
-2. **进入工作流**
-
-   ```
-   /aaw-workflow
-   ```
-
-   Agent 加载 `aaw-workflow`，扫描已有进度，从当前阶段继续。
-
-3. **逐步推进**
-
-   每个阶段完成后，Agent 通过 `aaw status / next / done` 推进流程，进度记录在 `.sdd/{SR}/workflow.yaml` 中，你可以随时中断和恢复。
-
-4. **质量门禁通过后编码**
-
-   只有通过 `module-design-gate` (Pass) 的设计才会进入 `task-split` → `task-dev` 最终编码实现。
-
-## 目录结构
-
-```
-Awesome-Agent-Workflow/
-├── LICENSE                      # MIT
-├── README.md
-└── skills/
-    ├── aaw-workflow/            # 工作流编排器（主入口；workflows/ 含 chrys 工作流模式驱动器）
-    ├── module-deep-research/    # 独立深度研究
-    ├── code-check/              # 独立 CodeCheck 检查
-    ├── mermaid-diagram/         # 独立 Mermaid 绘图与编译验证
-    ├── effective-document-writing/  # 独立正式文档写作指导
-    ├── repo-init/               # 仓库初始化
-    ├── sr-design/               # 系统需求设计 + MCP 问答服务
-    ├── ar-clarify/              # AR 需求范围澄清
-    ├── module-boundary-design/  # 模块边界设计
-    ├── module-detail-design-split/  # 设计组拆分
-    ├── module-asis-analysis/    # AS-IS 代码逆向分析
-    ├── module-tobe-design/      # TO-BE 目标态设计
-    ├── module-test-design/      # 测试用例设计
-    ├── module-design-gate/      # 质量门禁审查
-    ├── task-split/              # 任务拆分
-    └── task-dev/                # 任务实现
-```
-
-每个技能目录下包含 `SKILL.md`（核心指令）、参考文档、模板资源等。
-
-## 许可证
-
-[MIT License](LICENSE)
+[项目许可](LICENSE) · [第三方许可](THIRD_PARTY_NOTICES.md)

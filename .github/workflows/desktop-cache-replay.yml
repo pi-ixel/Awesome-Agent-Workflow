@@ -6,7 +6,7 @@ on:
     branches: [main]
     paths:
       - ".github/workflows/desktop-cache-replay.yml"
-      - "desktop/java-navigation-g1/replay/**"
+      - "tools/java-navigation-g1/replay/**"
 
 permissions:
   contents: read
@@ -26,4 +26,4 @@ jobs:
         env:
           CARGO_PROFILE_DEV_DEBUG: 0
           CARGO_INCREMENTAL: 0
-        run: ./desktop/java-navigation-g1/replay/replay.ps1
+        run: ./tools/java-navigation-g1/replay/replay.ps1

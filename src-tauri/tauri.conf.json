@@ -1,0 +1,62 @@
+{
+  "$schema": "https://schema.tauri.app/config/2",
+  "productName": "AAW Desktop",
+  "version": "0.1.142",
+  "identifier": "com.aaw.desktop",
+  "build": {
+    "beforeDevCommand": "node scripts/dev-doctor.mjs --fix && npm run services:prepare && npm run workflow:build:debug && npm run presentation:build:debug && npm run dev",
+    "devUrl": "http://localhost:1420",
+    "beforeBuildCommand": "node scripts/prepare-release-assets.mjs",
+    "frontendDist": "../dist"
+  },
+  "app": {
+    "withGlobalTauri": true,
+    "windows": [
+      {
+        "title": "AAW 桌面客户端",
+        "decorations": false,
+        "dragDropEnabled": true,
+        "width": 1280,
+        "height": 800,
+        "minWidth": 960,
+        "minHeight": 640,
+        "zoomHotkeysEnabled": false
+      }
+    ],
+    "security": {
+      "csp": null,
+      "assetProtocol": {
+        "enable": true,
+        "scope": ["**"]
+      }
+    }
+  },
+  "bundle": {
+    "active": true,
+    "resources": {
+      "../services/workflow-engine/dist/": "workflow-engine/",
+      "../services/presentation/dist/": "presentation/",
+      "../services/ops-sidecar/dist/": "ops-sidecar/",
+      "../services/agent-browser/dist/": "agent-browser/",
+      "../services/deskpilot/": "deskpilot/"
+    },
+    "windows": {
+      "nsis": {
+        "template": "installer/installer.nsi",
+        "installerIcon": "icons/icon.ico",
+        "headerImage": "installer/header.bmp",
+        "languages": ["SimpChinese"],
+        "displayLanguageSelector": false,
+        "installMode": "currentUser"
+      }
+    },
+    "targets": "all",
+    "icon": [
+      "icons/32x32.png",
+      "icons/128x128.png",
+      "icons/128x128@2x.png",
+      "icons/icon.icns",
+      "icons/icon.ico"
+    ]
+  }
+}

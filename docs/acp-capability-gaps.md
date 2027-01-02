@@ -6,27 +6,27 @@
 
 ## 已确认的能力缺口
 
-| 能力 | 当前源码事实 | 对 UI / 使用方式的影响 | 后续实现前提 |
-| --- | --- | --- | --- |
-| Agent 认证 | 会话层没有 `authenticate` 调用和认证方式选择流程 | 需要客户端发起认证的 Agent 可能无法建立会话；AAW 自身登录不等于 Agent 认证 | 按 Agent 公布的认证方式实现交互、失败处理及重新握手；建议后续优先评估 |
-| 客户端文件读取 / 写入 | `initialize` 明确声明 `fs.readTextFile=false`、`fs.writeTextFile=false`；没有对应反向请求处理器 | Agent 不能通过 ACP 请求客户端读写文件；现有文件面板、Agent 自行访问磁盘不等于实现此能力 | 明确路径访问边界、未保存编辑内容的处理和写入冲突策略 |
-| 客户端托管终端 | 未声明 terminal 能力，也没有 `terminal/*` 反向请求处理器 | Agent 不能通过 ACP 创建、读取、等待或释放客户端终端；现有终端面板不等于协议终端 | 实现完整终端生命周期、权限、取消与进程清理 |
-| URL elicitation | 仅声明并处理 form；URL 等不支持的模式在现有表单处理入口返回 decline | 不能完成 Agent 发起的 URL 授权或外部确认流程 | 单独实现 URL 模式的交互和生命周期；不可把它伪装成普通表单 |
-| 无历史重放恢复 | 未实现 `session/resume`；当前恢复使用 `session/load` 路径 | 没有 resume 这条无需历史重放的恢复方式；不表示现有断线恢复没有实现 | Agent 声明 resume 能力，并明确与 load 的选择及本地历史一致性 |
-| 服务端会话删除 | 未实现 `session/delete` | 本地归档只隐藏入口，不会删除 Agent 服务端会话 | Agent 声明相应能力，另行设计删除确认和本地记录处理 |
-| 会话 MCP 配置注入 | `session/new`、`session/load` 固定发送 `mcpServers: []` | 不能由 Desktop 为会话指定 MCP 服务；Agent 自己配置的 MCP 不受此结论影响 | 增加配置来源、支持的传输形式及会话建立参数 |
-| 额外工作目录 | 类型中有 `additionalDirectories`，实际创建/加载调用没有传入 | 仅传主工作目录，无法通过该参数添加额外访问目录 | Agent 声明相应能力，用户明确选择目录，并贯穿会话生命周期 |
-| 任意会话配置项编辑 | 配置解析只接收 `select`，现有 UI 主要接入 model / mode 分类 | 非模型、非模式配置项没有完整通用编辑界面；未知配置类型不被当作已支持 | 明确支持的配置类型、渲染及服务端确认/失败回滚策略 |
-| 音频及其他富内容完整交互 | 文本、图片已有通路；其他消息附件主要保留原始数据；工具内容支持文本、diff 和原始内容回退 | 没有完整音频录入、播放及全部资源内容的专用交互；“保留数据”不等于“完整呈现” | 按内容类型分别定义输入、展示、能力检查和不支持时的行为 |
+| 能力                     | 当前源码事实                                                                                    | 对 UI / 使用方式的影响                                                                  | 后续实现前提                                                          |
+| ------------------------ | ----------------------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------- | --------------------------------------------------------------------- |
+| Agent 认证               | 会话层没有 `authenticate` 调用和认证方式选择流程                                                | 需要客户端发起认证的 Agent 可能无法建立会话；AAW 自身登录不等于 Agent 认证              | 按 Agent 公布的认证方式实现交互、失败处理及重新握手；建议后续优先评估 |
+| 客户端文件读取 / 写入    | `initialize` 明确声明 `fs.readTextFile=false`、`fs.writeTextFile=false`；没有对应反向请求处理器 | Agent 不能通过 ACP 请求客户端读写文件；现有文件面板、Agent 自行访问磁盘不等于实现此能力 | 明确路径访问边界、未保存编辑内容的处理和写入冲突策略                  |
+| 客户端托管终端           | 未声明 terminal 能力，也没有 `terminal/*` 反向请求处理器                                        | Agent 不能通过 ACP 创建、读取、等待或释放客户端终端；现有终端面板不等于协议终端         | 实现完整终端生命周期、权限、取消与进程清理                            |
+| URL elicitation          | 仅声明并处理 form；URL 等不支持的模式在现有表单处理入口返回 decline                             | 不能完成 Agent 发起的 URL 授权或外部确认流程                                            | 单独实现 URL 模式的交互和生命周期；不可把它伪装成普通表单             |
+| 无历史重放恢复           | 未实现 `session/resume`；当前恢复使用 `session/load` 路径                                       | 没有 resume 这条无需历史重放的恢复方式；不表示现有断线恢复没有实现                      | Agent 声明 resume 能力，并明确与 load 的选择及本地历史一致性          |
+| 服务端会话删除           | 未实现 `session/delete`                                                                         | 本地归档只隐藏入口，不会删除 Agent 服务端会话                                           | Agent 声明相应能力，另行设计删除确认和本地记录处理                    |
+| 会话 MCP 配置注入        | `session/new`、`session/load` 固定发送 `mcpServers: []`                                         | 不能由 Desktop 为会话指定 MCP 服务；Agent 自己配置的 MCP 不受此结论影响                 | 增加配置来源、支持的传输形式及会话建立参数                            |
+| 额外工作目录             | 类型中有 `additionalDirectories`，实际创建/加载调用没有传入                                     | 仅传主工作目录，无法通过该参数添加额外访问目录                                          | Agent 声明相应能力，用户明确选择目录，并贯穿会话生命周期              |
+| 任意会话配置项编辑       | 配置解析只接收 `select`，现有 UI 主要接入 model / mode 分类                                     | 非模型、非模式配置项没有完整通用编辑界面；未知配置类型不被当作已支持                    | 明确支持的配置类型、渲染及服务端确认/失败回滚策略                     |
+| 音频及其他富内容完整交互 | 文本、图片已有通路；其他消息附件主要保留原始数据；工具内容支持文本、diff 和原始内容回退         | 没有完整音频录入、播放及全部资源内容的专用交互；“保留数据”不等于“完整呈现”              | 按内容类型分别定义输入、展示、能力检查和不支持时的行为                |
 
 ## 代码依据
 
-- [协议版本与类型](../desktop/src/contracts/acp/protocol.ts)：`ACP_PROTOCOL_VERSION` 当前为 1；存在某个类型字段不等于运行时已经使用它。
-- [会话实现](../desktop/src/plugins/acpRuntime/protocol/session.ts)：`initialize` 的客户端能力声明；`newSession` / `loadSession` 的实际参数；`handleServerRequest` 的处理范围及未知方法报错；模型/模式配置调用。
-- [表单解析](../desktop/src/contracts/acp/elicitation.ts)：`parseElicitationForm` 只接收 SDK 判定的 form 请求。
-- [配置项解析](../desktop/src/plugins/acpRuntime/protocol/configOptions.ts)：`parseConfigOptions` 只接收 `select`，`configModels` / `configModes` 选择对应分类。
-- [消息附件](../desktop/src/plugins/project/conversation/ui/MessageAttachments.tsx)、[工具内容](../desktop/src/plugins/project/conversation/ui/ToolContent.tsx)：已实现的专用渲染与原始数据回退。
-- [输入能力检查](../desktop/src/contracts/acp/content.ts)：当前专门检查图片提示能力。
+- [协议版本与类型](../src/contracts/acp/protocol.ts)：`ACP_PROTOCOL_VERSION` 当前为 1；存在某个类型字段不等于运行时已经使用它。
+- [会话实现](../src/plugins/acpRuntime/protocol/session.ts)：`initialize` 的客户端能力声明；`newSession` / `loadSession` 的实际参数；`handleServerRequest` 的处理范围及未知方法报错；模型/模式配置调用。
+- [表单解析](../src/contracts/acp/elicitation.ts)：`parseElicitationForm` 只接收 SDK 判定的 form 请求。
+- [配置项解析](../src/plugins/acpRuntime/protocol/configOptions.ts)：`parseConfigOptions` 只接收 `select`，`configModels` / `configModes` 选择对应分类。
+- [消息附件](../src/plugins/project/conversation/ui/MessageAttachments.tsx)、[工具内容](../src/plugins/project/conversation/ui/ToolContent.tsx)：已实现的专用渲染与原始数据回退。
+- [输入能力检查](../src/contracts/acp/content.ts)：当前专门检查图片提示能力。
 
 协议参照：[ACP v1 概览](https://agentclientprotocol.com/protocol/v1/overview)、[会话建立与可选生命周期能力](https://agentclientprotocol.com/protocol/v1/session-setup)、[认证](https://agentclientprotocol.com/protocol/v1/authentication)。可选方法必须按相应能力声明使用，不能仅因协议文档中列出就无条件调用。
 

@@ -19,7 +19,6 @@ jobs:
     timeout-minutes: 50
     defaults:
       run:
-        working-directory: desktop
         shell: pwsh
     env:
       CARGO_INCREMENTAL: "0"
@@ -32,19 +31,27 @@ jobs:
         with:
           node-version: "24"
           cache: npm
-          cache-dependency-path: desktop/package-lock.json
+          cache-dependency-path: package-lock.json
       - name: Cache Rust compilation
         uses: Swatinem/rust-cache@e9d7b9f1e587218970671bac74e5511ed9506e6a
         with:
           workspaces: |
-            desktop/src-tauri -> target
-            desktop/workflow-engine-rs -> target
+            src-tauri -> target
+            services/workflow-engine -> target
           cache-on-failure: true
-      - name: Build UI and sidecar
+      - uses: actions/setup-go@4dc6199c7b1a012772edbd06daecab0f50c9053c
+        with:
+          go-version: "1.25.0"
+          cache: false
+      - name: Build UI and sidecars
         run: |
           npm ci
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
           npm run build
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          npm run services:prepare
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          npm run presentation:build:debug
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
           npm run workflow:build:debug
       - name: Test persisted profile choices

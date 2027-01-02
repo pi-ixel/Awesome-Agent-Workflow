@@ -6,9 +6,6 @@ on:
   push:
     branches: [main]
     tags: ["desktop-v*.*.*"]
-    paths:
-      - "desktop/**"
-      - ".github/workflows/desktop.yml"
   workflow_dispatch:
     inputs:
       checks_only:
@@ -78,7 +75,7 @@ jobs:
         if: github.event_name == 'push' && github.ref_type == 'tag'
         run: |
           set -euo pipefail
-          test "$GITHUB_REF_NAME" = "desktop-v$(jq -er .version desktop/package.json)"
+          test "$GITHUB_REF_NAME" = "desktop-v$(jq -er .version package.json)"
           git merge-base --is-ancestor HEAD origin/main
 
       # 普通 PR 必做原生工作台。仅纯文档变更和通过版本检查的发版提交可省略其余矩阵。
@@ -99,8 +96,8 @@ jobs:
           echo "native_only=$native" >> "$GITHUB_OUTPUT"
           echo "Base $BASE, candidate $GITHUB_SHA, native workbench only: $native"
           if [ "$(git rev-parse HEAD^1)" = "$BASE" ] &&
-             git diff --quiet "$BASE" HEAD -- desktop/scripts/release_candidate.py; then
-            only=$(python3 desktop/scripts/release_candidate.py)
+             git diff --quiet "$BASE" HEAD -- scripts/release_candidate.py; then
+            only=$(python3 scripts/release_candidate.py)
           fi
           echo "release_only=$only" >> "$GITHUB_OUTPUT"
           echo "只改版本号和发布说明：$only"
@@ -108,7 +105,6 @@ jobs:
       - name: Validate release bump
         if: steps.classify.outputs.release_only == 'true'
         shell: bash
-        working-directory: desktop
         env:
           BASE: ${{ github.event.pull_request.base.sha }}
         run: |
@@ -124,8 +120,8 @@ jobs:
           for found in "$lock" "$tauri" "$cargo" "$cargo_lock"; do
             [ "$found" = "$version" ] || fail "五个文件里的 Desktop 版本号必须都是 $version"
           done
-          [ -s "release-notes/$version.md" ] || fail "缺少发布说明 desktop/release-notes/$version.md"
-          previous=$(git show "$BASE:desktop/package.json" | jq -r .version)
+          [ -s "release-notes/$version.md" ] || fail "缺少发布说明 release-notes/$version.md"
+          previous=$(python3 scripts/release_candidate.py --version-at "$BASE")
           if [ "$previous" != "$version" ]; then
             [ "$(printf '%s\n' "$previous" "$version" | sort -V | tail -n 1)" = "$version" ] \
               || fail "新版本 $version 必须高于 main 上的 $previous"
@@ -144,8 +140,8 @@ jobs:
           BEFORE: ${{ github.event.before }}
         run: |
           set -euo pipefail
-          version=$(jq -er '.version' desktop/package.json)
-          if previous=$(git show "$BEFORE:desktop/package.json" | jq -er '.version') && [ "$previous" != "$version" ]; then
+          version=$(jq -er '.version' package.json)
+          if previous=$(python3 scripts/release_candidate.py --version-at "$BEFORE") && [ "$previous" != "$version" ]; then
             echo 'needed=true' >> "$GITHUB_OUTPUT"
             echo "version=$version" >> "$GITHUB_OUTPUT"
           fi
@@ -166,7 +162,7 @@ jobs:
         env:
           RELEASE_HEAD: ${{ inputs.release_head }}
           PROFILE: ${{ inputs.release_profile || 'local-size' }}
-        run: python3 desktop/scripts/release_candidate.py
+        run: python3 scripts/release_candidate.py
 
       - name: Find the verified package for this release
         id: candidate
@@ -180,7 +176,7 @@ jobs:
           BEFORE: ${{ github.event.pull_request.base.sha || (inputs.verify_prepared && github.sha) || github.event.before }}
           SOURCE_HEAD: ${{ github.event.pull_request.head.sha || inputs.release_head || '' }}
           PROFILE: ${{ inputs.release_profile || 'local-size' }}
-        run: python3 desktop/scripts/release_evidence.py
+        run: python3 scripts/release_evidence.py
 
       - name: Require a verified candidate for rehearsal
         if: inputs.verify_prepared && steps.candidate.outputs.artifact_id == ''
@@ -212,7 +208,6 @@ jobs:
           - { task: edge, label: Edge 8/8, shard: 8 }
     defaults:
       run:
-        working-directory: desktop
         shell: pwsh
     steps:
       - name: Check out source
@@ -220,17 +215,10 @@ jobs:
         with:
           fetch-depth: ${{ matrix.task == 'packaging' && github.ref_type == 'tag' && '0' || '1' }}
           ref: ${{ needs.release_bump.outputs.prepared_head || github.sha }}
-          sparse-checkout: |
-            desktop
-            .github
-            .cargo
-            contracts
-            skills/tool-dev
-            skills/question-tracker-mcp/bin/windows
           persist-credentials: false
 
       - name: Install frontend dependencies
-        uses: ./desktop/scripts/ci-node
+        uses: ./scripts/ci-node
         with:
           save: ${{ matrix.task == 'packaging' || matrix.task == 'lint' }}
 
@@ -325,7 +313,6 @@ jobs:
         suite: [workflow, presentation, ops]
     defaults:
       run:
-        working-directory: desktop
         shell: pwsh
     steps:
       - name: Start Rust stable update
@@ -348,13 +335,6 @@ jobs:
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
           ref: ${{ needs.release_bump.outputs.prepared_head || github.sha }}
-          sparse-checkout: |
-            desktop
-            .github
-            .cargo
-            contracts
-            skills/tool-dev
-            skills/question-tracker-mcp/bin/windows
           persist-credentials: false
 
       - name: Finish Rust stable update
@@ -379,7 +359,7 @@ jobs:
         uses: Swatinem/rust-cache@e9d7b9f1e587218970671bac74e5511ed9506e6a # v2
         with:
           shared-key: desktop-workflow-engine-dev
-          workspaces: desktop/workflow-engine-rs -> target
+          workspaces: services/workflow-engine -> target
           save-if: ${{ github.event_name == 'push' && github.ref == 'refs/heads/main' }}
 
       - name: Fingerprint presentation test binaries
@@ -390,8 +370,8 @@ jobs:
           set -euo pipefail
           key=$({
             rustc -vV
-            git ls-tree HEAD -- .gitattributes .cargo prototypes/.cargo prototypes/presentation scripts/test-slides-ci.mjs
-            git -C .. ls-tree HEAD -- .gitattributes .cargo .github/workflows/desktop.yml
+            git ls-tree HEAD -- .gitattributes .cargo services/.cargo services/presentation scripts/test-slides-ci.mjs
+            git ls-tree HEAD -- .github/workflows/desktop.yml
             printf '%s\0' "$PWD" "$CARGO_PROFILE_DEV_DEBUG" "$CARGO_INCREMENTAL"
           } | sha256sum | cut -d' ' -f1)
           echo "key=$key" >> "$GITHUB_OUTPUT"
@@ -402,14 +382,14 @@ jobs:
         uses: actions/cache/restore@caa296126883cff596d87d8935842f9db880ef25 # v5
         with:
           key: desktop-slides-tests-v1-${{ runner.os }}-${{ runner.arch }}-${{ steps.slides_inputs.outputs.key }}
-          path: desktop/prototypes/presentation/target/ci-tests/*.exe
+          path: services/presentation/target/ci-tests/*.exe
 
       - name: Cache presentation editor test dependencies
         if: matrix.suite == 'presentation' && steps.slides_tests.outputs.cache-hit != 'true'
         uses: Swatinem/rust-cache@e9d7b9f1e587218970671bac74e5511ed9506e6a # v2
         with:
           shared-key: desktop-presentation-dev
-          workspaces: desktop/prototypes/presentation -> target
+          workspaces: services/presentation -> target
           save-if: ${{ github.event_name == 'push' && github.ref == 'refs/heads/main' }}
 
       - name: Build workflow engine sidecar
@@ -423,13 +403,18 @@ jobs:
           go-version: "1.25.0"
           cache: false
 
+      - name: Test the question tracker
+        if: matrix.suite == 'ops'
+        working-directory: services/question-tracker/go
+        run: go test -count=1 ./...
+
       - name: Build and test the ops-sidecar
         if: matrix.suite == 'ops'
         run: npm run ops:fetch -- --test
 
       - name: Install presentation test dependencies
         if: matrix.suite == 'presentation'
-        uses: ./desktop/scripts/ci-node
+        uses: ./scripts/ci-node
 
       - name: Presentation editor tests
         if: matrix.suite == 'presentation'
@@ -453,11 +438,11 @@ jobs:
         uses: actions/cache/save@caa296126883cff596d87d8935842f9db880ef25 # v5
         with:
           key: ${{ steps.slides_tests.outputs.cache-primary-key }}
-          path: desktop/prototypes/presentation/target/ci-tests/*.exe
+          path: services/presentation/target/ci-tests/*.exe
 
       - name: Workflow engine tests
         if: matrix.suite == 'workflow'
-        run: cargo test --manifest-path workflow-engine-rs/Cargo.toml --locked --no-fail-fast -- --skip real_icode
+        run: cargo test --manifest-path services/workflow-engine/Cargo.toml --locked --no-fail-fast -- --skip real_icode
 
   native_build:
     name: Prepare native tests
@@ -475,7 +460,6 @@ jobs:
       digest: ${{ steps.binary.outputs.digest }}
     defaults:
       run:
-        working-directory: desktop
         shell: pwsh
     steps:
       - name: Start Rust stable update
@@ -494,24 +478,20 @@ jobs:
             /.cargo/
             /rust-toolchain*
             /.github/workflows/desktop.yml
-            /desktop/.gitattributes
-            /desktop/.gitignore
-            /desktop/.cargo/
-            /desktop/rust-toolchain*
-            /desktop/src-tauri/
-            /desktop/java-navigation-g1/native.rs
-            /desktop/scripts/build-native-tests.mjs
-            /desktop/scripts/ci-wry.py
-            /desktop/scripts/native_test_cache.py
-            /desktop/update-public-key.txt
-            /desktop/public/guide/guide.md
-            /desktop/public/deskpilot-overlay.html
-            /desktop/src/plugins/tools/runtime/skillAssets/
-            /desktop/src/plugins/visual/guide.md
-            /desktop/src/shared/assets/aaw-logo-mark.png
-            /desktop/src/shared/styles/radii.css
-            /desktop/tests/plugins/trace/native-contract.json
-            /desktop/voice-input/bundled.json
+            /src-tauri/
+            /tools/java-navigation-g1/native.rs
+            /scripts/build-native-tests.mjs
+            /scripts/ci-wry.py
+            /scripts/native_test_cache.py
+            /update-public-key.txt
+            /public/guide/guide.md
+            /public/deskpilot-overlay.html
+            /src/plugins/tools/runtime/skillAssets/
+            /src/plugins/visual/guide.md
+            /src/shared/assets/aaw-logo-mark.png
+            /src/shared/styles/radii.css
+            /tests/plugins/trace/native-contract.json
+            /services/voice-input/bundled.json
           persist-credentials: false
 
       - name: Finish Rust stable update
@@ -530,7 +510,7 @@ jobs:
         uses: actions/cache/restore@caa296126883cff596d87d8935842f9db880ef25 # v5
         with:
           key: ${{ steps.native_inputs.outputs.restore }}
-          path: desktop/src-tauri/target/ci-tests/desktop-ci-tests.exe
+          path: src-tauri/target/ci-tests/desktop-ci-tests.exe
 
       - name: Verify restored test executable before reuse
         id: native_test
@@ -551,7 +531,7 @@ jobs:
           shared-key: rust
           # The workflow service has a separate executable cache and its own test job.
           cache-bin: false
-          workspaces: desktop/src-tauri -> target
+          workspaces: src-tauri -> target
           save-if: ${{ github.event_name == 'push' && github.ref == 'refs/heads/main' || github.event_name == 'workflow_dispatch' && github.ref_type == 'branch' && inputs.release_cache != 'cold' }}
 
       # rust-cache drops local path dependencies and prunes the sparse registry index.
@@ -559,16 +539,16 @@ jobs:
         if: steps.native_test.outputs.cache-hit != 'true' && inputs.release_cache != 'cold'
         uses: actions/cache@caa296126883cff596d87d8935842f9db880ef25
         with:
-          key: desktop-wry-v2-debug-${{ steps.native_inputs.outputs.rust }}-${{ hashFiles('desktop/scripts/ci-wry.py','desktop/src-tauri/vendor/**','desktop/src-tauri/Cargo.lock','desktop/src-tauri/Cargo.toml','desktop/.cargo/**','.cargo/**') }}
+          key: desktop-wry-v2-debug-${{ steps.native_inputs.outputs.rust }}-${{ hashFiles('scripts/ci-wry.py','src-tauri/vendor/**','src-tauri/Cargo.lock','src-tauri/Cargo.toml','.cargo/**') }}
           path: |
             ~/.cargo/registry/index/index.crates.io-*
             ~/.cargo/registry/src/index.crates.io-*/tauri-*/**
-            desktop/src-tauri/target/ci-wry.json
-            desktop/src-tauri/target/debug/.fingerprint/tauri-*/**
-            desktop/src-tauri/target/debug/build/tauri-*/**
-            desktop/src-tauri/target/x86_64-pc-windows-msvc/debug/.fingerprint/tauri-*/**
-            desktop/src-tauri/target/x86_64-pc-windows-msvc/debug/build/tauri-*/**
-            desktop/src-tauri/target/x86_64-pc-windows-msvc/debug/deps/*tauri*
+            src-tauri/target/ci-wry.json
+            src-tauri/target/debug/.fingerprint/tauri-*/**
+            src-tauri/target/debug/build/tauri-*/**
+            src-tauri/target/x86_64-pc-windows-msvc/debug/.fingerprint/tauri-*/**
+            src-tauri/target/x86_64-pc-windows-msvc/debug/build/tauri-*/**
+            src-tauri/target/x86_64-pc-windows-msvc/debug/deps/*tauri*
 
       - name: Compile native test executable
         if: steps.native_test.outputs.cache-hit != 'true'
@@ -608,7 +588,7 @@ jobs:
         uses: actions/cache/save@caa296126883cff596d87d8935842f9db880ef25 # v5
         with:
           key: ${{ steps.binary.outputs.key }}
-          path: desktop/src-tauri/target/ci-tests/desktop-ci-tests.exe
+          path: src-tauri/target/ci-tests/desktop-ci-tests.exe
 
   native:
     name: Check native (${{ matrix.group }})
@@ -628,27 +608,19 @@ jobs:
         codeagent_sdk::tests::workspace::legacy_multi_root_projects_are_committed_only_after_history_replay
     defaults:
       run:
-        working-directory: desktop
         shell: pwsh
     steps:
       - name: Check out source
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
           ref: ${{ needs.release_bump.outputs.prepared_head || github.sha }}
-          sparse-checkout: |
-            desktop
-            .github
-            .cargo
-            contracts
-            skills/tool-dev
-            skills/question-tracker-mcp/bin/windows
           persist-credentials: false
 
       - name: Restore the native executable for this build
         id: shared
         uses: actions/cache/restore@caa296126883cff596d87d8935842f9db880ef25 # v5
         with:
-          path: desktop/src-tauri/target/ci-tests/desktop-ci-tests.exe
+          path: src-tauri/target/ci-tests/desktop-ci-tests.exe
           key: ${{ needs.native_build.outputs.key }}
           fail-on-cache-miss: true
 
@@ -671,7 +643,7 @@ jobs:
 
       - name: Check code intelligence architecture
         if: matrix.group == 'unit'
-        working-directory: desktop/src-tauri
+        working-directory: src-tauri
         run: |
           $ErrorActionPreference = 'Stop'
           if ((git rev-parse HEAD) -cne $env:CANDIDATE) { throw 'Wrong checkout' }
@@ -686,7 +658,7 @@ jobs:
 
       - name: Install native workbench dependencies
         if: matrix.group != 'unit'
-        uses: ./desktop/scripts/ci-node
+        uses: ./scripts/ci-node
 
       - name: Run native workbench on this checkout
         if: matrix.group != 'unit'
@@ -708,7 +680,7 @@ jobs:
 
       - name: Check CodeAgent history recovery
         if: matrix.group == 'composer'
-        working-directory: desktop/src-tauri
+        working-directory: src-tauri
         env:
           TAURI_CONFIG: '{"bundle":{"resources":null}}'
         run: |
@@ -777,7 +749,7 @@ jobs:
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
           persist-credentials: false
-          sparse-checkout: desktop/scripts
+          sparse-checkout: scripts
 
       - name: Require the latest native job and its candidate evidence
         if: needs.release_bump.outputs.release_artifact == ''
@@ -789,7 +761,7 @@ jobs:
         run: |
           set -euo pipefail
           [[ "$CLASSIFIER" == success && "$BUILD" == success && "$NATIVE" == success ]]
-          python3 desktop/scripts/verify_native_jobs.py
+          python3 scripts/verify_native_jobs.py
 
   # 并行准备未签名包。仅 finalize 可在完整矩阵和工作台门禁通过后验证、签名或生成复用凭据。
   package:
@@ -804,7 +776,6 @@ jobs:
       AAW_DESKTOP_CI_RELEASE: "true"
     defaults:
       run:
-        working-directory: desktop
         shell: pwsh
     outputs:
       version: ${{ steps.version.outputs.version }}
@@ -819,13 +790,6 @@ jobs:
         with:
           fetch-depth: ${{ github.ref_type == 'tag' && '0' || '1' }}
           ref: ${{ needs.release_bump.outputs.prepared_head || github.sha }}
-          # Only Desktop and its Windows workflow service dependency belong in the packaging checkout.
-          sparse-checkout-cone-mode: false
-          sparse-checkout: |
-            /.gitattributes
-            /.gitignore
-            /desktop/
-            /skills/question-tracker-mcp/bin/windows/mcp_server.exe
           persist-credentials: false
 
       - name: Finish Rust stable update
@@ -848,15 +812,15 @@ jobs:
           $workflowFile = git rev-parse HEAD:.github/workflows/desktop.yml
           if ($LASTEXITCODE -ne 0) { throw 'Missing workflow identity' }
           "workflow_file=$workflowFile" >> $env:GITHUB_OUTPUT
-          $workflowSource = git rev-parse HEAD:desktop/workflow-engine-rs
+          $workflowSource = git rev-parse HEAD:services/workflow-engine
           if ($LASTEXITCODE -ne 0 -or !$rustCommit -or !$workflowSource) { throw 'Cannot determine Workflow service cache inputs' }
           # Exclude only standalone verification scripts from the shipped editor.
           # The test job and release evidence retain the complete tree.
           $slidesSource = python scripts/slides_build_key.py
           if ($LASTEXITCODE -ne 0 -or !$slidesSource) { throw 'Cannot determine presentation editor cache inputs' }
-          $opsSource = git rev-parse HEAD:desktop/ops-sidecar
+          $opsSource = git rev-parse HEAD:services/ops-sidecar
           if ($LASTEXITCODE -ne 0 -or !$opsSource) { throw 'Cannot determine ops-sidecar cache inputs' }
-          $go = (Get-Content ops-sidecar/version.json -Raw | ConvertFrom-Json).goToolchain
+          $go = (Get-Content services/ops-sidecar/version.json -Raw | ConvertFrom-Json).goToolchain
           if ($go -cnotmatch '^go(\d+\.\d+\.\d+)$') { throw 'Expected a pinned ops-sidecar Go toolchain' }
           "go=$($Matches[1])" >> $env:GITHUB_OUTPUT
           "rust=$rustCommit" >> $env:GITHUB_OUTPUT
@@ -923,7 +887,7 @@ jobs:
           shared-key: ${{ env.RELEASE_PROFILE == 'standard' && 'desktop-windows-x64-release' || format('desktop-windows-x64-release-{0}', env.RELEASE_PROFILE) }}
           # The workflow service has a separate executable cache and its own test job.
           cache-bin: false
-          workspaces: desktop/src-tauri -> target
+          workspaces: src-tauri -> target
           save-if: ${{ github.ref == 'refs/heads/main' || github.event_name == 'workflow_dispatch' && github.ref_type == 'branch' }}
 
       # rust-cache drops local path dependencies and prunes the sparse registry index.
@@ -931,16 +895,16 @@ jobs:
         if: inputs.release_cache != 'cold' && (env.CACHE_ONLY != 'true' || steps.rust_cache.outputs.cache-hit != 'true')
         uses: actions/cache@caa296126883cff596d87d8935842f9db880ef25
         with:
-          key: desktop-wry-v2-${{ env.RELEASE_PROFILE }}-${{ steps.release_toolchain.outputs.rust }}-${{ hashFiles('desktop/scripts/ci-wry.py','desktop/src-tauri/vendor/**','desktop/src-tauri/Cargo.lock','desktop/src-tauri/Cargo.toml','desktop/.cargo/**','.cargo/**') }}
+          key: desktop-wry-v2-${{ env.RELEASE_PROFILE }}-${{ steps.release_toolchain.outputs.rust }}-${{ hashFiles('scripts/ci-wry.py','src-tauri/vendor/**','src-tauri/Cargo.lock','src-tauri/Cargo.toml','.cargo/**') }}
           path: |
             ~/.cargo/registry/index/index.crates.io-*
             ~/.cargo/registry/src/index.crates.io-*/tauri-*/**
-            desktop/src-tauri/target/ci-wry.json
-            desktop/src-tauri/target/release/.fingerprint/tauri-*/**
-            desktop/src-tauri/target/release/build/tauri-*/**
-            desktop/src-tauri/target/x86_64-pc-windows-msvc/release/.fingerprint/tauri-*/**
-            desktop/src-tauri/target/x86_64-pc-windows-msvc/release/build/tauri-*/**
-            desktop/src-tauri/target/x86_64-pc-windows-msvc/release/deps/*tauri*
+            src-tauri/target/ci-wry.json
+            src-tauri/target/release/.fingerprint/tauri-*/**
+            src-tauri/target/release/build/tauri-*/**
+            src-tauri/target/x86_64-pc-windows-msvc/release/.fingerprint/tauri-*/**
+            src-tauri/target/x86_64-pc-windows-msvc/release/build/tauri-*/**
+            src-tauri/target/x86_64-pc-windows-msvc/release/deps/*tauri*
 
       - name: Prefetch locked Windows crates during frontend setup
         if: env.CACHE_ONLY != 'true' || steps.rust_cache.outputs.cache-hit != 'true'
@@ -961,8 +925,8 @@ jobs:
         if: inputs.release_cache != 'cold'
         uses: actions/cache@caa296126883cff596d87d8935842f9db880ef25
         with:
-          path: desktop/src-tauri/target/x86_64-pc-windows-msvc/release/incremental
-          key: desktop-incremental-v2-${{ steps.release_toolchain.outputs.rust }}-${{ env.RELEASE_PROFILE }}-${{ hashFiles('desktop/src-tauri/src/**','desktop/src-tauri/Cargo.lock','desktop/src-tauri/Cargo.toml','desktop/src-tauri/build.rs') }}
+          path: src-tauri/target/x86_64-pc-windows-msvc/release/incremental
+          key: desktop-incremental-v2-${{ steps.release_toolchain.outputs.rust }}-${{ env.RELEASE_PROFILE }}-${{ hashFiles('src-tauri/src/**','src-tauri/Cargo.lock','src-tauri/Cargo.toml','src-tauri/build.rs') }}
           restore-keys: desktop-incremental-v2-${{ steps.release_toolchain.outputs.rust }}-${{ env.RELEASE_PROFILE }}-
 
       - name: Restore Workflow service executable
@@ -970,8 +934,8 @@ jobs:
         if: inputs.release_cache != 'cold'
         uses: actions/cache/restore@caa296126883cff596d87d8935842f9db880ef25 # v5
         with:
-          path: desktop/workflow-engine-rs/dist/workflow_service.exe
-          key: desktop-workflow-service-v1-${{ runner.os }}-${{ runner.arch }}-${{ steps.release_toolchain.outputs.rust }}-${{ steps.release_toolchain.outputs.workflow }}-${{ hashFiles('.cargo/**', 'desktop/.cargo/**', 'desktop/scripts/build-workflow-service.mjs', 'desktop/scripts/prepare-release-assets.mjs') }}
+          path: services/workflow-engine/dist/workflow_service.exe
+          key: desktop-workflow-service-v1-${{ runner.os }}-${{ runner.arch }}-${{ steps.release_toolchain.outputs.rust }}-${{ steps.release_toolchain.outputs.workflow }}-${{ hashFiles('.cargo/**', 'scripts/build-workflow-service.mjs', 'scripts/prepare-release-assets.mjs') }}
 
       - name: Restore presentation editor executable
         id: slides_cache
@@ -979,9 +943,9 @@ jobs:
         uses: actions/cache/restore@caa296126883cff596d87d8935842f9db880ef25 # v5
         with:
           path: |
-            desktop/prototypes/presentation/dist/aaw-slides.exe
-            desktop/prototypes/presentation/.release.sha256
-          key: desktop-slides-v1-${{ runner.os }}-${{ runner.arch }}-${{ steps.release_toolchain.outputs.rust }}-${{ steps.release_toolchain.outputs.slides }}-${{ hashFiles('.cargo/**', 'desktop/.cargo/**', 'desktop/prototypes/.cargo/**', 'desktop/scripts/build-presentation.mjs', 'desktop/scripts/prepare-release-assets.mjs') }}
+            services/presentation/dist/aaw-slides.exe
+            services/presentation/.release.sha256
+          key: desktop-slides-v1-${{ runner.os }}-${{ runner.arch }}-${{ steps.release_toolchain.outputs.rust }}-${{ steps.release_toolchain.outputs.slides }}-${{ hashFiles('.cargo/**', 'services/.cargo/**', 'scripts/build-presentation.mjs', 'scripts/prepare-release-assets.mjs') }}
 
       - name: Restore ops-sidecar executable and build receipt
         id: ops_cache
@@ -989,9 +953,9 @@ jobs:
         uses: actions/cache/restore@caa296126883cff596d87d8935842f9db880ef25 # v5
         with:
           path: |
-            desktop/ops-sidecar/dist/ops-sidecar.exe
-            desktop/ops-sidecar/.build-receipt.json
-          key: desktop-ops-v1-${{ runner.os }}-${{ runner.arch }}-${{ steps.release_toolchain.outputs.go }}-${{ steps.release_toolchain.outputs.ops }}-${{ hashFiles('desktop/scripts/fetch-ops-sidecar.mjs', 'desktop/scripts/prepare-release-assets.mjs') }}
+            services/ops-sidecar/dist/ops-sidecar.exe
+            services/ops-sidecar/.build-receipt.json
+          key: desktop-ops-v1-${{ runner.os }}-${{ runner.arch }}-${{ steps.release_toolchain.outputs.go }}-${{ steps.release_toolchain.outputs.ops }}-${{ hashFiles('scripts/fetch-ops-sidecar.mjs', 'scripts/prepare-release-assets.mjs') }}
 
       - name: Set up Node.js for sidecar warm-up
         if: >-
@@ -1004,7 +968,7 @@ jobs:
 
       - name: Install frontend dependencies
         if: env.CACHE_ONLY != 'true' || steps.rust_cache.outputs.cache-hit != 'true' || steps.incremental.outputs.cache-hit != 'true'
-        uses: ./desktop/scripts/ci-node
+        uses: ./scripts/ci-node
 
       - name: Set up Go for the ops-sidecar
         if: steps.ops_cache.outputs.cache-hit != 'true'
@@ -1019,16 +983,16 @@ jobs:
         uses: actions/cache/restore@caa296126883cff596d87d8935842f9db880ef25
         with:
           path: |
-            desktop/voice-input/dist
-            desktop/voice-input/target/engine.sha256
-          key: desktop-voice-v1-${{ runner.os }}-${{ runner.arch }}-${{ steps.release_toolchain.outputs.rust }}-${{ env.RELEASE_PROFILE }}-${{ hashFiles('.cargo/**', 'desktop/.cargo/**', 'desktop/voice-input/**', 'desktop/scripts/*voice*') }}
+            services/voice-input/dist
+            services/voice-input/target/engine.sha256
+          key: desktop-voice-v1-${{ runner.os }}-${{ runner.arch }}-${{ steps.release_toolchain.outputs.rust }}-${{ env.RELEASE_PROFILE }}-${{ hashFiles('.cargo/**', 'services/voice-input/**', 'scripts/*voice*') }}
 
       - name: Cache verified speech resources
         if: env.CACHE_ONLY != 'true' && steps.voice_cache.outputs.cache-hit != 'true'
         uses: actions/cache@caa296126883cff596d87d8935842f9db880ef25
         with:
-          path: desktop/voice-input/target/model-cache
-          key: tinyasr-zh-${{ hashFiles('desktop/voice-input/bundled.json') }}
+          path: services/voice-input/target/model-cache
+          key: tinyasr-zh-${{ hashFiles('services/voice-input/bundled.json') }}
 
       - name: Stage built-in speech engine and verified model
         if: env.CACHE_ONLY != 'true'
@@ -1036,9 +1000,9 @@ jobs:
           VOICE_CACHE_HIT: ${{ steps.voice_cache.outputs.cache-hit }}
         run: |
           if ($env:VOICE_CACHE_HIT -ne 'true') {
-            ./voice-input/prepare-ci.ps1 -Cache "$PWD/voice-input/target/model-cache"
+            ./services/voice-input/prepare-ci.ps1 -Cache "$PWD/services/voice-input/target/model-cache"
           }
-          ./voice-input/check-dist.ps1 -Record:($env:VOICE_CACHE_HIT -ne 'true')
+          ./services/voice-input/check-dist.ps1 -Record:($env:VOICE_CACHE_HIT -ne 'true')
 
       - name: Save verified speech engine
         if: >-
@@ -1047,8 +1011,8 @@ jobs:
         uses: actions/cache/save@caa296126883cff596d87d8935842f9db880ef25
         with:
           path: |
-            desktop/voice-input/dist
-            desktop/voice-input/target/engine.sha256
+            services/voice-input/dist
+            services/voice-input/target/engine.sha256
           key: ${{ steps.voice_cache.outputs.cache-primary-key }}
 
       - name: Restore compressed installer components
@@ -1059,14 +1023,14 @@ jobs:
             out/components.exe
             out/components.cache
           # Dist files can be absent until beforeBuildCommand. cache-components.py rechecks every binary and makensis.
-          key: win-components-v3-${{ steps.release_toolchain.outputs.rust }}-${{ env.RELEASE_PROFILE }}-${{ steps.release_toolchain.outputs.workflow }}-${{ steps.release_toolchain.outputs.slides }}-${{ hashFiles('skills/question-tracker-mcp/bin/windows/mcp_server.exe','desktop/voice-input/dist/aaw-voice.exe','desktop/voice-input/bundled.json','desktop/scripts/cache-components.py','desktop/scripts/build-workflow-service.mjs','desktop/scripts/build-presentation.mjs','desktop/scripts/prepare-release-assets.mjs','desktop/package-lock.json','desktop/.cargo/**') }}
+          key: win-components-v3-${{ steps.release_toolchain.outputs.rust }}-${{ env.RELEASE_PROFILE }}-${{ steps.release_toolchain.outputs.workflow }}-${{ steps.release_toolchain.outputs.slides }}-${{ hashFiles('services/question-tracker/bin/windows/mcp_server.exe','services/voice-input/dist/aaw-voice.exe','services/voice-input/bundled.json','scripts/cache-components.py','scripts/build-workflow-service.mjs','scripts/build-presentation.mjs','scripts/prepare-release-assets.mjs','package-lock.json','.cargo/**') }}
 
       - name: Restore exact incremental installer verifier
         if: env.CACHE_ONLY != 'true' && inputs.release_cache != 'cold'
         uses: actions/cache@caa296126883cff596d87d8935842f9db880ef25
         with:
           path: out/delta-verifier
-          key: desktop-delta-verifier-v1-${{ steps.release_toolchain.outputs.workflow_file }}-${{ runner.os }}-${{ runner.arch }}-${{ steps.release_toolchain.outputs.rust }}-${{ env.RELEASE_PROFILE }}-${{ hashFiles('desktop/scripts/verify-resources/Cargo.*','desktop/scripts/verify-resources/src/**','desktop/scripts/build-delta.py','desktop/scripts/delta_verifier.py','desktop/voice-input/bundled.json','desktop/.cargo/**') }}
+          key: desktop-delta-verifier-v1-${{ steps.release_toolchain.outputs.workflow_file }}-${{ runner.os }}-${{ runner.arch }}-${{ steps.release_toolchain.outputs.rust }}-${{ env.RELEASE_PROFILE }}-${{ hashFiles('scripts/verify-resources/Cargo.*','scripts/verify-resources/src/**','scripts/build-delta.py','scripts/delta_verifier.py','services/voice-input/bundled.json','.cargo/**') }}
 
       - name: Build production executable and NSIS installer
         if: env.CACHE_ONLY != 'true' || steps.rust_cache.outputs.cache-hit != 'true' || steps.incremental.outputs.cache-hit != 'true'
@@ -1081,11 +1045,11 @@ jobs:
           $env:VITE_FULL_OFFLINE = "1"
           $env:CARGO_INCREMENTAL = '1'
           if ($env:CACHE_ONLY -ne 'true') {
-            $env:AAW_COMPONENT_ROOT = (Resolve-Path ..).Path
+            $env:AAW_COMPONENT_ROOT = $PWD.Path
             $template = Get-Content src-tauri/installer/installer.nsi -Raw
             $stub = @'
           !ifndef AAW_DELTA
-          !system 'python "$%AAW_COMPONENT_ROOT%\desktop\scripts\cache-components.py" "${NSISDIR}\makensis.exe"' = 0
+          !system 'python "$%AAW_COMPONENT_ROOT%\scripts\cache-components.py" "${NSISDIR}\makensis.exe"' = 0
           !define AAW_COMPONENT_CACHE "$%AAW_COMPONENT_ROOT%\out\components.exe"
           !endif
           '@
@@ -1122,7 +1086,7 @@ jobs:
                 if ($LASTEXITCODE) { throw 'Release update IPC failed' }
               }
               # Cargo 的编译进度写入 stderr，转成日志以免 Receive-Job 将其视为终止错误。
-              if ($env:AAW_DELTA_CACHE_ENABLED -eq 'true') { $env:AAW_DELTA_VERIFIER_CACHE = Join-Path $desktop '../out/delta-verifier' }
+              if ($env:AAW_DELTA_CACHE_ENABLED -eq 'true') { $env:AAW_DELTA_VERIFIER_CACHE = Join-Path $desktop 'out/delta-verifier' }
               python scripts/build-delta.py $file (Get-AawMakeNsis) 2>&1 | ForEach-Object { $_.ToString() }
               if ($LASTEXITCODE) { throw 'Delta build failed' }
               Receive-Job -Job $ipc -Wait -ErrorAction Stop
@@ -1161,7 +1125,7 @@ jobs:
       - name: Smoke test staged Workflow service
         if: env.CACHE_ONLY != 'true' || steps.rust_cache.outputs.cache-hit != 'true' || steps.incremental.outputs.cache-hit != 'true' || steps.workflow_cache.outputs.cache-hit != 'true'
         run: |
-          & ./workflow-engine-rs/dist/workflow_service.exe check ./workflow-engine-rs/dist/workflows/aaw-dev
+          & ./services/workflow-engine/dist/workflow_service.exe check ./services/workflow-engine/dist/workflows/aaw-dev
           exit $LASTEXITCODE
 
       - name: Upload Cargo timings for the benchmark
@@ -1169,7 +1133,7 @@ jobs:
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         with:
           name: desktop-cargo-timings-${{ github.run_id }}-${{ github.run_attempt }}
-          path: desktop/src-tauri/target/cargo-timings/*.html
+          path: src-tauri/target/cargo-timings/*.html
           if-no-files-found: ignore
           retention-days: 2
 
@@ -1199,9 +1163,9 @@ jobs:
           Copy-Item -LiteralPath "$release/nsis/x64/delta-resources.json" -Destination $output
           "NSIS installer: $($installers[0].Length) bytes" >> $env:GITHUB_STEP_SUMMARY
           $cacheArgs = @{}
-          if ($env:AAW_PACKED_COMPONENTS -eq 'true') { $cacheArgs.ComponentCache = (Resolve-Path ../out/components.exe).Path }
-          ./scripts/test-package-contents.ps1 -Installer "$output/$stem-setup.exe" @cacheArgs -Frontend dist -OpsSidecar ops-sidecar/dist/ops-sidecar.exe -SlidesBinary prototypes/presentation/dist/aaw-slides.exe
-          ./scripts/test-package-contents.ps1 -Installer "$output/$stem-delta.exe" -Frontend dist -OpsSidecar ops-sidecar/dist/ops-sidecar.exe -SlidesBinary prototypes/presentation/dist/aaw-slides.exe -Delta
+          if ($env:AAW_PACKED_COMPONENTS -eq 'true') { $cacheArgs.ComponentCache = (Resolve-Path out/components.exe).Path }
+          ./scripts/test-package-contents.ps1 -Installer "$output/$stem-setup.exe" @cacheArgs -Frontend dist -OpsSidecar services/ops-sidecar/dist/ops-sidecar.exe -SlidesBinary services/presentation/dist/aaw-slides.exe
+          ./scripts/test-package-contents.ps1 -Installer "$output/$stem-delta.exe" -Frontend dist -OpsSidecar services/ops-sidecar/dist/ops-sidecar.exe -SlidesBinary services/presentation/dist/aaw-slides.exe -Delta
           $checksums = Get-ChildItem -LiteralPath $output -File | Sort-Object Name | ForEach-Object {
             $hash = (Get-FileHash -LiteralPath $_.FullName -Algorithm SHA256).Hash.ToLowerInvariant()
             "$hash  $($_.Name)"
@@ -1214,7 +1178,7 @@ jobs:
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         with:
           name: ${{ steps.package.outputs.artifact }}
-          path: desktop/artifacts/*
+          path: artifacts/*
           if-no-files-found: error
           retention-days: 2
           compression-level: 0
@@ -1225,7 +1189,7 @@ jobs:
           (github.event_name == 'push' && github.ref == 'refs/heads/main' || github.event_name == 'workflow_dispatch' && github.ref_type == 'branch')
         uses: actions/cache/save@caa296126883cff596d87d8935842f9db880ef25 # v5
         with:
-          path: desktop/workflow-engine-rs/dist/workflow_service.exe
+          path: services/workflow-engine/dist/workflow_service.exe
           key: ${{ steps.workflow_cache.outputs.cache-primary-key }}
 
       - name: Save presentation editor executable
@@ -1235,8 +1199,8 @@ jobs:
         uses: actions/cache/save@caa296126883cff596d87d8935842f9db880ef25 # v5
         with:
           path: |
-            desktop/prototypes/presentation/dist/aaw-slides.exe
-            desktop/prototypes/presentation/.release.sha256
+            services/presentation/dist/aaw-slides.exe
+            services/presentation/.release.sha256
           key: ${{ steps.slides_cache.outputs.cache-primary-key }}
 
       - name: Save ops-sidecar executable and build receipt
@@ -1246,8 +1210,8 @@ jobs:
         uses: actions/cache/save@caa296126883cff596d87d8935842f9db880ef25 # v5
         with:
           path: |
-            desktop/ops-sidecar/dist/ops-sidecar.exe
-            desktop/ops-sidecar/.build-receipt.json
+            services/ops-sidecar/dist/ops-sidecar.exe
+            services/ops-sidecar/.build-receipt.json
           key: ${{ steps.ops_cache.outputs.cache-primary-key }}
 
   finalize:
@@ -1290,8 +1254,8 @@ jobs:
         with:
           ref: ${{ github.sha }}
           sparse-checkout: |
-            desktop/scripts
-            desktop/release-notes
+            scripts
+            release-notes
           persist-credentials: false
 
       - name: Download candidate Windows packages
@@ -1342,8 +1306,8 @@ jobs:
         run: |
           test -s artifacts/install-size.json
           test -s "artifacts/AAW-Desktop-$DESKTOP_VERSION-windows-x64-delta.exe"
-          notes="desktop/release-notes/$DESKTOP_VERSION.md"
-          "$RUNNER_TEMP/desktop-signing/bin/python" desktop/scripts/sign-update.py \
+          notes="release-notes/$DESKTOP_VERSION.md"
+          "$RUNNER_TEMP/desktop-signing/bin/python" scripts/sign-update.py \
             --version "$DESKTOP_VERSION" --directory artifacts --notes-file "$notes"
           cp "$notes" artifacts/RELEASE_NOTES.md
           cd artifacts
@@ -1357,7 +1321,7 @@ jobs:
         run: |
           python3 -m venv "$RUNNER_TEMP/rehearsal"
           "$RUNNER_TEMP/rehearsal/bin/python" -m pip install 'cryptography>=44,<47'
-          "$RUNNER_TEMP/rehearsal/bin/python" desktop/scripts/ci-signing-rehearsal.py
+          "$RUNNER_TEMP/rehearsal/bin/python" scripts/ci-signing-rehearsal.py
 
       - name: Set verified artifact name
         id: verified
@@ -1423,7 +1387,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
           persist-credentials: false
-          sparse-checkout: desktop/scripts
+          sparse-checkout: scripts
       - name: Download verified Windows packages
         uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
         with:
@@ -1439,4 +1403,4 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           GH_REPO: ${{ github.repository }}
           DESKTOP_VERSION: ${{ needs.finalize.outputs.version }}
-        run: python3 desktop/scripts/publish_desktop.py
+        run: python3 scripts/publish_desktop.py

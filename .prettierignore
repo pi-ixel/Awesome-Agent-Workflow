@@ -1,0 +1,13 @@
+dist/
+src-tauri/
+node_modules/
+.office-build/
+package-lock.json
+services/presentation/vendor/
+services/agent-browser/.fetch-receipt.json
+services/ops-sidecar/.build-receipt.json
+target/
+/test-results/
+/playwright-report/
+/out/
+/artifacts/
