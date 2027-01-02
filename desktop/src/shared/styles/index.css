@@ -964,6 +964,28 @@ html.theme-warm {
   --color-pet-fx-tick: #d2b8ff;
   --color-pet-fx-star: #e6d2ff;
   --color-pet-fx-glow: #a278f8;
+  /* Supervisor Bot 三明治形象底色与瞳色点 */
+  --color-bot-bg-lilac-from: #f3eeff;
+  --color-bot-bg-lilac-to: #c9b8ff;
+  --color-bot-bg-sky-from: #e6f6ff;
+  --color-bot-bg-sky-to: #86d4ff;
+  --color-bot-bg-mint-from: #defceb;
+  --color-bot-bg-mint-to: #7ce8b5;
+  --color-bot-bg-peach-from: #ffe8ec;
+  --color-bot-bg-peach-to: #ffa8b9;
+  --color-bot-bg-amber-from: #fff6d6;
+  --color-bot-bg-amber-to: #ffd466;
+  --color-bot-bg-cyan-from: #d8faff;
+  --color-bot-bg-cyan-to: #77e5f5;
+  --color-bot-bg-coral-from: #fff0e0;
+  --color-bot-bg-coral-to: #ffc085;
+  --color-bot-bg-indigo-from: #3730a3;
+  --color-bot-bg-indigo-to: #6366f1;
+  --color-bot-iris-purple: #9333ea;
+  --color-bot-iris-blue: #2563eb;
+  --color-bot-iris-amber: #d97706;
+  --color-bot-iris-green: #059669;
+  --color-bot-iris-pink: #ec4899;
 }
 
 html.theme-warm {

@@ -732,23 +732,24 @@ test("用了未启用的能力：对话里标明做了什么，长命令也不�
   await shoot(page, "breach");
 });
 
-test("设置·定位：换形象和主色马上看得到；范围能加能去；删除要确认", async ({
+test("设置·定位：换形象和定制搭配马上看得到；范围能加能去；删除要确认", async ({
   page,
 }) => {
   await page.goto(url("page=settings&bot=bot-write"));
   await page.getByRole("button", { name: "换形象" }).click();
-  const picker = page.getByRole("group", { name: "形象", exact: true });
-  await picker.getByRole("button", { name: "打盹" }).click();
-  await picker.getByRole("button", { name: "青色" }).click();
+  const picker = page.getByRole("dialog", { name: "形象", exact: true });
+  await picker.getByRole("button", { name: "代码审查" }).click();
+  await picker.getByRole("button", { name: "自由拼接" }).click();
+  await picker.getByRole("button", { name: "白大褂" }).click();
   await shoot(page, "face-picker");
+  await picker.getByRole("button", { name: "应用" }).click();
+  await expect(picker).toHaveCount(0);
   await expect(
     group(page)
       .getByRole("listitem")
       .filter({ hasText: "文案" })
-      .locator('[data-bot-face="nap"]'),
+      .locator('[data-bot-face="layered"][data-bot-outfit="labcoat"]'),
   ).toBeVisible();
-  await page.keyboard.press("Escape");
-  await expect(picker).toHaveCount(0);
 
   const range = page.getByRole("region", { name: "工作范围" });
   await range.getByRole("combobox").first().fill("活动稿");

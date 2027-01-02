@@ -76,7 +76,7 @@ export interface SupervisorUi {
   readonly standing: Pick<Standing, "looked" | "letGo">;
   readonly creation: Creation;
   /** 正在写的新建 Bot 的稿子。 */
-  readonly plans: Pick<Plans, "store" | "get" | "note">;
+  readonly plans: Pick<Plans, "store" | "get" | "note" | "setLook">;
   readonly ledger: Ledger;
   /** 应用的侧栏收没收起。 */
   readonly navigation: Pick<

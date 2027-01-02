@@ -9,7 +9,7 @@ export const mainBot = "main";
 export const mainName = "Supervisor";
 export const mainDuty = "弄清需求，拆解并分派工作，核对结果，向你汇报";
 
-/** 形象：一张图加一个主色。图都是应用里现有的狐狸，见 ui/fox/faces.ts。 */
+/** 形象：支持三明治分层拼装、旧版狐狸图，以及自己上传的图片。 */
 export const faceIds = [
   "suit",
   "smile",
@@ -30,11 +30,157 @@ export const tintIds = [
   "cyan",
 ] as const;
 export type Tint = (typeof tintIds)[number];
+
+export const avatarBgIds = [
+  "lilac",
+  "sky",
+  "mint",
+  "peach",
+  "amber",
+  "cyan",
+  "coral",
+  "indigo",
+] as const;
+export type AvatarBg = (typeof avatarBgIds)[number];
+
+export const avatarOutfitIds = [
+  "vest",
+  "vest_blue",
+  "vest_green",
+  "trench",
+  "labcoat",
+  "jacket",
+  "suit",
+  "suit_navy",
+  "hoodie",
+  "hoodie_cyan",
+  "hoodie_amber",
+  "scarf",
+  "scarf_blue",
+  "scarf_red",
+  "bowtie",
+  "bowtie_blue",
+  "bowtie_purple",
+  "tee_navy",
+  "tee_rose",
+  "tee_amber",
+  "tee_teal",
+] as const;
+export type AvatarOutfit = (typeof avatarOutfitIds)[number];
+
+export const avatarHatIds = [
+  "none",
+  "cap",
+  "cap_black",
+  "crown",
+  "ribbon",
+  "ribbon_blue",
+  "beret",
+  "beret_camel",
+  "beret_navy",
+  "beret_black",
+  "beanie",
+  "beanie_red",
+  "beanie_mint",
+  "beanie_cream",
+  "hardhat",
+  "hardhat_orange",
+  "hardhat_white",
+  "goggles",
+  "goggles_cyan",
+  "goggles_amber",
+] as const;
+export type AvatarHat = (typeof avatarHatIds)[number];
+
+export const avatarEyewearIds = [
+  "none",
+  "monocle",
+  "square",
+  "round",
+  "shades",
+  "goggles",
+  "goggles_cyan",
+  "goggles_amber",
+] as const;
+export type AvatarEyewear = (typeof avatarEyewearIds)[number];
+
+export const avatarExprIds = [
+  "smile",
+  "focus",
+  "think",
+  "laugh",
+  "wink",
+  "chill",
+] as const;
+export type AvatarExpr = (typeof avatarExprIds)[number];
+
+export const avatarIrisIds = [
+  "purple",
+  "blue",
+  "amber",
+  "green",
+  "pink",
+] as const;
+export type AvatarIris = (typeof avatarIrisIds)[number];
+
+export const avatarPropIds = [
+  "none",
+  "keyboard",
+  "magnifier",
+  "coffee",
+  "tablet",
+  "notebook",
+] as const;
+export type AvatarProp = (typeof avatarPropIds)[number];
+
+export const avatarEarpieceIds = [
+  "none",
+  "cyan",
+  "purple",
+  "pink",
+  "amber",
+] as const;
+export type AvatarEarpiece = (typeof avatarEarpieceIds)[number];
+
+/** 三明治分层形象：同尺寸透明图层原位叠放，不给狐狸毛发做色相滤镜。 */
+export interface AvatarLayers {
+  readonly bg: AvatarBg;
+  readonly outfit: AvatarOutfit;
+  readonly hat: AvatarHat;
+  readonly eyewear: AvatarEyewear;
+  readonly expr: AvatarExpr;
+  readonly iris: AvatarIris;
+  readonly prop: AvatarProp;
+  readonly earpiece: AvatarEarpiece;
+  readonly tail: boolean;
+}
+
+export const defaultAvatarLayers: AvatarLayers = {
+  bg: "lilac",
+  outfit: "vest",
+  hat: "none",
+  eyewear: "none",
+  expr: "smile",
+  iris: "purple",
+  prop: "none",
+  earpiece: "none",
+  tail: true,
+};
+
 export interface BotLook {
   readonly face: FaceId;
   readonly tint: Tint;
-  /** 自己上传的图，压小后的 data URL；有它时不看 face。 */
+  /** 三明治分层形象；有它时按图层叠放（除非有 picture）。 */
+  readonly layers?: AvatarLayers;
+  /** 自己上传的图，压小后的 data URL；有它时不看 layers 和 face。 */
   readonly picture?: string;
+}
+
+/** 自动匹配形象时参考的岗位线索。 */
+export interface BotLookHint {
+  readonly name?: string;
+  readonly duty?: string;
+  readonly takes?: readonly string[];
 }
 
 /** 能用哪些工具。读写文件、运行命令是 Agent 自带的，在这里定它可不可以亲自做。 */
@@ -258,11 +404,32 @@ function parseTrial(value: unknown): BotTrial | undefined {
   };
 }
 
-function parseLook(value: unknown): BotLook {
+function parseLayers(value: unknown): AvatarLayers | undefined {
+  if (!isRecord(value)) return undefined;
+  return {
+    bg: pick(avatarBgIds, value.bg, defaultAvatarLayers.bg),
+    outfit: pick(avatarOutfitIds, value.outfit, defaultAvatarLayers.outfit),
+    hat: pick(avatarHatIds, value.hat, defaultAvatarLayers.hat),
+    eyewear: pick(avatarEyewearIds, value.eyewear, defaultAvatarLayers.eyewear),
+    expr: pick(avatarExprIds, value.expr, defaultAvatarLayers.expr),
+    iris: pick(avatarIrisIds, value.iris, defaultAvatarLayers.iris),
+    prop: pick(avatarPropIds, value.prop, defaultAvatarLayers.prop),
+    earpiece: pick(
+      avatarEarpieceIds,
+      value.earpiece,
+      defaultAvatarLayers.earpiece,
+    ),
+    tail: flag(value.tail, defaultAvatarLayers.tail),
+  };
+}
+
+export function parseLook(value: unknown): BotLook {
   const look = isRecord(value) ? value : {};
+  const layers = parseLayers(look.layers);
   return {
     face: pick(faceIds, look.face, "suit"),
     tint: pick(tintIds, look.tint, "lilac"),
+    ...(layers ? { layers } : {}),
     ...(text(look.picture) ? { picture: text(look.picture) } : {}),
   };
 }
