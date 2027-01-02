@@ -365,7 +365,7 @@ export function ToggleSwitch({
     if (preference.matches) return;
 
     // Motion adapted from UI Moments Ink Switch, © 2026 guanmo-ai (MIT).
-    // The complete copyright and license notice is in docs/demos/ink-switch.html.
+    // 完整版权与许可声明见 THIRD_PARTY_NOTICES.md。
     const circle = (radius: number, center: number) =>
       ({ clipPath: `circle(${radius}% at ${center}% 50%)` });
     const motions = [

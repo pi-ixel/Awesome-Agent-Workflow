@@ -15,28 +15,22 @@ export default tseslint.config(
   {
     ignores: [
       "dist/**",
-      // Electron 工具宿主的构建产物（npm run tools:build 生成，gitignore 不入库）：
-      // 里面是复制过的 .mjs 与二进制，不该参与源码 lint。
-      "tools-runtime/dist/**",
-      // 纯声明文件：不在 tsconfig 的 include 里，类型感知规则会对它直接抛错
-      // （`await-thenable` 等），导致整次 `eslint .` 中断。它由 tsc 自己校验。
-      "tools-runtime/**/*.d.mts",
-      "java-navigation-g1/target/**",
-      "java-navigation-g1/upstream.local/**",
+      "tools/java-navigation-g1/upstream.local/**",
+      "services/**/target/**",
+      "services/**/dist/**",
+      "tools/**/target/**",
+      "scripts/**/target/**",
       "src-tauri/target/**",
       "src-tauri/target-*/**",
       "src-tauri/gen/**",
       // Tauri 原版脚本由 Rust 构建时填入模板变量，不参与本项目的 JS lint。
       "src-tauri/vendor/**",
       "services/presentation/vendor/**",
-      // 迭代 1 交互原型的快照，依赖确认时的看板源码，不再构建。
-      "prototypes/supervisor/**",
-      "services/presentation/target/**",
       "node_modules/**",
       ".office-build/**",
       // ZCode 本地运行时产物（workflow 草稿/运行脚本）与界面设计评审留档：
       // 均为本机生成、gitignore 不入库（见根 .gitignore 的 .zcode/ 与
-      // desktop/.gitignore 的 design-review/），不属于项目源码，不参与 lint。
+      // .gitignore 的 design-review/），不属于项目源码，不参与 lint。
       "**/.zcode/**",
       "design-review/**",
     ],
@@ -124,18 +118,9 @@ export default tseslint.config(
       globals: globals.node,
     },
   },
+  // 演示文稿验收通过 Node 启动浏览器，页面回调使用浏览器全局。
   {
-    ...tseslint.configs.disableTypeChecked,
-    files: ["java-navigation-g1/*.jsx"],
-    languageOptions: {
-      parser: tseslint.parser,
-      globals: globals.browser,
-      parserOptions: { ecmaFeatures: { jsx: true } },
-    },
-  },
-  // 原型验收通过 Node 启动浏览器，页面回调使用浏览器全局。
-  {
-    files: ["services/presentation/verify-*.{cjs,mjs}", "tools/java-navigation-g1/smoke.mjs"],
+    files: ["services/presentation/verify-*.{cjs,mjs}"],
     languageOptions: {
       globals: globals.browser,
     },

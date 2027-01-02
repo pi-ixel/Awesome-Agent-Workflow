@@ -2,7 +2,7 @@
 
 每条记录只写：决定了什么、为什么、影响哪里。新决定追加在文末，编号顺延；推翻旧决定时在旧条目注明「已被 ADR xxx 取代」，不删除。
 
-ADR 023、024 的长篇原文（含实施记录与评审细节）归档在 `docs/history/skillsplice/`；代码注释里形如「ADR 024 §9-3」的章节号指原文。000–022 是项目早期（SkillSplice 协议设想、原型验证、迁移审计）的历史记录，不再维护。
+ADR 023、024 的长篇原文（含实施记录与评审细节）归档在 `docs/history/skillsplice/`；代码注释里形如「ADR 024 §9-3」的章节号指原文。旧版引擎的[验收指南](../history/skillsplice/022-workflow-engine-acceptance.md)仅供追溯。
 
 ---
 

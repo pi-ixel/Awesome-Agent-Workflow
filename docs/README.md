@@ -46,5 +46,4 @@
 
 - [Cordis 迁移与验收记录](history/cordis-plugin-migration.md)。
 - [ACP Runtime 阶段设计与实施记录](history/acp-runtime-design.md)。
-- [迁移前架构](history/architecture.md)、[历史交接手册](history/HANDBOOK.md)、[旧界面参考](history/ui-reference-legacy.md)和[右栏第一版规则](history/right-panel-v1.md)。这些记录保留当时的状态和验证证据。
-- 旧版 Supervisor 的[迭代计划](history/supervisor-v1/iterations.md)、[重构设计](history/supervisor-v1/redesign.md)，以及迭代 [1](history/supervisor-v1/iteration-1-design.md)、[2](history/supervisor-v1/iteration-2-design.md)、[3](history/supervisor-v1/iteration-3-design.md)、[4](history/supervisor-v1/iteration-4-design.md) 的设计。
+- [工作流引擎验收记录](history/skillsplice/022-workflow-engine-acceptance.md)与[架构决策](workflow/adr.md)。

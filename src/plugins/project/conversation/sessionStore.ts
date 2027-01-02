@@ -46,10 +46,10 @@ import { configModels, configModes, configThoughtLevel } from "../../agentRuntim
 import type { AnnotationDraftService } from "../composer/annotationTypes.ts";
 import { emptySession } from "./viewState.ts";
 /**
- * 会话视图 store：把 src/runtime/acpBase/protocol 的类型化事件流（SessionEvent）折叠为
+ * 会话视图 store：把 ACP 的类型化事件流（SessionEvent）折叠为
  * 可渲染的会话条目（用户 / 助手 / 思考 / 工具调用 / 系统提示）。
  *
- * 迁移前的数据流参见 docs/history/architecture.md。
+ * 会话数据流参见 docs/architecture/agent-runtime-codeagent-sdk.md。
  * - 上行：SessionPort.onEvent → handleEvent（本 store 的唯一事件入口）；
  * - 下行：sendPrompt 经绑定的 SessionBinding 发起 session/prompt，
  *   requestCancel 发 session/cancel 通知；

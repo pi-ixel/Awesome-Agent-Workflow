@@ -18,7 +18,6 @@
 | 为什么做，长远往哪走       | [演进方案](plan.md)                             |
 | 要做到什么，定过哪些事     | [功能设计](feature-design.md)，问答在文末       |
 | 现在是怎么做的             | [Supervisor](../features/supervisor.md)         |
-| 旧方案（跟进项、接手交还） | [历史记录](../history/supervisor-v1/)，只作参考 |
 
 ## 迭代 1：走通一件事
 
