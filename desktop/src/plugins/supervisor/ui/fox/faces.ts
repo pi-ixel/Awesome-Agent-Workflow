@@ -98,8 +98,24 @@ export const avatarBgs: readonly AvatarOption<AvatarBg>[] = [
   { id: "indigo", name: "极夜蓝" },
 ];
 
+const avatarBgStyles: Readonly<Record<AvatarBg, string>> = {
+  lilac:
+    "linear-gradient(145deg, var(--color-bot-bg-lilac-from), var(--color-bot-bg-lilac-to))",
+  sky: "linear-gradient(145deg, var(--color-bot-bg-sky-from), var(--color-bot-bg-sky-to))",
+  mint: "linear-gradient(145deg, var(--color-bot-bg-mint-from), var(--color-bot-bg-mint-to))",
+  peach:
+    "linear-gradient(145deg, var(--color-bot-bg-peach-from), var(--color-bot-bg-peach-to))",
+  amber:
+    "linear-gradient(145deg, var(--color-bot-bg-amber-from), var(--color-bot-bg-amber-to))",
+  cyan: "linear-gradient(145deg, var(--color-bot-bg-cyan-from), var(--color-bot-bg-cyan-to))",
+  coral:
+    "linear-gradient(145deg, var(--color-bot-bg-coral-from), var(--color-bot-bg-coral-to))",
+  indigo:
+    "linear-gradient(145deg, var(--color-bot-bg-indigo-from), var(--color-bot-bg-indigo-to))",
+};
+
 export const avatarBgBackground = (bg: AvatarBg): string =>
-  `linear-gradient(145deg, var(--color-bot-bg-${bg}-from), var(--color-bot-bg-${bg}-to))`;
+  avatarBgStyles[bg] ?? avatarBgStyles.lilac;
 
 export const avatarExprs: readonly AvatarOption<AvatarExpr>[] = [
   { id: "smile", name: "微笑" },
@@ -118,8 +134,16 @@ export const avatarIrises: readonly AvatarOption<AvatarIris>[] = [
   { id: "pink", name: "粉瞳" },
 ];
 
+const avatarIrisColors: Readonly<Record<AvatarIris, string>> = {
+  purple: "var(--color-bot-iris-purple)",
+  blue: "var(--color-bot-iris-blue)",
+  amber: "var(--color-bot-iris-amber)",
+  green: "var(--color-bot-iris-green)",
+  pink: "var(--color-bot-iris-pink)",
+};
+
 export const avatarIrisColor = (iris: AvatarIris): string =>
-  `var(--color-bot-iris-${iris})`;
+  avatarIrisColors[iris] ?? avatarIrisColors.purple;
 
 export const avatarProps: readonly AvatarOption<AvatarProp>[] = [
   { id: "none", name: "无" },
