@@ -14,6 +14,7 @@ vi.mock("../../../src/plugins/account/sso/authConfig.ts", () => ({
   SSO_LOGIN_URL: "",
 }));
 
+import { Logger } from "../../../src/shared/logging/logger.ts";
 import type { SsoLoginPollWire } from "../../../src/plugins/host/types.ts";
 import { createDemoHost } from "../../../src/plugins/host/adapters/host.ts";
 import {
@@ -65,17 +66,20 @@ describe("启动时刷新 W3 资料", () => {
   async function restoreLegacyAccount(storage = webviewStorage) {
     await account.dispose();
     enableDevSso();
-    localStorage.setItem(storageKey, JSON.stringify({
-      version: 1,
-      user: {
-        id: "previous-w3-account",
-        name: "上次显示名",
-        displayName: "上次显示名",
-        employeeId: "00123456",
-        source: "sso",
-        loggedInAt: "2026-01-01T00:00:00.000Z",
-      },
-    }));
+    localStorage.setItem(
+      storageKey,
+      JSON.stringify({
+        version: 1,
+        user: {
+          id: "previous-w3-account",
+          name: "上次显示名",
+          displayName: "上次显示名",
+          employeeId: "00123456",
+          source: "sso",
+          loggedInAt: "2026-01-01T00:00:00.000Z",
+        },
+      }),
+    );
     account = createAccount(demoHost, storage);
   }
 
@@ -84,24 +88,34 @@ describe("启动时刷新 W3 资料", () => {
     const open = vi.spyOn(demoHost, "ssoOpenLogin");
     const poll = vi.spyOn(demoHost, "ssoPollLogin");
     try {
-      demoHost.scriptSsoLoginPoll([{
-        windowClosed: false,
-        fetched: {
-          status: 200,
-          body: '{"uid":"new-w3-account","displayNameCN":"新显示名","employeeNumber":"00234567"}',
-          verifiedSubject: "new-w3-account",
+      demoHost.scriptSsoLoginPoll([
+        {
+          windowClosed: false,
+          fetched: {
+            status: 200,
+            body: '{"uid":"new-w3-account","displayNameCN":"新显示名","employeeNumber":"00234567"}',
+            verifiedSubject: "new-w3-account",
+          },
         },
-      }]);
+      ]);
       await expect(account.refreshSsoProfile()).resolves.toMatchObject({
         id: "new-w3-account",
         displayName: "新显示名",
       });
       await account.refreshSsoProfile();
-      expect(open).toHaveBeenCalledExactlyOnceWith("https://login.internal/login1", expect.any(String), true);
+      expect(open).toHaveBeenCalledExactlyOnceWith(
+        "https://login.internal/login1",
+        expect.any(String),
+        true,
+      );
       expect(poll).toHaveBeenCalledOnce();
       expect(account.state.getState().profileCheckedAt).toBeTypeOf("number");
-      expect(accountToolLibraryOwner(account.state.getState())).toBe("previous-w3-account");
-      expect(parsePersistedAuth(localStorage.getItem(storageKey))).toMatchObject({
+      expect(accountToolLibraryOwner(account.state.getState())).toBe(
+        "previous-w3-account",
+      );
+      expect(
+        parsePersistedAuth(localStorage.getItem(storageKey)),
+      ).toMatchObject({
         user: { id: "new-w3-account" },
         toolLibraryOwner: "previous-w3-account",
       });
@@ -127,11 +141,44 @@ describe("启动时刷新 W3 资料", () => {
       toolLibrarySaveFailed: true,
     });
     expect(account.state.getState().profileCheckedAt).toBeUndefined();
-    expect(parsePersistedAuth(localStorage.getItem(storageKey)).toolLibraryOwner).toBeUndefined();
+    expect(
+      parsePersistedAuth(localStorage.getItem(storageKey)).toolLibraryOwner,
+    ).toBeUndefined();
     await account.dispose();
     account = createAccount(demoHost, webviewStorage);
-    await vi.waitFor(() => expect(parsePersistedAuth(localStorage.getItem(storageKey)).toolLibraryOwner).toBe("previous-w3-account"));
+    await vi.waitFor(() =>
+      expect(
+        parsePersistedAuth(localStorage.getItem(storageKey)).toolLibraryOwner,
+      ).toBe("previous-w3-account"),
+    );
     expect(account.state.getState().toolLibrarySaveFailed).toBeUndefined();
+  });
+
+  it("启动刷新传输失败时保留原身份，诊断可关联本轮网关且不记录异常正文", async () => {
+    await restoreLegacyAccount();
+    await account.dispose();
+    const log = vi.fn(() => undefined);
+    account = createAccount(
+      demoHost,
+      webviewStorage,
+      undefined,
+      new Logger({ log }, "auth"),
+    );
+    const poll = vi
+      .spyOn(demoHost, "ssoPollLogin")
+      .mockRejectedValueOnce(new Error("private-network-error"));
+    try {
+      await account.refreshSsoProfile();
+      expect(account.state.getState().currentUser?.id).toBe(
+        "previous-w3-account",
+      );
+      const records = JSON.stringify(log.mock.calls);
+      expect(records).toContain(poll.mock.calls[0]![1]);
+      expect(records).toContain("profile_refresh");
+      expect(records).not.toContain("private-network-error");
+    } finally {
+      poll.mockRestore();
+    }
   });
 
   it("退出后关闭尚在创建的后台登录窗口", async () => {
@@ -161,7 +208,9 @@ describe("启动时刷新 W3 资料", () => {
 
   it("迁移登记尚在写入时退出，旧身份不能被重新写回", async () => {
     let finish!: () => void;
-    const writing = new Promise<void>((resolve) => { finish = resolve; });
+    const writing = new Promise<void>((resolve) => {
+      finish = resolve;
+    });
     const confirmedWrite = vi.fn(async (key: string, value: string) => {
       await writing;
       webviewStorage.setItem(key, value);
@@ -191,7 +240,9 @@ describe("SSO 端点解析", () => {
     expect(resolveSsoEndpoint(webviewStorage)).toBe("");
     expect(isSsoConfigured(webviewStorage)).toBe(false);
     window.localStorage.setItem(ssoDevEndpointKey, "https://sso.internal/auth");
-    expect(resolveSsoEndpoint(webviewStorage)).toBe("https://sso.internal/auth");
+    expect(resolveSsoEndpoint(webviewStorage)).toBe(
+      "https://sso.internal/auth",
+    );
     expect(isSsoConfigured(webviewStorage)).toBe(true);
   });
 
@@ -201,7 +252,9 @@ describe("SSO 端点解析", () => {
       ssoDevLoginUrlKey,
       "https://login.internal/login1",
     );
-    expect(resolveSsoLoginUrl(webviewStorage)).toBe("https://login.internal/login1");
+    expect(resolveSsoLoginUrl(webviewStorage)).toBe(
+      "https://login.internal/login1",
+    );
   });
 });
 
@@ -367,11 +420,52 @@ describe("SSO 登录", () => {
     }
   });
 
+  it("交互登录记录校验变化，超时报告最新状态，日志不泄露响应", async () => {
+    vi.useFakeTimers();
+    try {
+      enableDevSso();
+      await account.dispose();
+      const log = vi.fn(() => undefined);
+      account = createAccount(
+        demoHost,
+        webviewStorage,
+        undefined,
+        new Logger({ log }, "auth"),
+      );
+      vi.spyOn(demoHost, "ssoPollLogin")
+        .mockResolvedValueOnce(fetchedWire(401, "private-response"))
+        .mockResolvedValueOnce(fetchedWire(200, "<html>private-page</html>"))
+        .mockRejectedValueOnce(new Error("private-error"))
+        .mockResolvedValueOnce(fetchedWire(401, "private-response"))
+        .mockResolvedValue({ windowClosed: false, fetched: null });
+      const login = account.loginWithSso();
+      await vi.advanceTimersByTimeAsync(45_000);
+      const progress = JSON.stringify(log.mock.calls);
+      expect(progress).toContain("http_401");
+      expect(progress).toContain("invalid_identity");
+      expect(progress).toContain("poll_failed");
+      expect(progress).toContain("no_gateway_cookies");
+      expect(progress).toContain("attemptId");
+      await vi.advanceTimersByTimeAsync(SSO_TIMEOUT_SECS * 1_000 - 45_000);
+      await expect(login).resolves.toBe(false);
+      expect(account.state.getState().ssoError).toContain(
+        "未读取到网关 Cookie",
+      );
+      expect(JSON.stringify(log.mock.calls)).not.toContain("private-");
+      expect(log.mock.calls.length).toBeLessThan(20);
+    } finally {
+      vi.restoreAllMocks();
+      vi.useRealTimers();
+    }
+  });
+
   it("交互校验一直失败时到总期限才关窗，并显示最近一次错误", async () => {
     vi.useFakeTimers();
     try {
       enableDevSso();
-      vi.spyOn(demoHost, "ssoPollLogin").mockResolvedValue(fetchedWire(401, ""));
+      vi.spyOn(demoHost, "ssoPollLogin").mockResolvedValue(
+        fetchedWire(401, ""),
+      );
       const login = account.loginWithSso();
       await vi.advanceTimersByTimeAsync(SSO_TIMEOUT_SECS * 1_000);
       await expect(login).resolves.toBe(false);
@@ -400,7 +494,9 @@ describe("SSO 登录", () => {
     ]);
     const ok = await account.loginWithSso();
     expect(ok).toBe(false);
-    expect(account.state.getState().ssoError).toContain("无法从 SSO 响应中解析");
+    expect(account.state.getState().ssoError).toContain(
+      "无法从 SSO 响应中解析",
+    );
     expect(account.state.getState().currentUser).toBeNull();
   });
 
@@ -484,12 +580,12 @@ describe("手动身份登录", () => {
   });
 
   it("用户名 / 工号为空：抛错且不写状态", () => {
-    expect(() =>
-      account.loginAsDev({ name: "  ", employeeId: "1" }),
-    ).toThrow(/请填写用户名和工号/);
-    expect(() =>
-      account.loginAsDev({ name: "张三", employeeId: "" }),
-    ).toThrow(/请填写用户名和工号/);
+    expect(() => account.loginAsDev({ name: "  ", employeeId: "1" })).toThrow(
+      /请填写用户名和工号/,
+    );
+    expect(() => account.loginAsDev({ name: "张三", employeeId: "" })).toThrow(
+      /请填写用户名和工号/,
+    );
     expect(account.state.getState().currentUser).toBeNull();
   });
 
@@ -507,7 +603,9 @@ describe("持久化与恢复", () => {
   it("清理 W3 失败时保留当前账号并允许重试", async () => {
     enableDevSso();
     account.loginAsDev({ name: "张三", employeeId: "100001" });
-    const clear = vi.spyOn(demoHost, "ssoClearCookies").mockRejectedValueOnce(new Error("清理失败"));
+    const clear = vi
+      .spyOn(demoHost, "ssoClearCookies")
+      .mockRejectedValueOnce(new Error("清理失败"));
     await expect(account.logout()).rejects.toThrow("清理失败");
     expect(account.state.getState().currentUser?.employeeId).toBe("100001");
     await account.logout();
@@ -542,10 +640,12 @@ describe("持久化与恢复", () => {
     await vi.waitFor(() =>
       expect(account.state.getState().currentUser).toBeNull(),
     );
-    expect(parsePersistedAuth(window.localStorage.getItem(storageKey))).toEqual({
-      user: null,
-      toolLibraryOwner: "enterprise-user",
-    });
+    expect(parsePersistedAuth(window.localStorage.getItem(storageKey))).toEqual(
+      {
+        user: null,
+        toolLibraryOwner: "enterprise-user",
+      },
+    );
     expect(clear).not.toHaveBeenCalled();
     await account.dispose();
     expect(unlisten).toHaveBeenCalledOnce();

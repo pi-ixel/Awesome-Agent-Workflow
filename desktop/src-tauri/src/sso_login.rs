@@ -16,6 +16,9 @@
 //! 会死锁（WebView2 回调依赖主线程泵消息，tauri 文档明示），本模块全部
 //! 命令都是 async——在 worker 线程上等主线程回传，安全。
 
+#[cfg(windows)]
+mod gateway;
+
 use serde::Serialize;
 use std::time::Duration;
 use tauri::Manager;
@@ -142,8 +145,7 @@ pub async fn sso_open_login(
 /// - cookie 为空（还没登录）→ `{ fetched: null }`，前端继续轮询或唤起窗口；
 /// - cookie 非空 → 按 **网关 URL** 查询（`Domain=.huawei.com` 的 W3 cookie
 ///   天然匹配网关域名，无需识别 cookie 名），全部拼进 `Cookie` 头转发；
-/// - 诊断日志只记 cookie 数量 / 名字 / 持久占比（Issue #247 §六 现场观察
-///   session vs persistent 用），**绝不记 cookie 值**；返回值同样不含原文。
+/// - 日志只记录阶段、数量、状态和耗时，不记录 Cookie、URL 或响应原文。
 #[tauri::command]
 pub async fn sso_poll_login(
     app: tauri::AppHandle,
@@ -168,36 +170,66 @@ pub async fn sso_poll_login(
         w3::revision(),
         tokio::time::Instant::now() + Duration::from_secs(18),
     );
-    // 必须 async 命令调用（见模块头线程纪律）；按网关 URL 查询 cookie
-    let cookies = window
-        .cookies_for_url(url)
-        .map_err(|error| format!("读取 SSO 登录 cookie 失败：{error}"))?;
-    if cookies.is_empty() {
-        return Ok(SsoLoginPollResult {
-            window_closed: false,
-            fetched: None,
-        });
-    }
-    log_cookie_summary(&cookies);
-    let cookie_header = join_cookie_header(&cookies);
+    let start = std::time::Instant::now();
+    let native = window.cookies_for_url(url);
+    let read_ms = start.elapsed().as_millis();
+    let mut details = serde_json::json!({
+        "attemptId": attempt_id,
+        "readMs": read_ms,
+        "count": native.as_ref().ok().map(Vec::len),
+        "persistent": native.as_ref().ok().map(|items| items.iter()
+            .filter(|item| item.expires_datetime().is_some()).count()),
+    });
+    // 两个来源都只转发网关范围的 Cookie。首次读取为空时也允许 W3 快照完成校验。
     #[cfg(windows)]
     let candidate = if endpoint.trim() == w3::endpoints()[1] {
-        tokio::time::timeout(Duration::from_secs(1), w3::snapshot(window.as_ref()))
-            .await
-            .ok()
-            .and_then(Result::ok)
-            .filter(|snapshot| !snapshot.header().is_empty())
+        let result = tokio::time::timeout(Duration::from_secs(1), w3::snapshot(window.as_ref())).await;
+        details["snapshot"] = match &result {
+            Err(_) => "timeout",
+            Ok(Err(_)) => "failed",
+            Ok(Ok(snapshot)) => {
+                let (any, gateway) = snapshot.auth_presence();
+                details["profileHasAuth"] = any.into();
+                details["gatewayHasAuth"] = gateway.into();
+                "ready"
+            }
+        }.into();
+        result.ok().and_then(Result::ok)
     } else {
         None
     };
     #[cfg(windows)]
-    let cookie_header = candidate.as_ref().map_or(cookie_header, w3::Cookies::header);
+    let snapshot_header = candidate.as_ref().map(w3::Cookies::header);
+    #[cfg(not(windows))]
+    let snapshot_header: Option<String> = None;
+    details["snapshotHasHeader"] = serde_json::json!(
+        snapshot_header.as_deref().is_some_and(|header| !header.is_empty())
+    );
+    let native_header = native.as_ref().map(|items| join_cookie_header(items));
+    let (source, cookie_header) = select_gateway_header(
+        native_header.as_deref().ok(), snapshot_header.as_deref(),
+    );
+    details["source"] = source.into();
+    details["prepareMs"] = serde_json::json!(start.elapsed().as_millis());
+    crate::diagnostics::log("info", "sso-native", "SSO 网关 Cookie 读取结果", details);
+    let Some(cookie_header) = cookie_header else {
+        native.map_err(|error| format!("读取 SSO 登录 cookie 失败：{error}"))?;
+        return Ok(SsoLoginPollResult {
+            window_closed: false,
+            fetched: None,
+        });
+    };
+    // 只有实际用于校验的快照可以保存。
+    #[cfg(windows)]
+    let candidate = candidate.filter(|_| source == "snapshot");
     let fetched = fetch_with_cookie(
         endpoint.trim(),
-        &cookie_header,
+        cookie_header,
         timeout_secs.unwrap_or(15).max(1),
+        GatewayCheck::Poll(&attempt_id),
     )
-    .await?;
+    .await
+    .map_err(|error| format!("SSO 网关请求失败：{}", error.without_url()))?;
     #[cfg(windows)]
     let fetched = {
         let mut fetched = fetched;
@@ -217,7 +249,7 @@ pub async fn sso_poll_login(
             };
             if let Err(reason) = result {
                 crate::diagnostics::log("warn", "w3-session", "W3 登录态未保存", serde_json::json!({
-                    "reason": reason, "gatewayCookieCount": cookies.len(),
+                    "reason": reason, "attemptId": attempt_id,
                     "httpStatus": fetched.status,
                 }));
             }
@@ -255,62 +287,116 @@ pub(crate) fn join_cookie_header(cookies: &[tauri::webview::Cookie<'static>]) ->
         .join("; ")
 }
 
-/// cookie 就绪摘要进诊断日志（不含值）：数量 / 名字 / 持久 cookie 数。
-fn log_cookie_summary(cookies: &[tauri::webview::Cookie<'static>]) {
-    let persistent = cookies
-        .iter()
-        .filter(|cookie| cookie.expires_datetime().is_some())
-        .count();
-    let names = cookies
-        .iter()
-        .map(|cookie| cookie.name().to_owned())
-        .collect::<Vec<_>>()
-        .join(",");
-    crate::diagnostics::log(
-        "info",
-        "sso-native",
-        "SSO 登录 cookie 就绪",
-        serde_json::json!({
-            "count": cookies.len(),
-            "persistent": persistent,
-            "names": names,
-        }),
-    );
+fn select_gateway_header<'a>(
+    native: Option<&'a str>,
+    snapshot: Option<&'a str>,
+) -> (&'static str, Option<&'a str>) {
+    if let Some(header) = snapshot.filter(|value| !value.is_empty()) {
+        ("snapshot", Some(header))
+    } else if let Some(header) = native.filter(|value| !value.is_empty()) {
+        ("native", Some(header))
+    } else if native.is_none() {
+        ("read_failed", None)
+    } else {
+        ("none", None)
+    }
 }
 
-/// 带 `Cookie` 头调一次网关并带回响应原文（非 2xx 原样带回，只有
-/// 连不通 / 超时 / 地址非法才是 Err）。
+fn gateway_failure(error: &reqwest::Error) -> &'static str {
+    if error.is_timeout() {
+        "timeout"
+    } else if error.is_connect() {
+        "connect"
+    } else if error.is_builder() {
+        "build"
+    } else if error.is_body() || error.is_decode() {
+        "read"
+    } else {
+        "request"
+    }
+}
+
+pub(crate) enum GatewayCheck<'a> {
+    Poll(&'a str),
+    #[cfg(windows)]
+    Save,
+    #[cfg(windows)]
+    Observe,
+    #[cfg(windows)]
+    Renew,
+}
+
+/// 登录、资料刷新和后台 W3 校验共用此传输入口。只记录结构化分类，
+/// 不记录地址、请求头、异常原文或响应正文。
 pub(crate) async fn fetch_with_cookie(
     endpoint: &str,
     cookie_header: &str,
     timeout_secs: u64,
-) -> Result<SsoFetchResult, String> {
-    let client = reqwest::Client::builder()
+    check: GatewayCheck<'_>,
+) -> Result<SsoFetchResult, reqwest::Error> {
+    let (phase, attempt) = match check {
+        GatewayCheck::Poll(id) => ("poll", Some(id)),
+        #[cfg(windows)]
+        GatewayCheck::Save => ("save", None),
+        #[cfg(windows)]
+        GatewayCheck::Observe => ("observe", None),
+        #[cfg(windows)]
+        GatewayCheck::Renew => ("renew", None),
+    };
+    let start = std::time::Instant::now();
+    let builder = reqwest::Client::builder()
         .timeout(Duration::from_secs(timeout_secs))
-        .redirect(reqwest::redirect::Policy::none())
-        // Windows 由 Cargo 的 native-tls 特性使用系统证书库（Schannel），
-        // 内网自签链（HWBPIT Enterprise CA）装进系统库即可信
-        .build()
-        .map_err(|error| format!("HTTP 客户端初始化失败：{error}"))?;
-    let response = client
-        .get(endpoint)
-        .header("accept", "application/json")
-        .header("cookie", cookie_header)
-        .send()
-        .await
-        .map_err(|error| format!("SSO 网关请求失败：{error}"))?;
-    let status = response.status().as_u16();
-    let body = response
-        .text()
-        .await
-        .map_err(|error| format!("SSO 网关响应读取失败：{error}"))?;
-    Ok(SsoFetchResult { status, body, verified_subject: None })
+        .redirect(reqwest::redirect::Policy::none());
+    #[cfg(windows)]
+    let (builder, route) = gateway::client_for_gateway(builder, endpoint);
+    #[cfg(not(windows))]
+    let route = serde_json::json!({"policy":"reqwest_default"});
+    let mut status = None;
+    let mut headers_ms = None;
+    let result: Result<_, reqwest::Error> = async {
+        let response = builder.build()?
+            .get(endpoint)
+            .header("accept", "application/json")
+            .header("cookie", cookie_header)
+            .send()
+            .await?;
+        let code = response.status().as_u16();
+        status = Some(code);
+        headers_ms = Some(start.elapsed().as_millis());
+        let body = response.text().await?;
+        Ok(SsoFetchResult { status: code, body, verified_subject: None })
+    }.await;
+    crate::diagnostics::log(
+        if result.is_err() { "warn" } else { "info" },
+        "sso-native",
+        "SSO 网关校验结果",
+        serde_json::json!({
+            "phase": phase, "attemptId": attempt, "route": route,
+            "httpStatus": status, "headersMs": headers_ms,
+            "requestMs": start.elapsed().as_millis(),
+            "failure": result.as_ref().err().map(gateway_failure),
+        }),
+    );
+    result
 }
 
 #[cfg(test)]
 mod tests {
-    use super::{fetch_with_cookie, join_cookie_header, validate_endpoint};
+    use super::{GatewayCheck, fetch_with_cookie, join_cookie_header, validate_endpoint};
     use tokio::io::{AsyncReadExt, AsyncWriteExt};
+
+    #[test]
+    fn empty_native_read_does_not_hide_a_gateway_snapshot() {
+        use super::select_gateway_header as select;
+        for first in [None, Some(""), Some("old=1")] {
+            assert_eq!(select(first, Some("new=1")), ("snapshot", Some("new=1")));
+        }
+        for second in [None, Some("")] {
+            assert_eq!(select(Some("a=1"), second), ("native", Some("a=1")));
+            assert_eq!(select(Some(""), second), ("none", None));
+            assert_eq!(select(None, second), ("read_failed", None));
+        }
+    }
 
     /// 端点校验：必须带 http/https 协议，空值 / 纯空白报可读错误。
     #[test]
@@ -364,12 +450,23 @@ mod tests {
             &format!("http://{addr}/validate"),
             "hwsession=ticket-1; lang=zh",
             5,
+            GatewayCheck::Poll("test"),
         )
         .await
         .unwrap();
         server.await.unwrap();
         assert_eq!(result.status, 200);
         assert_eq!(result.body, payload);
+    }
+
+    #[tokio::test]
+    async fn stalled_gateway_is_classified_without_logging_the_error() {
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let addr = listener.local_addr().unwrap();
+        let error = fetch_with_cookie(&format!("http://{addr}/validate"), "fixture=1", 1, GatewayCheck::Poll("test"))
+            .await
+            .unwrap_err();
+        assert_eq!(super::gateway_failure(&error), "timeout");
     }
 
     /// 网关无有效 cookie 态的实测形态：401 + 空响应体——不是 Err，原文带回。
@@ -388,7 +485,7 @@ mod tests {
             .unwrap();
         });
 
-        let result = fetch_with_cookie(&format!("http://{addr}/validate"), "stale=1", 5)
+        let result = fetch_with_cookie(&format!("http://{addr}/validate"), "stale=1", 5, GatewayCheck::Poll("test"))
             .await
             .unwrap();
         server.await.unwrap();

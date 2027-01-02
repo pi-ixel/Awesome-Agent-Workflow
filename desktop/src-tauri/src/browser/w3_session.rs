@@ -1,6 +1,6 @@
 //! 企业登录与内嵌网页使用同一个 WebView2 Profile，宿主只备份 W3 会话 Cookie。
 use super::{evidence::call_cdp, profile, webview2};
-use crate::sso_login::fetch_with_cookie;
+use crate::sso_login::{GatewayCheck, fetch_with_cookie};
 use crate::tools::native::{protect, unprotect};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
@@ -284,6 +284,15 @@ impl Cookies {
         self.session == other.session && self.gateway_signature() == other.gateway_signature()
     }
 
+    /// 仅供诊断，不能作为登录成功的判据。
+    pub(crate) fn auth_presence(&self) -> (bool, bool) {
+        let any = self.keys.iter().any(|key| is_auth_cookie(&key.0));
+        let gateway = self.gateway.iter().any(|entry| {
+            entry["name"].as_str().is_some_and(is_auth_cookie)
+        });
+        (any, gateway)
+    }
+
     pub(crate) fn header(&self) -> String {
         self.gateway
             .iter()
@@ -345,11 +354,11 @@ enum Validation {
     Unavailable,
 }
 
-async fn validate(cookies: &Cookies) -> Validation {
+async fn validate(cookies: &Cookies, check: GatewayCheck<'_>) -> Validation {
     if cookies.gateway.is_empty() {
         return Validation::Rejected;
     }
-    match fetch_with_cookie(endpoints()[1], &cookies.header(), 8).await {
+    match fetch_with_cookie(endpoints()[1], &cookies.header(), 8, check).await {
         Ok(wire) if wire.status == 401 => Validation::Rejected,
         Ok(wire) => verified_subject(wire.status, &wire.body)
             .map_or(Validation::Unavailable, Validation::Valid),
@@ -461,7 +470,7 @@ pub(crate) async fn login_verified(
         if generation() != epoch {
             return Err("W3_SAVE_CANCELLED".into());
         }
-        match validate(&latest).await {
+        match validate(&latest, GatewayCheck::Save).await {
             Validation::Valid(current) if current == subject => latest,
             Validation::Valid(_) => return Err("W3_SAVE_SUBJECT_CHANGED".into()),
             Validation::Rejected => return Err("W3_SAVE_GATEWAY_REJECTED".into()),
@@ -565,7 +574,7 @@ pub(super) async fn observe(
             return Ok(());
         }
     }
-    let validation = validate(&current).await;
+    let validation = validate(&current, GatewayCheck::Observe).await;
     let mut state = STATE.lock().await;
     if generation() != epoch || revision() != version || !snapshot(view).await?.matches(&current) {
         return Ok(());
@@ -672,7 +681,7 @@ async fn renew(app: &AppHandle, epoch: u64) -> Result<(), String> {
             continue;
         }
         let version = revision();
-        if let Validation::Valid(subject) = validate(&latest).await {
+        if let Validation::Valid(subject) = validate(&latest, GatewayCheck::Renew).await {
             let mut state = STATE.lock().await;
             if generation() == epoch
                 && revision() == version
@@ -749,6 +758,22 @@ mod tests {
             &Url::parse("https://w3.huawei.com.example.test/").unwrap()
         ));
         assert!(!trusted(&Url::parse("https://w3.huawei.com:444/").unwrap()));
+    }
+
+    #[test]
+    fn auth_presence_distinguishes_profile_from_gateway_scope() {
+        let auth = json!({"name":"hwssot", "value":"fixture"});
+        let mut snapshot = Cookies {
+            session: vec![],
+            gateway: vec![json!({"name":"locale","value":"zh"})],
+            keys: BTreeSet::new(),
+        };
+        assert_eq!(snapshot.auth_presence(), (false, false));
+        snapshot.keys.insert(cookie_key(&auth));
+        assert_eq!(snapshot.auth_presence(), (true, false));
+        assert_eq!(snapshot.header(), "locale=zh");
+        snapshot.gateway.push(auth);
+        assert_eq!(snapshot.auth_presence(), (true, true));
     }
 
     #[test]
