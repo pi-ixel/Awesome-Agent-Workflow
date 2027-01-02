@@ -2,7 +2,7 @@
 
 > 状态：**已实施 P1-P4 + 二期全部**（一期 2026-11-09：P1 11146ba / P2 4f9c8bf / P3 7ee74dd+19521fe+2be6cea / P4 见 §8；二期 2026-11-10：§9 六项完成，见各项 commit 标注）
 > 提出：2026-11-09，源于 022 号验收（runs 4b54ad82 / 22f92386）的真实发现
-> 影响：`workflow-engine-rs`（runtime / service_host / journal）、Desktop（linkedRuntime / WorkflowPanel / ACP 客户端）、服务协议
+> 影响：`services/workflow-engine`（runtime / service_host / journal）、Desktop（linkedRuntime / WorkflowPanel / ACP 客户端）、服务协议
 
 ## 1. 背景与动因
 
@@ -130,7 +130,7 @@ CodeCheck 这类 python 节点没有 Agent 会话，进程由引擎直接拉起�
 
 1. **完成**（二期-1：dcdc200 / a958fd4 / eb331e2 / 51715c4 / d93afa9 /
    4d4bb74 / 6122322）：Desktop 实现 `SessionHost`（新模块
-   `desktop/src/workflow/nativeHost/`），用现有 ACP 会话体系拉起节点
+   `src/workflow/nativeHost/`），用现有 ACP 会话体系拉起节点
    Agent，实现三 hook；
 2. **完成**（二期-2：716af66 / 9ebbb8c / 9f1f073）：消息通道原生化：删引擎侧
    host_inputs 队列与 host_events 缓冲，引擎只收 turn_ended；

@@ -17,7 +17,7 @@
 
 远端线（28 个提交）把 Desktop 重写为 Cordis 插件架构：`bootstrap/contracts/plugins/
 shared`，15 个插件，删除了 App.tsx / sessionStore / realRuntime / 整个旧 ui/（157 文件）。
-**远端没有任何 workflow-engine-rs**；其 `plugins/workflow` 是 ADR 023 之前的旧 TS
+**远端没有任何 services/workflow-engine**；其 `plugins/workflow` 是 ADR 023 之前的旧 TS
 状态模型（aaw CLI 查询 + statusStore），与本地方向完全脱节。
 
 冲突面分析结论（已评审）：真实文件级冲突 20 个，但架构性冲突是全部——本地对
@@ -125,7 +125,7 @@ src/plugins/workflow/
 
 | 本地资产 | 去向 | 处置 |
 |---|---|---|
-| `workflow-engine-rs/`（crate + tests + definitions） | 原目录 | **原样保留**，零改动 |
+| `services/workflow-engine/`（crate + tests + definitions） | 原目录 | **原样保留**，零改动 |
 | `workflow-engine/`（knowledge md、dev-fake-acp.py） | 原目录 | **原样保留** |
 | `src-tauri/src/workflow_service.rs` | 原文件 | **原样保留**（见 §6 修正 1） |
 | `src-tauri` lib.rs 命令注册 / tauri.conf resources / beforeBuild | 合并进远端对应文件 | 逐项移植（清单见 §10） |
@@ -270,7 +270,7 @@ real_icode 两项冒烟）→ 打 release 包交测试。
      令牌经 MCP `env`（`AAW_RESULT_TOKEN`）传递，不上命令行。
    - **唯一规则**（引擎 `ResultChannelOffer::mcp_server` 与 Desktop
      `sessionHost/resultChannel.ts` 逐字一致，共享 fixture
-     `workflow-engine-rs/tests/fixtures/result_channel_offer.json` 双边钉住）：
+     `services/workflow-engine/tests/fixtures/result_channel_offer.json` 双边钉住）：
      Agent 在 initialize 声明 `mcpCapabilities.http` → HTTP；否则 → stdio
      （ACP 基线）。宿主握手后选定，经底座加法
      `newSession/loadSession(…, { mcpServers })` 下发。
@@ -291,13 +291,13 @@ real_icode 两项冒烟）→ 打 release 包交测试。
 
 远端 main 为基，逐一移植本地资产：
 
-1. **目录原样加入**：`workflow-engine-rs/`、`workflow-engine/`（含
+1. **目录原样加入**：`services/workflow-engine/`、`workflow-engine/`（含
    definitions/knowledge/dev-fake-acp.py）。
 2. **src-tauri**：加入 `workflow_service.rs`；`lib.rs` 注册 4 个命令；
    `tauri.conf.json` 补 `resources`（workflow-engine dist）与
    `beforeDevCommand`/`beforeBuildCommand`（`workflow:build:debug`）。
 3. **package.json**：补 `workflow:build` / `workflow:build:debug` 脚本与
-   workflow-engine-rs 的构建衔接。
+   services/workflow-engine 的构建衔接。
 4. **插件**：按 §5 建 `plugins/workflow/`，替换远端旧 workflow 插件全部文件。
 5. **文档**：`docs/skillsplice/021-023` 移入；本文新增；HANDBOOK/architecture
    批次二更新。

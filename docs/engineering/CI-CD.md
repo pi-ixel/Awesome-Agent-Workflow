@@ -5,7 +5,7 @@
 ## 自动检查与下载
 
 - Windows x64 正式版仅发布内置本地语音模型的 NSIS 安装包，更新器上限 512 MiB。打包作业检查语音运行库、模型、编辑器及嵌入资源。
-- 指向 main 的 PR，以及 main 上涉及 `desktop/**` 或该工作流的更新：运行 TypeScript、ESLint、Vitest、Edge 界面回归、生产前端构建和原生 Rust 测试。
+- 指向 main 的常规代码 PR 和 main 上的更新：运行 TypeScript、ESLint、Vitest、Edge 界面回归、生产前端构建和原生 Rust 测试。
 - Windows 安装流程检查独立核对 Node 配置类型，并在生产构建中检查应用类型。ESLint 使用 Ubuntu。Vitest 在 Windows 上分 2 片，Edge 分 8 片，每片使用 2 个 worker，单个失败用例可重试一次。完整验收包含 12 个前端作业、3 个 Rust 矩阵作业和 4 个 Windows 原生作业。未签名包可以并行构建，只有完整验收和 Windows 工作台门禁通过后才能成为可信候选包。
 - 原生编译机仅检出 Rust 项目、嵌入资源、配置和编译脚本。新增外部编译输入时须同步更新 `native_build` 的检出清单。缓存键覆盖实际检出内容、工作流全局配置、原生构建和 Rust 初始化步骤、工作区路径、工具链及相关环境。普通 PR 只读 main 上唯一匹配的键，恢复后按键中的 SHA256 复核程序。未命中时自行编译，仅在本次运行共享。非主线手动演练另可复用同分支的演练缓存。指定 `release_cache=cold` 跳过测试程序复用。
 - 4 台 Windows 机器分别运行 Rust 单测与架构检查、编辑与两次重开、导航、预检与输入框。命中缓存仍运行所有检查。单测先独立验证限时握手，再执行七个独立进程，组内串行。为避免磁盘争用，两项 CodeAgent 历史恢复测试在输入框实机退出后运行，门禁另行检查这一步成功。两台机器共用 `NATIVE_HISTORY_TESTS` 清单，本地独立运行单测仍覆盖这两项。
@@ -15,7 +15,7 @@
 - Actions 中可手动运行 **Desktop Windows**（首次手动运行需该工作流已合入默认分支）。
 - 手动构建会并行运行 Windows 打包、前端检查和 Rust 检查。三项通过后，在对应 Actions 页的 Artifacts 下载 `desktop-windows-x64-<输入摘要>-<run_id>-<attempt>`，普通分支的测试包名为 `desktop-benchmark-<run_id>-<attempt>`，均保留 14 天。`desktop-windows-x64-candidate-*` 是供验证作业读取的中间产物，保留 2 天。
 - 使用原有文件名 `AAW-Desktop-<version>-windows-x64-setup.exe` 和签名清单 `desktop-update.json`。不另发便携 ZIP 或离线版。便携版用户需手动安装一次才能使用自动更新。
-- Windows 打包从 `ops-sidecar/version.json` 锁定的 OpsCopilot 提交构建运维服务，将远程 PPTX 所需的 SFTP 读取补丁应用于构建副本。产物检查会解包比较安装包、便携包内的运维服务与构建产物的 SHA256。开发时可运行 `npm run ops:fetch` 准备同一版本；已有本地 OpsCopilot Git 检出时可通过 `OPSCOPILOT_REPO` 复用其锁定提交。
+- Windows 打包从 `services/ops-sidecar/version.json` 锁定的 OpsCopilot 提交构建运维服务，将远程 PPTX 所需的 SFTP 读取补丁应用于构建副本。产物检查会解包比较安装包、便携包内的运维服务与构建产物的 SHA256。开发时可运行 `npm run ops:fetch` 准备同一版本；已有本地 OpsCopilot Git 检出时可通过 `OPSCOPILOT_REPO` 复用其锁定提交。
 - 流水线不需要本机 iCode 或 AAW 配置；原生测试使用测试子进程。安装后的应用需用户自行配置 ACP agent、AAW 工具及 WebView2。
 
 ## PPTX 历史草稿性能门禁
@@ -30,7 +30,7 @@ Windows 的 `Check Rust (presentation)` 在 Rust 用例通过后运行 `npm run 
 ## 测速与按授权合入
 
 - 在独立分支运行 `gh workflow run desktop.yml --ref <分支> -f checks_only=true`，仅运行完整检查矩阵，跳过打包。省略参数可测量含安装包的整个过程。手动运行的耗时不能代替真实 PR 从创建到合入的时间。
-- 用户已明确授权合并指定 PR 后，可在可信检出中使用 Node 24.2 以上运行 `node desktop/scripts/merge-desktop-pr.mjs <PR编号> <完整40位提交SHA>`。脚本检查目标分支、提交、审批、Desktop 矩阵和其他检查，通过后用指定 SHA 执行 squash 合并。检查失败或提交变化则停止。该脚本不会启用全仓自动合并。
+- 用户已明确授权合并指定 PR 后，可在可信检出中使用 Node 24.2 以上运行 `node scripts/merge-desktop-pr.mjs <PR编号> <完整40位提交SHA>`。脚本检查目标分支、提交、审批、Desktop 矩阵和其他检查，通过后用指定 SHA 执行 squash 合并。检查失败或提交变化则停止。该脚本不会启用全仓自动合并。
 - 普通 PR 从创建到实际合入的目标为 180 秒，分别记录检查和等待合入时间。发布从收到发版请求到 GitHub Release 的安装包可下载，总目标为 180 秒。计入准备版本、预构建、版本 PR、合入、主线校验、打标签、签名和上传。另报各阶段耗时、排队时间及缓存命中情况。手动构建、演练或仅合入后的耗时均不能作为达标证据。
 
 ## 正式发布
@@ -39,7 +39,7 @@ Windows 的 `Check Rust (presentation)` 在 Rust 用例通过后运行 `npm run 
 
 ```powershell
 $head = git rev-parse HEAD
-python desktop/scripts/prepare_desktop_release.py $head
+python scripts/prepare_desktop_release.py $head
 ```
 
 如需演练，可在命令末尾加 `--rehearse`。脚本将分开计时预构建和再次下载校验。演练必须命中同一源码和配置的已验证候选包，未命中时失败。`desktop-rehearsal-*` 不能用于发布。演练不包含标签签名、公开上传和下载，不能把演练时间当作发版总耗时。
@@ -48,11 +48,11 @@ python desktop/scripts/prepare_desktop_release.py $head
 
 纯版本 PR 还要匹配原始候选提交和合入前的 main。压缩合入后提交号会变，主线继续严格匹配基线和完整输入，并重新下载核验包摘要与 SHA256SUMS。通过后才给该提交打标签。标签要求 main 的提交号也一致，重新校验后才签名发布。来源、输入、产物、证明任一不符时不复用，正式构建回到实测流程，指定复用的演练直接失败。普通 PR、其他分支及演练产物不能用于发布。
 
-若预构建已成功、创建版本 PR 前流程中断，可执行 `python desktop/scripts/prepare_desktop_release.py <原版本提交完整SHA> --resume`。脚本只调度一次 main 复用校验，重新下载并验证候选包，不重发验收证明。未命中、验收失败或主线变化时停止，重新准备须用最新基线执行默认命令。恢复耗时仍从原始发版请求计起。演练产物不能发布。
+若预构建已成功、创建版本 PR 前流程中断，可执行 `python scripts/prepare_desktop_release.py <原版本提交完整SHA> --resume`。脚本只调度一次 main 复用校验，重新下载并验证候选包，不重发验收证明。未命中、验收失败或主线变化时停止，重新准备须用最新基线执行默认命令。恢复耗时仍从原始发版请求计起。演练产物不能发布。
 
-Desktop 使用独立的 `desktop-vX.Y.Z` 标签；原有 `vX.Y.Z` 标签继续发布 AAW skills/CLI。
+Desktop 使用 `desktop-vX.Y.Z` 标签。历史 `vX.Y.Z` 标签不参与 Desktop 发布和更新。
 
-1. 同步修改 `desktop/package.json`、`desktop/package-lock.json`、`desktop/src-tauri/tauri.conf.json`、`desktop/src-tauri/Cargo.toml`、`desktop/src-tauri/Cargo.lock` 中的 Desktop 版本，并将版本变更合入 main。
+1. 同步修改 `package.json`、`package-lock.json`、`src-tauri/tauri.conf.json`、`src-tauri/Cargo.toml`、`src-tauri/Cargo.lock` 中的 Desktop 版本，并将版本变更合入 main。
 2. main 的版本变更会先查找已完整验证的预构建，未命中时自动生成并校验 Windows 候选包。该次构建成功后，在同一提交上创建并推送标签，例如 `git tag desktop-v0.1.0 <commit>`、`git push origin desktop-v0.1.0`。
 3. 标签复用 main 上同一 SHA 经完整检查且未过期的校验产物，包括 main push 和在 main 上手动运行的构建。修复发版构建后，可在新提交上手动生成候选包，通过后再打标签。查不到匹配产物时，并行运行完整检查和 Windows 打包。版本必须与标签匹配，标签提交必须在 main 的历史中。
 4. 验证作业核对完整安装包及增量包的 SHA256，并从该标签的源码读取发布说明、生成签名更新清单。
@@ -84,7 +84,7 @@ Windows 候选构建使用同一次编译生成的 NSIS 输入。完整包保持
 
 正式标签保留 schema 1 的 desktop-update.json。签名任务另生成 desktop-delta.json，绑定同版本完整安装包的 SHA256。desktop-delta-v<版本> 辅助预发布只提供增量安装器和签名清单。发布任务先准备两份草稿，逐项回读校验后再公开辅助版和正式版。正式版发布失败且确认仍是草稿时，尝试撤回本轮公开的辅助版。两次远端操作无法原子提交，任务意外中断后须检查两个标签。已有辅助标签内容不一致时停止并排查，禁止覆盖。
 
-资源维护走 Desktop voice regression 手动工作流。默认 verify 只回归。在 main 上选择 dictionary 或 model 和独立版本才会运行签名与发布任务。语音数据按 desktop-resources-<组件>-v<版本> 标签分发。签名私钥只用于签名步骤。新增内置资源时同步 voice-input/stage.ps1 与 voice-input/bundled.json，并核对真实包摘要。任何本地真人样本都不能进入构建输入。
+资源维护走 Desktop voice regression 手动工作流。默认 verify 只回归。在 main 上选择 dictionary 或 model 和独立版本才会运行签名与发布任务。语音数据按 desktop-resources-<组件>-v<版本> 标签分发。签名私钥只用于签名步骤。新增内置资源时同步 services/voice-input/stage.ps1 与 services/voice-input/bundled.json，并核对真实包摘要。任何本地真人样本都不能进入构建输入。
 
 ### 插件及修复路径
 

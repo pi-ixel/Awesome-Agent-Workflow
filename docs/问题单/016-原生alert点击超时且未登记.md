@@ -100,10 +100,10 @@
 
 | 文件路径                                         | 整改内容                                 | 当前状态     |
 | ------------------------------------------------ | ---------------------------------------- | ------------ |
-| `desktop/src-tauri/src/browser/native_dialog.rs` | CDP 事件接收、共享注册表、决定与超时分流 | 已整改并验证 |
-| `desktop/src-tauri/src/browser/host.rs`          | UI/MCP 决定复用统一异步入口              | 已整改并验证 |
-| `desktop/src-tauri/src/browser/data.rs`          | 清理完成后关闭页面                       | 归 018       |
-| `desktop/scripts/browserNativeCdp.ts`            | 保留真实对话框触发和接受断言             | 通过         |
+| `src-tauri/src/browser/native_dialog.rs` | CDP 事件接收、共享注册表、决定与超时分流 | 已整改并验证 |
+| `src-tauri/src/browser/host.rs`          | UI/MCP 决定复用统一异步入口              | 已整改并验证 |
+| `src-tauri/src/browser/data.rs`          | 清理完成后关闭页面                       | 归 018       |
+| `scripts/browserNativeCdp.ts`            | 保留真实对话框触发和接受断言             | 通过         |
 
 ## 8. 验证报告
 

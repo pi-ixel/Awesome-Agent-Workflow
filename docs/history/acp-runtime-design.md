@@ -304,7 +304,7 @@ sequenceDiagram
 以下为重构完成后的主要目录结构（2026-11-09）。两个插件划分运行时职责，不要求所有适配、UI 和公共数据代码都放入插件目录。
 
 ```text
-desktop/src/
+src/
 ├── agents/                         # 独立的 Agent 适配能力，不是第三个插件
 │   ├── registry.ts                 # Agent 注册和解析
 │   ├── builtins.ts                 # 内置 Agent 注册清单

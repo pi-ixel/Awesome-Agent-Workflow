@@ -16,8 +16,8 @@
 
 ## 2. 代码证据与根因
 
-1. 原生 WebView 在 `desktop/src-tauri/src/browser/host.rs:434` 启用 `zoom_hotkeys_enabled(true)`，Ctrl+滚轮可由原生页面直接消费并改变缩放。
-2. 工具栏数值只读取 `navigation.pageZoom`，见 `desktop/src/plugins/browser/ui/BrowserPanel.tsx:868`。
+1. 原生 WebView 在 `src-tauri/src/browser/host.rs:434` 启用 `zoom_hotkeys_enabled(true)`，Ctrl+滚轮可由原生页面直接消费并改变缩放。
+2. 工具栏数值只读取 `navigation.pageZoom`，见 `src/plugins/browser/ui/BrowserPanel.tsx:868`。
 3. 该状态只在 React `onWheel` 中通过 `changeZoom` 更新，见 `BrowserPanel.tsx:701` 和 `BrowserPanel.tsx:1023`。
 4. 原生页面是独立子 WebView，当前没有 ZoomFactorChanged 等原生缩放事件到 BrowserHost/BrowserPanel 的接线，也没有读取实际缩放值的公开查询。因此原生缩放后，React 数值可以保持旧值。
 5. 现有测试仅覆盖 `changeBrowserPageZoom` 纯函数计算，没有覆盖真实 Ctrl+滚轮、原生事件、当前标签投影和 A/B 隔离。

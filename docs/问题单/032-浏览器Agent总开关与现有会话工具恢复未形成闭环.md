@@ -29,9 +29,9 @@
 
 ### 2.2 开启开关只改变原生布尔值，不重建既有会话的 MCP 配置
 
-`desktop/src-tauri/src/browser/host.rs` 的 `browser_set_agent_control` 只写入 `agent_control`；关闭时会撤销授权，开启时没有会话重连或 MCP 重建。
+`src-tauri/src/browser/host.rs` 的 `browser_set_agent_control` 只写入 `agent_control`；关闭时会撤销授权，开启时没有会话重连或 MCP 重建。
 
-`desktop/src/plugins/project/sessions/sessionCoordinator.ts` 仅在 `prepareRuntime` 时创建端点并把 `mcpServers` 交给 ACP。对已经创建的运行时，开启开关不会补建端点，也不会把工具追加给现有会话。
+`src/plugins/project/sessions/sessionCoordinator.ts` 仅在 `prepareRuntime` 时创建端点并把 `mcpServers` 交给 ACP。对已经创建的运行时，开启开关不会补建端点，也不会把工具追加给现有会话。
 
 ### 2.3 关闭时静默退化为无浏览器会话
 
@@ -86,7 +86,7 @@
 
 ## 6. 审核与闭环
 
-用户已通过“整改”批准修复，并明确批准“默认允许 Agent 操作浏览器”。P1/P2/P3 已完成；最终前端 206 个文件、1736 条测试通过，Rust 全量 149 通过、1 ignored，CI 同款 139 通过、1 ignored、10 条按规则过滤。真实新实例默认开启，关闭与开启事件正确，确认重连后的原始 session/load 含新 MCP，runtime 含 browser_*，真实 Agent 打开、快照、截图闭环通过。证据详见 `desktop/docs/内嵌浏览器/032实施状态.md`。需求与功能设计修订保持待复审，不与本问题技术闭环混写。
+用户已通过“整改”批准修复，并明确批准“默认允许 Agent 操作浏览器”。P1/P2/P3 已完成；最终前端 206 个文件、1736 条测试通过，Rust 全量 149 通过、1 ignored，CI 同款 139 通过、1 ignored、10 条按规则过滤。真实新实例默认开启，关闭与开启事件正确，确认重连后的原始 session/load 含新 MCP，runtime 含 browser_*，真实 Agent 打开、快照、截图闭环通过。证据详见 `docs/内嵌浏览器/032实施状态.md`。需求与功能设计修订保持待复审，不与本问题技术闭环混写。
 
 ## 7. 重开证据与修正方案
 

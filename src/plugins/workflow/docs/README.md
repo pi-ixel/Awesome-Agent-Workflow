@@ -1,8 +1,8 @@
 # Workflow 插件
 
-工作流引擎（`workflow-engine-rs`，Rust 进程）在 Desktop 里的全部接入。设计决定见
+工作流引擎（`services/workflow-engine`，Rust 进程）在 Desktop 里的全部接入。设计决定见
 [`docs/workflow/adr.md`](../../../../docs/workflow/adr.md)；引擎本身见
-[`workflow-engine-rs/README.md`](../../../../workflow-engine-rs/README.md)。
+[`services/workflow-engine/README.md`](../../../../services/workflow-engine/README.md)。
 
 - `engine/`：引擎客户端（专用 Tauri 命令 + NDJSON 协议，跨 WebView 重载存活）与线格式类型。
   WebView 重载后经 `announceHostAttached` 让引擎续跑被打断的节点（ADR 028）。

@@ -1,6 +1,6 @@
 # Rust 演示文稿编辑器方案与验收用例
 
-本文定义验收要求。以 Rust 实现 PPTX 本地读写，逐项对照 OfficeCLI 的命令和 Univer Slides 的界面。用户确认原型效果后，将其接入 Desktop 的独立 Office 插件。已通过的用例见 [原型对照清单](../../prototypes/presentation/README.md)。
+本文定义验收要求。以 Rust 实现 PPTX 本地读写，逐项对照 OfficeCLI 的命令和 Univer Slides 的界面。用户确认原型效果后，将其接入 Desktop 的独立 Office 插件。已通过的用例见 [原型对照清单](../../services/presentation/README.md)。
 
 ## 交付范围
 
@@ -11,7 +11,7 @@
 
 ## 验收基准更新
 
-CLI 以 OfficeCLI 1.0.163 的 PowerPoint 能力为基准。已从本机可执行文件提取 34 个帮助条目，按对象、路径、操作和属性归档在 [CLI 基准清单](../../prototypes/presentation/officecli-reference.json)。这是参考端的清单。每项需补 AAW 执行结果，不能将帮助信息计作实现。公共命令还要单列验证，包括创建、打开、查看、查询、增删改、移动、互换、批处理、合并、导入导出、底层部件与格式校验。涉及文件写入的操作统一以当前草稿为目标，原件由用户显式保存。
+CLI 以 OfficeCLI 1.0.163 的 PowerPoint 能力为基准。已从本机可执行文件提取 34 个帮助条目，按对象、路径、操作和属性归档在 [CLI 基准清单](../../services/presentation/officecli-reference.json)。这是参考端的清单。每项需补 AAW 执行结果，不能将帮助信息计作实现。公共命令还要单列验证，包括创建、打开、查看、查询、增删改、移动、互换、批处理、合并、导入导出、底层部件与格式校验。涉及文件写入的操作统一以当前草稿为目标，原件由用户显式保存。
 
 页面编辑以 Univer Slides 1.6.2 的实际编辑交互为基准，逐项验证文字光标与选区、段落和局部字符格式、页面与版式、对象插入和几何操作、图片、组合、表格、图表、备注、批注和转场。官方文档区分基础及可选插件；某项在本地参考实例里没启用时，记录参考配置并另行实测。对照范围参考 [Univer Slides 功能目录](https://docs.univer.ai/guides/slides)。
 
@@ -112,7 +112,7 @@ F05 等复合用例拆成独立断言。F04 和 A02 必须验证变长替换。�
 
 1. 用真实 PPTX 验证第二页标题变长替换、源文件保护、属性与未知部件保留，以及保存后用 PowerPoint 独立重开。保真未验证的文档只读。
 2. 接入共享草稿、CLI、并发和撤销，再做可交互页面与批注。用真实 Agent 完成 A02；保留使用的命令、前后哈希及截图。
-3. 按能力组补齐 [原型对照清单](../../prototypes/presentation/README.md) 的 UI、CLI 和本地保存。实现阶段跑编译、关键回归和保存重开冒烟。原件保护、并发和撤销继续随修改验证。
+3. 按能力组补齐 [原型对照清单](../../services/presentation/README.md) 的 UI、CLI 和本地保存。实现阶段跑编译、关键回归和保存重开冒烟。原件保护、并发和撤销继续随修改验证。
 4. 能力补齐后，在 Desktop 独立 Office 插件中用共享样本逐项验收。统一对照 CLI 操作、Univer 画面和交互、PowerPoint 原格式重开。记录通过、失败和待对照的用例，并集中修复差异后重跑对应样本。
 5. Desktop 验收通过后统一验证离线运行、安装包内容和 Windows x64 安装包大小。
 
@@ -210,7 +210,7 @@ F05 等复合用例拆成独立断言。F04 和 A02 必须验证变长替换。�
 ### 本地验收记录
 
 - Rust 回归 393 项通过、3 项忽略。Desktop 架构测试 41 个文件、208 项通过。调整点测试覆盖 114 种预设、232 个参数，并做了典型形状的实际拖动。
-- 在 Windows 下将 `AAW_SLIDES_EXE` 指到发布版编辑器，在 `desktop/prototypes/presentation` 运行 `./verify-effects.ps1 -OutputDirectory <新目录>` 和 `./verify-table-panels.ps1 -OutputDirectory <另一新目录>`。脚本用 PowerPoint 创建文稿，在 Edge 中加载真实编辑器，操作测试副本后用 PowerPoint 回读。需安装 PowerPoint、Edge 与项目测试依赖。
+- 在 Windows 下将 `AAW_SLIDES_EXE` 指到发布版编辑器，在 `services/presentation` 运行 `./verify-effects.ps1 -OutputDirectory <新目录>` 和 `./verify-table-panels.ps1 -OutputDirectory <另一新目录>`。脚本用 PowerPoint 创建文稿，在 Edge 中加载真实编辑器，操作测试副本后用 PowerPoint 回读。需安装 PowerPoint、Edge 与项目测试依赖。
 - PowerPoint 回读了人工编辑的阴影、发光、映像、柔化、深度、X/Y 旋转和文字颜色，CLI 给第二个对象写入 6 磅发光。旧版本重放被拒，原件摘要不变。表格保存后回读 3×3 结构、合并文本的段落、粗体、边距和边框。
 - 同一便携包的编辑器在 Edge 中拖选 200 格，67 帧 P95 和最大间隔均 16.8 ms，画布重建 0 次。连续拖动效果滑块 26 帧，P95 和最大间隔均 16.8 ms。数据不代表原生 Desktop 整窗性能。
 - Windows x64 本地安装包 19,926,751 字节，便携包 31,944,053 字节。运维组件复用核对过源码配置、补丁和摘要的 0.1.100 便携包版本。两包均通过内容和二进制摘要校验。

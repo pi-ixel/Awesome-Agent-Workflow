@@ -177,7 +177,7 @@ Desktop 的编辑工具栏横跨缩略图与画布，宽窄窗口都可切换「
 
 加 `--read-only` 验证只读渲染模式。用例覆盖翻页及放映、隐藏编辑控件、禁止构造写入及 Agent 请求、无会话描述文件或持久化草稿，以及原件哈希。
 
-[二进制读取补丁](../../ops-sidecar/project-fs-binary.patch) 基于当前锁定的 OpsCopilot `ops-sidecar-v0.1.0`（`466a4ddb66483cdbfc3007c9407e0224926a82e8`）。在对应源码检出中用 `git apply --ignore-space-change <补丁路径>` 应用。`project/fs-binary` 复用已保存的项目连接和 SFTP，返回完整的 `base64` 和 `bytes`，超出预览上限时返回错误。已用新编译的 sidecar 和只提供 SFTP 的本机回环服务下载真实三页《项目复盘.pptx》。下载的 30,835 字节与原件 SHA256 一致。
+[二进制读取补丁](../ops-sidecar/project-fs-binary.patch) 基于当前锁定的 OpsCopilot `ops-sidecar-v0.1.0`（`466a4ddb66483cdbfc3007c9407e0224926a82e8`）。在对应源码检出中用 `git apply --ignore-space-change <补丁路径>` 应用。`project/fs-binary` 复用已保存的项目连接和 SFTP，返回完整的 `base64` 和 `bytes`，超出预览上限时返回错误。已用新编译的 sidecar 和只提供 SFTP 的本机回环服务下载真实三页《项目复盘.pptx》。下载的 30,835 字节与原件 SHA256 一致。
 
 文件树与会话路径共用 Office 插件的演示文稿解析入口。远程路径由项目记录定位 SSH 连接，PPTX 字节留在原生进程中，临时文件由只读预览会话管理。用隔离的 Tauri 原生窗口和真实回环 SFTP 验证了翻页、放映、拒绝保存、多标签复用及最后一个标签关闭后释放会话。前端用例覆盖不同项目到已保存连接的分流，也验证文件树和会话相对路径打开同一右栏标签且拒绝跨主机跳转。`npm run ops:fetch` 在准备随包资源时会构建包含该补丁的 sidecar，打包检查校验安装包和便携包里的二进制 SHA256。
 
@@ -635,7 +635,7 @@ CLI 新建带图案的形状可以使用 `add /slide[1] --type shape --prop geom
 
 **放映动作按钮。** 放映可执行 PPTX 内置首页、末页、上一页、下一页、返回上次访问页、指定页和结束放映动作。指定页按包内幻灯片关系定位，可跳到隐藏页，普通翻页仍跳过隐藏页。动作支持鼠标、Enter 和空格。新建的导航类动作按钮默认写入对应相对跳转，普通编辑保持原有动作。选中对象后，在「放映动作」选择或清除动作。CLI 用 `showAction=slide:幻灯片ID`、`showAction=end` 或 `showAction=none`，按 `show_action_version` 校验。指定页使用包内稳定关系，移动目标页后仍保留跳转，删除目标后保存会清除失效引用。`verify-ui.cjs` 的 `show-actions` 模式覆盖默认按钮原生写入、外层点击禁用时的显式跳转、隐藏页、返回、结束和源文件哈希。已在 Desktop 右栏实测键盘下一页、打开隐藏目标及结束放映。 [PowerPoint 点击动作定义](https://learn.microsoft.com/en-us/openspecs/office_standards/ms-oe376/7ff3db24-b7b9-4ffe-aa78-3ec47cab2489)
 
-当前工作区重新构建前端、Desktop 主程序和 PPTX 编辑器。沿用现有 Release 工作流组件，并核对运维 sidecar 的版本清单和构建哈希。32 MiB LZMA 字典生成的 NSIS 安装包为 21,267,361 字节，超过 20 MiB。正式模板改用 64 MiB 字典后，安装包为 20,598,721 字节（19.64 MiB），距上限 372,799 字节。便携包为 25,184,248 字节（24.02 MiB），两件成品通过资源和哈希门禁。相同模板和载荷仅移除 PPTX 编辑器的基线为 18,280,237 字节，新增压缩体积 2,318,484 字节。解包确认基线与成品的 Desktop、工作流和运维组件字节相同。用成品中解出的编辑器读取《项目复盘》三页，原件哈希一致。`desktop/scripts/test-installer-package.ps1 -RenderedNsi <本地渲染的 installer.nsi> -PresentationFixture <项目复盘.pptx>` 使用独立安装产品名、注册表项和目标目录，复用同一 Release 载荷。测试覆盖重复安装、安装目录编辑器哈希、实际本地服务编辑、撤销重做、显式保存前后哈希、独立重开及卸载。
+当前工作区重新构建前端、Desktop 主程序和 PPTX 编辑器。沿用现有 Release 工作流组件，并核对运维 sidecar 的版本清单和构建哈希。32 MiB LZMA 字典生成的 NSIS 安装包为 21,267,361 字节，超过 20 MiB。正式模板改用 64 MiB 字典后，安装包为 20,598,721 字节（19.64 MiB），距上限 372,799 字节。便携包为 25,184,248 字节（24.02 MiB），两件成品通过资源和哈希门禁。相同模板和载荷仅移除 PPTX 编辑器的基线为 18,280,237 字节，新增压缩体积 2,318,484 字节。解包确认基线与成品的 Desktop、工作流和运维组件字节相同。用成品中解出的编辑器读取《项目复盘》三页，原件哈希一致。`scripts/test-installer-package.ps1 -RenderedNsi <本地渲染的 installer.nsi> -PresentationFixture <项目复盘.pptx>` 使用独立安装产品名、注册表项和目标目录，复用同一 Release 载荷。测试覆盖重复安装、安装目录编辑器哈希、实际本地服务编辑、撤销重做、显式保存前后哈希、独立重开及卸载。
 
 Windows x64 本地重新打包使用最新 Release 编辑器，复用之前验证过的 Desktop 主程序、前端及两个 sidecar。NSIS 安装包 20,844,899 字节（19.88 MiB），距 20 MiB 上限剩余 126,621 字节。便携包 24,596,839 字节（23.46 MiB）。两种包通过内容门禁。
 

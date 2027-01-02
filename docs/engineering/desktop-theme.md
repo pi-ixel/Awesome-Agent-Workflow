@@ -461,7 +461,7 @@ Git 左右差异、统一差异和会话改动共用行底、行号、增删提�
 
 | 登记示例 | 审查字段 |
 | --- | --- |
-| 基础控件 `shared/ui/IconButton.tsx#IconButton`（路径相对 `desktop/src`） | 所属模块、批准规格、使用的主题变量、适用状态、覆盖这些状态的测试 |
+| 基础控件 `shared/ui/IconButton.tsx#IconButton`（路径相对 `src`） | 所属模块、批准规格、使用的主题变量、适用状态、覆盖这些状态的测试 |
 | 业务组件 `plugins/project/ui/ProjectTree.tsx#SessionRow` | 所属插件、实现位置、复用的控件；如经动态注册，再登记槽位和渲染目标 |
 | 第三方、延迟加载与渲染适配器 | 实际来源、调用入口、更新主题的方式及验证位置 |
 

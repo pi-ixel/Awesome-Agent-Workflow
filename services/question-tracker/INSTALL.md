@@ -1,40 +1,22 @@
-# question-tracker 安装指南
+# Desktop 问题池 MCP
 
-question-tracker 是一个 MCP（Model Context Protocol）服务器，为 AI Agent 提供"问题池"能力：批量记录待澄清问题、跟踪答案、维护答案历史、按会话隔离持久化。Go 静态编译，零运行时依赖。
+工作流引擎为运行中的 Agent 节点提供按会话隔离的问题池。Desktop 开发启动和打包会由 [构建脚本](../../scripts/build-workflow-service.mjs) 选择当前平台的预编译文件，与工作流服务一起暂存。日常开发不用安装 Go 或手动注册 MCP。
 
-## 1. 前置条件
+| 文件 | 用途 |
+| --- | --- |
+| `bin/windows/mcp_server.exe` | Windows 运行文件 |
+| `bin/linux/mcp_server` | Linux 运行文件 |
+| `go/` | Go 实现与回归测试 |
 
-- Agent 宿主：Claude Code / Chrys / Codex / OpenCode 之一
-- **无其他依赖**：不需要 Python、uv、fastmcp 或任何运行时
+在仓库根目录验证问题池源码：
 
-## 2. 文件结构
-
-```
-question-tracker-mcp/
-├── bin/
-│   ├── linux/mcp_server       # Linux 可执行文件（静态编译，零依赖）
-│   └── windows/mcp_server.exe # Windows 可执行文件
-├── go/                        # Go 源码（开发用，不参与安装）
-├── python/                    # Python 实现（已冻结 legacy，不再维护）
-└── INSTALL.md                 # 本文档
+```sh
+cd services/question-tracker/go
+go test -count=1 ./...
 ```
 
-## 3. 安装
+## 独立调试
 
-### 3.1 推荐：install.sh 一键安装
-
-在 Awesome-Agent-Workflow 仓库根目录执行：
-
-```bash
-./install.sh --target=claude --user --copy     # Claude Code
-./install.sh --target=chrys --user --copy      # Chrys
-./install.sh --target=codex --user             # Codex（仅注册 MCP）
-./install.sh --target=opencode --user --copy   # OpenCode
-```
-
-install.sh 会自动完成：复制 skills、按平台选择二进制、向 Agent 配置文件注册 MCP。
-
-### 3.2 手动注册（可选）
 
 将本目录复制到目标位置后，向 Agent 的 MCP 配置中添加（command 为二进制的**绝对路径**，全部使用正斜杠）：
 
@@ -44,7 +26,7 @@ install.sh 会自动完成：复制 skills、按平台选择二进制、向 Agen
 {
   "mcpServers": {
     "question-tracker": {
-      "command": "/absolute/path/to/question-tracker-mcp/bin/linux/mcp_server",
+      "command": "/absolute/path/to/question-tracker/bin/linux/mcp_server",
       "args": [],
       "env": {}
     }
@@ -59,7 +41,7 @@ tools:
   mcp:
     - name: question-tracker
       transport: stdio
-      command: /absolute/path/to/question-tracker-mcp/bin/linux/mcp_server
+      command: /absolute/path/to/question-tracker/bin/linux/mcp_server
       args: []
       enabled: true
 ```
@@ -68,7 +50,7 @@ tools:
 
 ```toml
 [mcp_servers.question-tracker]
-command = "/absolute/path/to/question-tracker-mcp/bin/linux/mcp_server"
+command = "/absolute/path/to/question-tracker/bin/linux/mcp_server"
 args = []
 ```
 
@@ -79,7 +61,7 @@ args = []
   "mcp": {
     "question-tracker": {
       "type": "local",
-      "command": ["/absolute/path/to/question-tracker-mcp/bin/linux/mcp_server"],
+      "command": ["/absolute/path/to/question-tracker/bin/linux/mcp_server"],
       "enabled": true,
       "environment": {}
     }
@@ -91,7 +73,7 @@ Windows 平台将 `linux/mcp_server` 换成 `windows/mcp_server.exe`。
 
 注册后重启 Agent 宿主生效。
 
-## 4. 数据目录
+## 数据目录
 
 问题池持久化在用户主目录下，与 Agent 类型无关：
 
@@ -107,7 +89,7 @@ Windows 平台将 `linux/mcp_server` 换成 `windows/mcp_server.exe`。
 - **池文件格式**：JSON（`questions` + `next_id`），可直接阅读审计
 - **多项目隔离**：不同项目目录（CWD 不同）的问题池天然隔离
 
-### 4.1 调试日志（现场取证）
+### 调试日志（现场取证）
 
 MCP 调用异常时，在 Agent 的 MCP 配置 `env` 中加入并重启宿主：
 
@@ -117,7 +99,7 @@ MCP 调用异常时，在 Agent 的 MCP 配置 `env` 中加入并重启宿主：
 
 此后所有原始请求/响应逐行追加到 `~/.question-tracker/debug.log`（设置了 `QUESTION_TRACKER_HOME` 时为其下的 `debug.log`）；把该文件交给维护者即可定位问题。取值为自定义路径时（如 `D:\logs\qt.log`）写入指定文件。日志写入失败不会影响 MCP 正常工作；排查完毕后删除该环境变量即可。
 
-## 5. 工具一览
+## 工具一览
 
 | 工具 | session | 作用 |
 |---|---|---|
@@ -141,7 +123,7 @@ MCP 调用异常时，在 Agent 的 MCP 配置 `env` 中加入并重启宿主：
 4. **无法确定时问人**：凭语义无法唯一确定目标池时，不得猜测，必须将 `list_sessions` 的结果展示给用户，请用户指定。
 5. **池名不含敏感信息**：同一 project 下池名对所有调用方可见，不得包含密码、密钥、个人隐私。
 
-## 6. 验证安装
+## 验证安装
 
 直接运行二进制验证 stdio 握手与建池（Linux/Git Bash 示例）：
 
@@ -158,7 +140,7 @@ export QUESTION_TRACKER_HOME=/tmp/qt-verify
 
 未传 session 或池名不存在时，工具不报错，而是返回 `action_required: "select_session"` 选池指引（附 `available_sessions` 列表与 `guidance`），引导调用方选择已有池、向用户确认或用 `create_session` 新建。
 
-## 7. 卸载
+## 卸载
 
-1. 从 Agent 配置中移除 `question-tracker` 条目（或执行 `./install.sh --uninstall --target=<agent>`）
+1. 从 Agent 配置中移除 `question-tracker` 条目
 2. 数据目录 `~/.question-tracker/` 包含历史决策记录：默认保留；确认不需要后可手动删除

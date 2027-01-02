@@ -59,8 +59,8 @@
 
 ### 2.2 机制层根因
 
-1. 用户点击 `X` 触发 `host.closeTab`，见 `desktop/src/plugins/browser/ui/BrowserPanel.tsx:1010`。
-2. 后端 `close_tab_impl` 关闭 WebView、从标签映射中移除并标记标签为关闭，见 `desktop/src-tauri/src/browser/host.rs:589-609`。
+1. 用户点击 `X` 触发 `host.closeTab`，见 `src/plugins/browser/ui/BrowserPanel.tsx:1010`。
+2. 后端 `close_tab_impl` 关闭 WebView、从标签映射中移除并标记标签为关闭，见 `src-tauri/src/browser/host.rs:589-609`。
 3. 关闭成功后的 `refresh` 发现原活动标签已关闭，选择仍存活的标签作为回退，见 `BrowserPanel.tsx:160-176`。
 4. `nativeTabId` 变化，可见性 effect 的 cleanup 使用闭包中的旧标签 ID 执行隐藏，见 `BrowserPanel.tsx:661-672`。
 5. `browser_set_visible` 在读取 `visible` 参数前先调用 `find_webview`，见 `host.rs:679-686`；旧 WebView 不存在，因此直接返回 `TAB_NOT_FOUND`。
@@ -169,11 +169,11 @@ P1 必须先证明 A01 在旧实现下出现错误条；修复后 A01 转绿。A
 
 | 文件路径                                                          | 文件类型 | 与问题的关系               | 影响或整改要求                       | 当前状态 |
 | ----------------------------------------------------------------- | -------- | -------------------------- | ------------------------------------ | -------- |
-| `desktop/src/plugins/browser/ui/BrowserPanel.tsx`                 | 代码     | 错误产生与显示位置         | 精确隔离隐藏已关闭标签的预期错误     | 已修改   |
-| `desktop/tests/plugins/browser/browserPanel.test.tsx`             | 测试     | 034 回归入口               | 新增 A01-A03 并保持既有生命周期回归  | 已修改   |
-| `desktop/src-tauri/src/browser/host.rs`                           | 代码     | 原生错误来源与生命周期事实 | 只读核对，不修改契约                 | 无需变更 |
-| `desktop/docs/问题单/034-关闭活动标签后错误条残留TAB_NOT_FOUND.md` | 文档     | 本问题记录                 | 记录红色、绿色和实盘证据             | 已验证   |
-| `desktop/docs/内嵌浏览器/034实施状态.md`                          | 文档     | 阶段状态与门禁记录         | 已记录 P1/P2/P3 和验收               | 已验证   |
+| `src/plugins/browser/ui/BrowserPanel.tsx`                 | 代码     | 错误产生与显示位置         | 精确隔离隐藏已关闭标签的预期错误     | 已修改   |
+| `tests/plugins/browser/browserPanel.test.tsx`             | 测试     | 034 回归入口               | 新增 A01-A03 并保持既有生命周期回归  | 已修改   |
+| `src-tauri/src/browser/host.rs`                           | 代码     | 原生错误来源与生命周期事实 | 只读核对，不修改契约                 | 无需变更 |
+| `docs/问题单/034-关闭活动标签后错误条残留TAB_NOT_FOUND.md` | 文档     | 本问题记录                 | 记录红色、绿色和实盘证据             | 已验证   |
+| `docs/内嵌浏览器/034实施状态.md`                          | 文档     | 阶段状态与门禁记录         | 已记录 P1/P2/P3 和验收               | 已验证   |
 
 ## 8. 验证报告
 

@@ -58,6 +58,6 @@ agent = 在 `builtins.ts` 的 `builtinAgentAdapters` 加一个注册项；`src/p
 - [`config.ts`](../config.ts) 声明持久化字段，读写和迁移在 `configuration/`。服务提供配置和探查只读快照，自定义 Agent、路径编辑及恢复默认值通过独立命令执行。
 - Project 订阅影响启动的配置，Skills 订阅 Agent 选择。卸载时解除订阅并结束探查，保留已持久化的偏好。
 
-严格边界的架构、正负例与功能覆盖证据见 [ACP 覆盖矩阵](../../../../../docs/acp-coverage-matrix.md)。
+严格边界的架构、正负例与功能覆盖证据见 [ACP 覆盖矩阵](../../../../docs/acp-coverage-matrix.md)。
 
 CodeAgent 阶段 1 / 2 / 3 的标准能力、停止兜底与方言增强见 [CodeAgent 增强](../enhancements/codeagent/README.md)。

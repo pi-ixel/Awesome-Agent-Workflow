@@ -59,9 +59,9 @@
 
 当前实现把“端点失效”误当成“会话资源已经清理”：
 
-- `desktop/src/plugins/project/sessions/sessionCoordinator.ts:1268` 的销毁回调只撤销 MCP 端点。
-- `desktop/src-tauri/src/browser/mcp.rs:224` 的撤销逻辑只做代次失效、请求取消和审批失效。
-- 真正的原生页面关闭位于 `desktop/src-tauri/src/browser/host.rs:371` 的 `browser_close_tab`，但销毁回调没有进入该路径。
+- `src/plugins/project/sessions/sessionCoordinator.ts:1268` 的销毁回调只撤销 MCP 端点。
+- `src-tauri/src/browser/mcp.rs:224` 的撤销逻辑只做代次失效、请求取消和审批失效。
+- 真正的原生页面关闭位于 `src-tauri/src/browser/host.rs:371` 的 `browser_close_tab`，但销毁回调没有进入该路径。
 
 当 ACP `session/load` 或旧 Agent 退出确认失败时，前端放弃旧会话恢复，却没有一个兜底清理动作关闭旧页面。页面因此越过会话生命周期继续存在。
 
@@ -103,14 +103,14 @@
 
 | 文件路径                                                     | 文件类型        | 与问题的关系                             | 影响或整改要求                                           | 当前状态 |
 | ------------------------------------------------------------ | --------------- | ---------------------------------------- | -------------------------------------------------------- | -------- |
-| `desktop/src/plugins/project/sessions/sessionCoordinator.ts` | TypeScript 代码 | ACP 会话销毁回调只撤销 MCP 端点          | 评审后接入统一的会话原生资源清理入口                     | 待整改   |
-| `desktop/src-tauri/src/browser/mcp.rs`                       | Rust 代码       | 端点撤销只做代次、请求和审批失效         | 明确端点撤销不等于页面销毁，不在这里跨层编写页面生命周期 | 待整改   |
-| `desktop/src-tauri/src/browser/host.rs`                      | Rust 代码       | `browser_close_tab` 提供真实原生关闭能力 | 复用现有关闭入口或提取会话级公共清理入口                 | 待整改   |
-| `desktop/src-tauri/src/browser/runtime.rs`                   | Rust 代码       | 保存逻辑标签和请求状态                   | 保持逻辑状态、关闭事件和原生事实一致                     | 待整改   |
-| `desktop/src/plugins/host/browser/`                          | 前端宿主适配    | 浏览器宿主公共端口                       | 评审后提供会话级清理端口，不让 UI 直接操作内部 WebView   | 待整改   |
-| `desktop/src/plugins/browser/ui/BrowserPanel.tsx`            | UI 代码         | 页面展示和标签状态投影                   | 确认卸载不会伪造页面已关闭状态，按真实投影展示           | 待复核   |
-| `desktop/tests/browser/`                                     | 测试代码        | 缺少恢复失败下的原生页面回收用例         | 增加先红后绿的 A/B 会话隔离和销毁清理验证                | 待补充   |
-| `desktop/docs/内嵌浏览器/开发实施记录.md`                    | 实施证据        | 保存本次复现和验证结果                   | 持续更新                                                 | 持续更新 |
+| `src/plugins/project/sessions/sessionCoordinator.ts` | TypeScript 代码 | ACP 会话销毁回调只撤销 MCP 端点          | 评审后接入统一的会话原生资源清理入口                     | 待整改   |
+| `src-tauri/src/browser/mcp.rs`                       | Rust 代码       | 端点撤销只做代次、请求和审批失效         | 明确端点撤销不等于页面销毁，不在这里跨层编写页面生命周期 | 待整改   |
+| `src-tauri/src/browser/host.rs`                      | Rust 代码       | `browser_close_tab` 提供真实原生关闭能力 | 复用现有关闭入口或提取会话级公共清理入口                 | 待整改   |
+| `src-tauri/src/browser/runtime.rs`                   | Rust 代码       | 保存逻辑标签和请求状态                   | 保持逻辑状态、关闭事件和原生事实一致                     | 待整改   |
+| `src/plugins/host/browser/`                          | 前端宿主适配    | 浏览器宿主公共端口                       | 评审后提供会话级清理端口，不让 UI 直接操作内部 WebView   | 待整改   |
+| `src/plugins/browser/ui/BrowserPanel.tsx`            | UI 代码         | 页面展示和标签状态投影                   | 确认卸载不会伪造页面已关闭状态，按真实投影展示           | 待复核   |
+| `tests/browser/`                                     | 测试代码        | 缺少恢复失败下的原生页面回收用例         | 增加先红后绿的 A/B 会话隔离和销毁清理验证                | 待补充   |
+| `docs/内嵌浏览器/开发实施记录.md`                    | 实施证据        | 保存本次复现和验证结果                   | 持续更新                                                 | 持续更新 |
 
 ## 6. 穿刺结果
 
@@ -193,8 +193,8 @@
 | 002-VR-01 | 恢复失败后的页面回收 | 真实窗口观察与 Browser 快照                            | 页面持续存在并遮挡操作                                                 | 失败；问题复现 | DeskPilot 截图与快照                                      |
 | 002-VR-02 | 显式原生关闭         | 调用 `browser_close_tab`                               | 页面消失，证明关闭能力有效                                             | 通过           | 关闭后窗口截图                                            |
 | 002-VR-03 | 销毁链路检查         | 源码与 Git 历史审查                                    | 销毁只有端点撤销，没有原生页面关闭调用                                 | 根因确认       | `sessionCoordinator.ts:1268`、`mcp.rs:224`、`host.rs:371` |
-| 002-VR-04 | P1 有效红色          | Rust 与 TypeScript 定向测试                            | 原生清理和销毁协调均为 `NOT_IMPLEMENTED`，红色精确落在未实现           | 通过           | `desktop/docs/内嵌浏览器/002实施状态.md`                  |
-| 002-VR-05 | P2 测试核对          | 实际测试文件逐用例审查                                 | 公开入口、断言出处、五要素和交叉面一致，0 项不一致                     | 通过           | `desktop/docs/内嵌浏览器/002实施状态.md`                  |
+| 002-VR-04 | P1 有效红色          | Rust 与 TypeScript 定向测试                            | 原生清理和销毁协调均为 `NOT_IMPLEMENTED`，红色精确落在未实现           | 通过           | `docs/内嵌浏览器/002实施状态.md`                  |
+| 002-VR-05 | P2 测试核对          | 实际测试文件逐用例审查                                 | 公开入口、断言出处、五要素和交叉面一致，0 项不一致                     | 通过           | `docs/内嵌浏览器/002实施状态.md`                  |
 | 002-VR-06 | P3 实现与目标测试    | Rust 和前端定向测试                                    | 原生关闭、幂等、迟到恢复拒绝、销毁顺序和失败不撤销均通过               | 通过           | Cargo/Vitest 输出                                         |
 | 002-VR-07 | 全量自动化回归       | `cargo test`、`npm test`、`typecheck`、`lint`、`build` | Rust 137 通过、1 ignored；前端 200 个文件、1692 条通过；类型和构建通过 | 通过           | 2026-11-13 命令输出                                       |
 | 002-VR-08 | 真实 A/B 会话清理    | 创建 A/B 原生页面，仅销毁 A                            | 返回关闭 ID `tab-1`；A 为 `closed`，B 保持 `ready`；随后清理 B         | 通过           | 真实 `browser_close_session` 与双快照输出                 |

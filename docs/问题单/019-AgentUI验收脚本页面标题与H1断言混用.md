@@ -20,7 +20,7 @@
 
 ## 2. 问题根因
 
-`desktop/scripts/browserAgentCdp.ts` 的页面夹具 `<title>` 为 `AAW Browser 验证页`，H1 为 `AAW 内嵌浏览器实盘验证`。提示词只要求“用一句话报告页面标题”，脚本却把 H1 作为最终回复的必需文本，混淆了两个不同 DOM 字段。
+`scripts/browserAgentCdp.ts` 的页面夹具 `<title>` 为 `AAW Browser 验证页`，H1 为 `AAW 内嵌浏览器实盘验证`。提示词只要求“用一句话报告页面标题”，脚本却把 H1 作为最终回复的必需文本，混淆了两个不同 DOM 字段。
 
 循环退出条件同样依赖 H1 出现在界面文本中，导致即使真实工具调用和最终标题回复已完成，仍进入失败断言。根因在验收脚本，不在 Browser MCP、Agent 或页面。
 
@@ -51,9 +51,9 @@
 
 | 文件                                        | 关系                   | 当前处理     |
 | ------------------------------------------- | ---------------------- | ------------ |
-| `desktop/scripts/browserAgentCdp.ts`        | 错误循环条件和最终断言 | 待批准后修订 |
-| `desktop/tests/browser/fixtures/index.html` | title 与 H1 的事实来源 | 不修改       |
-| `desktop/docs/内嵌浏览器/整改总实施状态.md` | 汇总未通过项           | 已登记       |
+| `scripts/browserAgentCdp.ts`        | 错误循环条件和最终断言 | 待批准后修订 |
+| `tests/browser/fixtures/index.html` | title 与 H1 的事实来源 | 不修改       |
+| `docs/内嵌浏览器/整改总实施状态.md` | 汇总未通过项           | 已登记       |
 
 ## 8. 验证报告
 

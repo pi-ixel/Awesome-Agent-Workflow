@@ -114,7 +114,7 @@ Agent 正在操作内嵌浏览器且蓝色玻璃层仍显示时，用户无需�
 
 | 穿刺编号 | 验证假设                                     | 操作与观察点                                                     | 实际结果                                                                         | 结论                         | 证据位置                                                 |
 | -------- | -------------------------------------------- | ---------------------------------------------------------------- | -------------------------------------------------------------------------------- | ---------------------------- | -------------------------------------------------------- |
-| 041-SP01 | 玻璃只是视觉非阻塞层                         | 阅读最新玻璃脚本                                                 | 外层 `none`，接管胶囊 `auto`                                                     | 支持                         | `.aaw/latest-main/desktop/src-tauri/src/browser/host.rs` |
+| 041-SP01 | 玻璃只是视觉非阻塞层                         | 阅读最新玻璃脚本                                                 | 外层 `none`，接管胶囊 `auto`                                                     | 支持                         | `.aaw/latest-main/src-tauri/src/browser/host.rs` |
 | 041-SP02 | 通用用户输入拦截被删除                       | 阅读控制桥并对照 #753 补丁                                       | 通用 `block` 及其事件注册被删除                                                  | 支持                         | 同上及 #753 补丁                                         |
 | 041-SP03 | 简单恢复旧拦截会再次阻断 Agent               | 追踪 MCP 到 `agent-browser` 的调用                               | 点击等动作使用原生 CDP 输入                                                      | 支持                         | `mcp.rs`、`agent_browser.rs`、`interaction.rs`           |
 | 041-SP04 | 现有自动化可拦截该回归                       | 核对 Rust 用例、玻璃黑盒脚本与 CI 引用                           | 静态单测仍可绿；旧黑盒预期与实现冲突且 CI 未执行                                 | 支持                         | `tests.rs`、`browserGlassCdp.ts`、`.github/workflows`    |
@@ -228,19 +228,19 @@ sequenceDiagram
 
 | 文件路径                                                                   | 文件类型     | 与问题的关系                       | 影响或整改要求                                                           | 当前状态               |
 | -------------------------------------------------------------------------- | ------------ | ---------------------------------- | ------------------------------------------------------------------------ | ---------------------- |
-| `desktop/src-tauri/src/browser/native_glass.rs`                            | 新增代码     | 原生页面禁用、胶囊、布局和生命周期 | 承载推荐方案；Windows 实现与平台边界清晰                                 | 已实现并验证           |
-| `desktop/src-tauri/src/browser/native_glass_tests.rs`                      | 新增测试     | 布局、状态与失败回滚               | TD-041-U01 至 U04，P1 先红                                               | 已实现并验证           |
-| `desktop/src-tauri/src/browser/mod.rs`                                     | 代码         | 浏览器模块装配                     | 注册原生玻璃及测试模块                                                   | 已实现并验证           |
-| `desktop/src-tauri/src/browser/host.rs`                                    | 代码         | 玻璃根因和标签生命周期             | 移除 DOM 接管胶囊，接入原生同步、尺寸、显隐、关闭和恢复                  | 已实现并验证           |
-| `desktop/src-tauri/src/browser/mcp.rs`                                     | 代码         | Agent CDP 动作入口                 | 首轮写动作等待隔离就绪，失败不执行并回滚                                 | 已实现并验证           |
-| `desktop/src-tauri/src/browser/tests.rs`                                   | 测试         | 旧静态字符串断言                   | 保留有效接管校验，删除会误绿的“通用拦截已覆盖”暗示，不改需求断言         | 已实现并验证           |
-| `desktop/tests/plugins/browser/fixtures/inputShield.html`                  | 新增测试夹具 | 点击、输入和滚动公开事实           | 提供无副作用的黑盒测量页面                                               | 已实现并验证           |
-| `desktop/scripts/browserInputShieldCdp.ts`                                 | 新增黑盒     | 真实用户/CDP 双向场景              | TD-041-B01 至 B05，不引用业务源码                                        | 已实现并验证           |
-| `desktop/scripts/nativeUserInput.ps1`                                      | 新增黑盒驱动 | 操作系统真实鼠标和键盘输入         | 通过 Win32 SendInput 驱动，不调用产品内部方法                            | 已实现并验证           |
-| `desktop/scripts/browserGlassCdp.ts`                                       | 测试         | 旧玻璃黑盒                         | 保留视觉和尺寸检查，真实隔离交由 B01-B05，不得仅改 `auto` 为 `none` 掩口 | 已实现并验证           |
-| `desktop/package.json`                                                     | 配置         | 原生黑盒入口                       | 登记 `test:browser:input-shield`                                         | 已实现并验证           |
-| `desktop/docs/内嵌浏览器/问题单/024-AI活动中用户打断与结束自动交还需求.md` | 需求         | 原始隔离基线                       | 作为验收依据，不擅自改写已闭环历史                                       | 仅复核                 |
-| `desktop/docs/内嵌浏览器/041实施状态.md`                                   | 状态         | 阶段和证据入口                     | 持续记录 P1/P2/P3 与实盘                                                 | 已更新，待人类关闭审核 |
+| `src-tauri/src/browser/native_glass.rs`                            | 新增代码     | 原生页面禁用、胶囊、布局和生命周期 | 承载推荐方案；Windows 实现与平台边界清晰                                 | 已实现并验证           |
+| `src-tauri/src/browser/native_glass_tests.rs`                      | 新增测试     | 布局、状态与失败回滚               | TD-041-U01 至 U04，P1 先红                                               | 已实现并验证           |
+| `src-tauri/src/browser/mod.rs`                                     | 代码         | 浏览器模块装配                     | 注册原生玻璃及测试模块                                                   | 已实现并验证           |
+| `src-tauri/src/browser/host.rs`                                    | 代码         | 玻璃根因和标签生命周期             | 移除 DOM 接管胶囊，接入原生同步、尺寸、显隐、关闭和恢复                  | 已实现并验证           |
+| `src-tauri/src/browser/mcp.rs`                                     | 代码         | Agent CDP 动作入口                 | 首轮写动作等待隔离就绪，失败不执行并回滚                                 | 已实现并验证           |
+| `src-tauri/src/browser/tests.rs`                                   | 测试         | 旧静态字符串断言                   | 保留有效接管校验，删除会误绿的“通用拦截已覆盖”暗示，不改需求断言         | 已实现并验证           |
+| `tests/plugins/browser/fixtures/inputShield.html`                  | 新增测试夹具 | 点击、输入和滚动公开事实           | 提供无副作用的黑盒测量页面                                               | 已实现并验证           |
+| `scripts/browserInputShieldCdp.ts`                                 | 新增黑盒     | 真实用户/CDP 双向场景              | TD-041-B01 至 B05，不引用业务源码                                        | 已实现并验证           |
+| `scripts/nativeUserInput.ps1`                                      | 新增黑盒驱动 | 操作系统真实鼠标和键盘输入         | 通过 Win32 SendInput 驱动，不调用产品内部方法                            | 已实现并验证           |
+| `scripts/browserGlassCdp.ts`                                       | 测试         | 旧玻璃黑盒                         | 保留视觉和尺寸检查，真实隔离交由 B01-B05，不得仅改 `auto` 为 `none` 掩口 | 已实现并验证           |
+| `package.json`                                                     | 配置         | 原生黑盒入口                       | 登记 `test:browser:input-shield`                                         | 已实现并验证           |
+| `docs/内嵌浏览器/问题单/024-AI活动中用户打断与结束自动交还需求.md` | 需求         | 原始隔离基线                       | 作为验收依据，不擅自改写已闭环历史                                       | 仅复核                 |
+| `docs/内嵌浏览器/041实施状态.md`                                   | 状态         | 阶段和证据入口                     | 持续记录 P1/P2/P3 与实盘                                                 | 已更新，待人类关闭审核 |
 
 ## 8. 验证报告
 

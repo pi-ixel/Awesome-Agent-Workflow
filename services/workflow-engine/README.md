@@ -54,7 +54,7 @@ Agent 节点通过标准 ACP 会话执行，用户交互位于 Desktop 主会话
 
 ## 构建和测试
 
-在 `desktop/` 执行 `npm run workflow:build:debug` 构建开发服务，或执行 `npm run workflow:build` 构建发布服务。资源目录包含 `workflow_service`、独立的 `question-tracker` 和预置工作流目录 `workflows/`。Windows 使用对应的 `.exe`。Node 仅用于构建脚本，不是工作流服务的运行时依赖。
+在仓库根目录执行 `npm run workflow:build:debug` 构建开发服务，或执行 `npm run workflow:build` 构建发布服务。资源目录包含 `workflow_service`、独立的 `question-tracker` 和预置工作流目录 `workflows/`。Windows 使用对应的 `.exe`。Node 仅用于构建脚本，不是工作流服务的运行时依赖。
 
 Rust 常规测试在本目录执行 `cargo test`。需要 Python 和受控 ACP 替身的服务测试通过 `cargo test --test service_protocol -- --ignored --skip real_icode` 显式执行；它们验证协议和调度，不代表真实 Agent 的执行质量。`real_icode` 冒烟用例会调用已配置的真实模型，需单独显式运行。
 

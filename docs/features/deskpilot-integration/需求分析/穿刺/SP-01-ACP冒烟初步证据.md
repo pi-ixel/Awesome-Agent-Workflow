@@ -4,7 +4,7 @@
 
 - 基线提交：`0ee2c781`。
 - 执行结果：通过，待拉取最新代码后复核。
-- 证据：`desktop/audit/spikes/deskpilot-integration/evidence/sp01-acp-smoke.log`
+- 证据：`audit/spikes/deskpilot-integration/evidence/sp01-acp-smoke.log`
 
 ## 实测
 

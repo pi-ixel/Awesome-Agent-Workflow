@@ -172,15 +172,15 @@ CodeAgent 是否会在未来 ACP 扩展中提供权威工具清单，尚未确�
 
 | 文件路径                                                                | 类型 | 与问题关系             | 整改要求                 | 状态   |
 | ----------------------------------------------------------------------- | ---- | ---------------------- | ------------------------ | ------ |
-| `desktop/src/plugins/acpRuntime/protocol/normalizedEvents.ts`           | 代码 | 运行时快照类型         | 增加工具清单已知事实     | 待整改 |
-| `desktop/src/plugins/agents/enhancements/icode/chrysRuntime.ts`         | 代码 | chrys 工具清单投影     | 只有真实清单到达时置已知 | 待整改 |
-| `desktop/src/plugins/project/conversation/viewState.ts`                 | 代码 | 初始运行时状态         | 默认未知                 | 待整改 |
-| `desktop/src/shared/browser/toolAvailability.ts`                        | 代码 | 新增共享判断           | UI 与 prompt 共用        | 待新增 |
-| `desktop/src/plugins/browser/ui/BrowserToolRecovery.tsx`                | 代码 | UI 误报出口            | 使用共享能力感知判断     | 待整改 |
-| `desktop/src/plugins/browser/ui/workbench.tsx`                          | 代码 | 向恢复组件传运行时事实 | 传入工具清单已知         | 待整改 |
-| `desktop/src/plugins/project/sessions/sessionCoordinator.ts`            | 代码 | prompt 注入出口        | 使用共享能力感知判断     | 待整改 |
-| `desktop/tests/plugins/browser/toolRecovery.test.tsx`                   | 测试 | 035 回归入口           | U01-U05 与既有回归       | 待整改 |
-| `desktop/tests/plugins/project/conversation/runtimeStatusStore.test.ts` | 测试 | 运行时事件投影         | 验证清单已知与重置       | 待整改 |
+| `src/plugins/acpRuntime/protocol/normalizedEvents.ts`           | 代码 | 运行时快照类型         | 增加工具清单已知事实     | 待整改 |
+| `src/plugins/agents/enhancements/icode/chrysRuntime.ts`         | 代码 | chrys 工具清单投影     | 只有真实清单到达时置已知 | 待整改 |
+| `src/plugins/project/conversation/viewState.ts`                 | 代码 | 初始运行时状态         | 默认未知                 | 待整改 |
+| `src/shared/browser/toolAvailability.ts`                        | 代码 | 新增共享判断           | UI 与 prompt 共用        | 待新增 |
+| `src/plugins/browser/ui/BrowserToolRecovery.tsx`                | 代码 | UI 误报出口            | 使用共享能力感知判断     | 待整改 |
+| `src/plugins/browser/ui/workbench.tsx`                          | 代码 | 向恢复组件传运行时事实 | 传入工具清单已知         | 待整改 |
+| `src/plugins/project/sessions/sessionCoordinator.ts`            | 代码 | prompt 注入出口        | 使用共享能力感知判断     | 待整改 |
+| `tests/plugins/browser/toolRecovery.test.tsx`                   | 测试 | 035 回归入口           | U01-U05 与既有回归       | 待整改 |
+| `tests/plugins/project/conversation/runtimeStatusStore.test.ts` | 测试 | 运行时事件投影         | 验证清单已知与重置       | 待整改 |
 
 ## 8. 验证报告
 

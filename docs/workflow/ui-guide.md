@@ -57,7 +57,7 @@
 - 出错停下的运行要置顶 → `session-links` 加 `failed`；
 - 总结里缺代码文件 → 预置工作流里改代码的步骤在结果里声明 `files?: array`（标签「改动的文件」）。
 
-引擎在 `desktop/workflow-engine-rs/`：服务端方法在 `src/bin/workflow_service.rs`，预置工作流在 `workflows/`，格式说明在 `docs/workflow-format.md`。
+引擎在 `services/workflow-engine/`：服务端方法在 `src/bin/workflow_service.rs`，预置工作流在 `workflows/`，格式说明在 `docs/workflow-format.md`。
 
 ---
 
@@ -68,7 +68,6 @@
 ### 2.1 启动可被脚本操作的开发版
 
 ```bash
-cd desktop
 npm run workflow:build:debug            # 改过引擎时必须重新构建
 WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS=--remote-debugging-port=9333 npm run tauri dev
 ```
@@ -177,11 +176,10 @@ Agent 在会话里回给用户的话，用户会直接读到。让 AI 编辑工�
 ### 4.1 必跑的检查
 
 ```bash
-cd desktop
 npm run typecheck
 npm run lint                                    # CI 要求 0 个错误
 npx vitest run tests/plugins/workflow tests/shared
-cargo test --manifest-path workflow-engine-rs/Cargo.toml -- --skip real_icode   # 改了引擎或预置工作流时
+cargo test --manifest-path services/workflow-engine/Cargo.toml -- --skip real_icode   # 改了引擎或预置工作流时
 ```
 
 改动碰到侧栏或会话时，再加上 `tests/plugins/project`、`tests/plugins/acpRuntime`。提交前跑一次完整的 `npx vitest run`；`tests/architecture` 会检查目录约定（例如 `src/contracts` 下只能有 `acp`）。
@@ -225,7 +223,7 @@ cargo test --manifest-path workflow-engine-rs/Cargo.toml -- --skip real_icode   
 
 | 区域 | 文件 |
 |---|---|
-| 面板外壳、面包屑、路由 | `desktop/src/plugins/workflow/ui/WorkflowPanel.tsx` |
+| 面板外壳、面包屑、路由 | `src/plugins/workflow/ui/WorkflowPanel.tsx` |
 | 运行页（页头、提示条、画布、节点详情） | `ui/RunView.tsx` |
 | 流程图（阶段、卡片、连线、子流程路径） | `ui/WorkflowHierarchy.tsx`、`ui/GraphCanvas.tsx`、`ui/Minimap.tsx`、`ui/overview.ts` |
 | 节点详情与结果解读 | `ui/NodeDetail.tsx`、`ui/nodeDetail.ts`（`describeResult`、`tidyText`） |
@@ -237,7 +235,7 @@ cargo test --manifest-path workflow-engine-rs/Cargo.toml -- --skip real_icode   
 | 状态词、报错说明、用时 | `status/snapshot.ts`、`status/errorText.ts`、`status/timing.ts` |
 | 节点会话宿主（给 Agent 发说明） | `sessionHost/nodeSessionHost.ts` |
 | 样式 | `ui/workflowPanel.css` |
-| 引擎服务端、预置工作流 | `desktop/workflow-engine-rs/src/bin/workflow_service.rs`、`workflow-engine-rs/workflows/` |
+| 引擎服务端、预置工作流 | `services/workflow-engine/src/bin/workflow_service.rs`、`services/workflow-engine/workflows/` |
 
 ## 7. 还没做的
 

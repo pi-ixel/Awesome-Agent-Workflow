@@ -25,7 +25,7 @@ Windows x64，基线 `806feee2dd`，TinyASR 中文模型，beam 4。按语音进
 
 ## 复测
 
-在 `desktop/voice-input` 下准备好 `dist` 中的模型和 VAD 后运行以下命令。
+在 `voice-input` 下准备好 `dist` 中的模型和 VAD 后运行以下命令。
 
 ```powershell
 $env:VOICE_FIXTURES = "$PWD/tests/fixtures"
@@ -34,4 +34,4 @@ python -X utf8 tests/trial.py dist/aaw-voice.exe
 python -X utf8 tests/measure.py dist/aaw-voice.exe tests/fixtures --accept
 ```
 
-[命令回放用例](../../../voice-input/tests/protocol.rs)使用的 5 条 [WAV](../../../voice-input/tests/fixtures/maven) 均由 Windows SAPI Huihui 合成，16 kHz 单声道、16 位 PCM。按 [独立集脚本](../../../voice-input/tests/independent.ps1) 的方法生成。`clean-install`、`package`、`spoken-alias`、`unit-tests` 使用默认语速，朗读文本依次为 “Maven clean install”、“Maven package”、“帮我执行 Marvin clean install”、“帮我执行单元测试”。`clean-package` 使用语速 -1，朗读“现在运行一次 Maven clean package”。
+[命令回放用例](../../../services/voice-input/tests/protocol.rs)使用的 5 条 [WAV](../../../services/voice-input/tests/fixtures/maven) 均由 Windows SAPI Huihui 合成，16 kHz 单声道、16 位 PCM。按 [独立集脚本](../../../services/voice-input/tests/independent.ps1) 的方法生成。`clean-install`、`package`、`spoken-alias`、`unit-tests` 使用默认语速，朗读文本依次为 “Maven clean install”、“Maven package”、“帮我执行 Marvin clean install”、“帮我执行单元测试”。`clean-package` 使用语速 -1，朗读“现在运行一次 Maven clean package”。

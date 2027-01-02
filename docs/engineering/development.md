@@ -1,6 +1,15 @@
 # 开发运行与 ACP 宿主
 
-在 `desktop/` 下运行 `npm run tauri dev` 启动桌面应用。前端由 Vite 提供热更新，Rust 修改需要重新编译。`npm run dev:web` 启动浏览器开发环境及开发桥，`npm run dev` 启动前端服务。命令和检查入口见 [Desktop README](../../README.md)。
+开发环境和安装步骤见[项目首页](../../README.md)。首次运行会准备浏览器和运维程序，使用各自版本清单和校验记录；工作流和演示服务使用各自的 Cargo 锁文件。需要单独运行 Rust 宿主测试时，请先在根目录执行：
+
+```powershell
+npm run services:prepare
+npm run workflow:build:debug
+npm run presentation:build:debug
+cargo test --locked --manifest-path src-tauri/Cargo.toml
+```
+
+在仓库根目录运行 `npm run tauri dev` 启动桌面应用。前端由 Vite 提供热更新，Rust 修改需要重新编译。`npm run dev:web` 启动浏览器开发环境及开发桥，`npm run dev` 启动前端服务。命令和检查入口见 [Desktop README](../../README.md)。
 
 `tauri dev` 不构建命令行 `aaw`。要在开发版里测试“由其他程序触发”，先运行 `cargo build --manifest-path src-tauri/Cargo.toml --bin aaw`，任务页会给出它的完整路径。
 
@@ -25,7 +34,7 @@ Windows 上"上一次没退干净"会让下一次 `tauri dev` 直接失败，而
 1. `cargo` 是否在 `PATH`（不在的话 tauri CLI 只会说 `program not found`）；
 2. 残留的 `desktop.exe` / `workflow_service.exe`（按可执行文件路径或命令行是否位于仓库内判断，仓库外的同名进程只报告不杀）；
 3. 1420 端口被谁占着（`beforeDevCommand` 失败时 vite 常常不跟着退）；
-4. `target/debug/desktop.exe`、`workflow-engine-rs/dist/workflow_service.exe` 是否可写——写不进去就是被杀软或未退出的进程占着；
+4. `src-tauri/target/debug/desktop.exe`、`services/workflow-engine/dist/workflow_service.exe` 是否可写——写不进去就是被杀软或未退出的进程占着；
 5. WebView2 能不能建出窗口：运行时版本（三个注册表位置）、`WEBVIEW2_BROWSER_EXECUTABLE_FOLDER` 是否指向不存在的目录、组策略是否限定运行时、用户数据目录 `%LOCALAPPDATA%\com.aaw.desktop\EBWebView` 是否可写、本项目的 `msedgewebview2.exe` 是否还占着这个目录。
 
 `beforeDevCommand` 已经把 `dev-doctor --fix` 放在最前面，所以正常情况下这一步是自动的；手动跑是为了在它报"还没解决"时看细节。

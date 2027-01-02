@@ -1,5 +1,11 @@
 # Desktop 文档
 
+## 使用和维护
+
+- [开发与排查](engineering/development.md)、[原生诊断](desktop-diagnostics.md)、[Windows CI/CD](engineering/CI-CD.md)和[客户端更新](desktop-updates.md)。
+- [ACP 覆盖矩阵](acp-coverage-matrix.md)、[能力差异](acp-capability-gaps.md)和[标准恢复待办](acp-standard-recovery-todo.md)。
+- [产品待办](backlog.md)、[工作流引擎](../services/workflow-engine/README.md)与[问题池说明](../services/question-tracker/INSTALL.md)。
+
 ## 演进方向
 
 - [代码编辑与智能辅助](code-editor/README.md)汇总产品定稿、技术设计、五仓实施计划及实机验收目标。
@@ -30,7 +36,7 @@
 
 - [会话右栏记忆与恢复](需求单/014-Desktop-会话右栏记忆与恢复.md)说明各会话的独立布局、工具恢复、未保存修改保护和归档清理规则。
 - [界面功能参考](features/ui-reference.md)。
-- 工具专栏：开发规范与红线见仓库内 [工具开发技能手册](../../skills/tool-dev/SKILL.md)；架构设计、变更清单与各轮整改记录统一收录在独立文档仓库，不在本代码仓维护。
+- 工具专栏：开发规范与红线见仓库内 [工具开发技能手册](../skills/tool-dev/SKILL.md)；架构设计、变更清单与各轮整改记录统一收录在独立文档仓库，不在本代码仓维护。
 - [文档批注](features/document-annotations.md)。
 - [回复引用](features/reply-quotes.md)。
 - [自动任务](features/automatic-tasks.md)：触发方式、事件监听与运行规则。

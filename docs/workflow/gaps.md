@@ -1,10 +1,10 @@
 # 工作流功能缺口清单
 
-2026-11-12 · 依据：阅读 Desktop 工作流插件、`workflow-engine-rs`、首版 `skills/aaw-workflow` 的代码与文档。没有在应用里逐项实测；标「待核实」的条目尚未确认。
+2026-11-12 · 依据：阅读 Desktop 工作流插件、`services/workflow-engine`、首版 `skills/aaw-workflow` 的代码与文档。没有在应用里逐项实测；标「待核实」的条目尚未确认。
 
 这份清单只回答「缺什么」，不写方案。每条标了要动哪一层：
 
-- **引擎**：`workflow-engine-rs`
+- **引擎**：`services/workflow-engine`
 - **插件**：`src/plugins/workflow/`
 - **Desktop**：工作流插件之外的界面（会话区、侧栏、项目概览、设置）
 - **内容**：流程定义与提示词

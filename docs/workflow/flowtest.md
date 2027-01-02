@@ -2,8 +2,8 @@
 
 改完工作流相关代码（引擎、节点会话、面板、工作流条……）后，用专门的复测工作流「AAW 快速复测」把各个环节走一遍。它每一步的活都很小（几行文字文件），一轮几分钟；每个检查点都能稳定触发，不靠运气。
 
-- 源码：`workflow-engine-rs/testdata/aaw-flowtest/`（不随应用发布）
-- 基线测试：`workflow-engine-rs/tests/flowtest_definition.rs`——编译 0 条提醒，两个起点按设计走完。改格式或引擎后它先得通过。
+- 源码：`services/workflow-engine/testdata/aaw-flowtest/`（不随应用发布）
+- 基线测试：`services/workflow-engine/tests/flowtest_definition.rs`——编译 0 条提醒，两个起点按设计走完。改格式或引擎后它先得通过。
 - 产出文件只写在项目的 `trial/flowtest/` 下，每次运行覆盖。
 
 ## 准备
@@ -57,7 +57,7 @@
 
 ## 改了复测工作流之后
 
-1. `workflow_service check workflow-engine-rs/testdata/aaw-flowtest` 0 条提醒；
+1. `workflow_service check services/workflow-engine/testdata/aaw-flowtest` 0 条提醒；
 2. `cargo test --test flowtest_definition`；
 3. 重装（见「准备」），脚本变了要重新信任；
 4. 这份清单跟着更新。

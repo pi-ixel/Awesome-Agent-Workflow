@@ -470,7 +470,7 @@ Windows 原生 PTY 专项 10 个用例通过，包括真实 shell 写入退出�
 | Documents | 文件与编辑状态、未保存检查和监听释放 | [文档生命周期](../../tests/plugins/documents/documents.test.ts) |
 | Git | 项目查询与监听释放，审查栏宽度恢复 | [Git 生命周期](../../tests/plugins/git/git.test.ts) |
 | Terminal | Dock、PTY 和迟到启动的回收 | [终端生命周期](../../tests/plugins/terminal/terminal.test.ts) |
-| Workflow | 入口及健康检查撤销，状态查询和迟到结果隔离 | [工作流](../../tests/plugins/workflow/workflow.test.ts)、[工作区绑定](../../tests/integration/workflowWorkspaceBinding.test.ts) |
+| Workflow | 入口及健康检查撤销，状态查询和迟到结果隔离 | [工作流](../../tests/plugins/workflow/workflowService.test.ts)、[工作流重载](../../tests/integration/workflowReloadEngine.test.ts) |
 | Skills | 恢复技能来源，卸载后撤销可选能力 | [技能生命周期](../../tests/plugins/skills/skills.test.ts) |
 | Account | 登录代次、登录贡献撤销与持久身份恢复 | [账户生命周期](../../tests/plugins/account/account.test.ts)、[登录界面](../../tests/plugins/account/LoginScreen.test.tsx) |
 | Updates | 后台读取、重装、退出协调和失败重试 | [更新生命周期](../../tests/plugins/updates/updates.test.ts)、[更新界面](../../tests/plugins/updates/DesktopUpdate.test.tsx) |

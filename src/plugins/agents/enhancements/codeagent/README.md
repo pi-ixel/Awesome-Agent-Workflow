@@ -61,4 +61,4 @@
 
 以 #778 实测报文为准。初始 rawInput 可以为空，完成通知也可省略入参。创建从结果的 task.id 和 task.subject 读取编号与标题，更新从 taskId 和 statusChange.to 读取编号和实际状态。兼容 #773 的带参报文，结果未返回的字段才从入参补充。输入和结果的任务编号冲突时忽略该操作。
 
-状态卡规则见[会话状态卡](../../../../docs/features/session-status-card.md)。独立删除、删除状态和中断状态按保守契约处理，尚需实际 CLI 报文确认。
+状态卡规则见[会话状态卡](../../../../../docs/features/session-status-card.md)。独立删除、删除状态和中断状态按保守契约处理，尚需实际 CLI 报文确认。

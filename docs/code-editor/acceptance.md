@@ -66,9 +66,9 @@
 
 ## 3. 回归入口与取证
 
-- **Desktop**　在 `desktop/` 运行 `npm run check`。前端改动提交前按 [AGENTS.md](../../AGENTS.md) 执行类型、lint、格式和全量测试。可用 `npm test -- markdownDocument windowPreview navigationScope navigationPreference fileTree.integration remoteFileProvider queuePersistence sessionStore` 做定向诊断。装配与依赖回归包含 `cordisArchitecture`、`navigationLifetime`、`uiScaleBoundary`。
-- **界面与原生**　界面回归运行 `npm run test:visual`，现有 `navigationRows.pw.ts`、`agentRuntime.pw.ts` 是起点。原生改动在 `desktop/src-tauri/` 运行 `cargo test`，补 `panel_files`、`text_window`、`live_navigation` 与受控写入的并发测试。`navigation-probe` 只用于预检。
-- **Core 和语言仓**　各仓分别执行 `cargo test --locked` 与 `cargo test --locked --all-features`，覆盖目标平台和持久化特性。Core 重点看 h1、hosted、shared_facts、persisted_facts、query_coverage。Java 看 shared_java、semantics、persistent。Web 看 shared_web、hosted_imports、persistent。Rust 看 shared、navigation、persisted。Desktop 的 `java-navigation-g1/tests` 补组合回归。
+- **Desktop**　在 仓库根目录 运行 `npm run check`。前端改动提交前按 [AGENTS.md](../../AGENTS.md) 执行类型、lint、格式和全量测试。可用 `npm test -- markdownDocument windowPreview navigationScope navigationPreference fileTree.integration remoteFileProvider queuePersistence sessionStore` 做定向诊断。装配与依赖回归包含 `cordisArchitecture`、`navigationLifetime`、`uiScaleBoundary`。
+- **界面与原生**　界面回归运行 `npm run test:visual`，现有 `navigationRows.pw.ts`、`agentRuntime.pw.ts` 是起点。原生改动在 `src-tauri/` 运行 `cargo test`，补 `panel_files`、`text_window`、`live_navigation` 与受控写入的并发测试。`navigation-probe` 只用于预检。
+- **Core 和语言仓**　各仓分别执行 `cargo test --locked` 与 `cargo test --locked --all-features`，覆盖目标平台和持久化特性。Core 重点看 h1、hosted、shared_facts、persisted_facts、query_coverage。Java 看 shared_java、semantics、persistent。Web 看 shared_web、hosted_imports、persistent。Rust 看 shared、navigation、persisted。Desktop 的 `tools/java-navigation-g1/tests` 补组合回归。
 - **样例文件**　`fixtures.json` 是待转成跨仓测试的合成输入与预期结果。F01、F02、F10、F15 的 edits 相对于同一原文，按逆序应用。F03–F09 和 F11–F14 描述竞态、授权、覆盖与恢复。它们不是当前 H1 的序列化格式，也不是测试通过的证据。
 
 每个 PR 执行基础检查与受影响的门禁。候选与发布执行完整多语言重型验收，全部通过方可放行。绑定精确候选提交和产物 SHA-256，保留原始样本分布与所有失败、取消、超时、重试记录。禁止引用旧版通过结果或筛选重试样本代替本次验收。

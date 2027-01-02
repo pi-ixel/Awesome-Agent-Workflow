@@ -46,7 +46,7 @@
 
 连续输出每组 150 个片段，长历史每组 90 次。P95 按最近秩计算。#781 正文仅 15 个样本，P95 是最大值。主线程耗时和堆取自 Edge CDP 的 TaskDuration 差值和 JSHeapUsedSize，覆盖预热到连续输出结束。堆受垃圾回收时机影响。这些读数不能换算成 Desktop 整进程 CPU 占用率或常驻内存。
 
-在 desktop/ 中运行以下命令可复查。对照版本也要使用相同的[回放脚本](../../scripts/benchmark-acp-stream.mjs)。
+在仓库根目录运行以下命令可复查。对照版本也要使用相同的[回放脚本](../../scripts/benchmark-acp-stream.mjs)。
 
 ```sh
 npm run test -- tests/plugins/project/conversation/workSummary.test.tsx tests/plugins/agents/enhancements/codeagent/codeagentTasks.test.tsx

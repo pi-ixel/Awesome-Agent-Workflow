@@ -12,19 +12,26 @@ AAW Desktop 是 AI Agent Workspace：通过共享会话服务承载 ACP（Agent 
 
 ## 2. 目录地图
 
-| 目录                  | 是什么                                                           | 技术栈              |
-| --------------------- | ---------------------------------------------------------------- | ------------------- |
-| `src/plugins/`        | Cordis 插件（34 个），全部业务能力所在                           | TypeScript          |
-| `src/contracts/`      | 协议契约与报文校验（含标准 ACP 协议 `acp/`）                     | TypeScript          |
-| `src/shared/`         | 跨插件共享代码与主题样式（token 源在 `styles/index.css`）        | TypeScript + CSS    |
-| `src/bootstrap/`      | 启动装配层                                                       | TypeScript          |
-| `src-tauri/`          | Rust 桌面壳：Agent 子进程、自动更新、通知、面板原生运行时        | Rust                |
-| `workflow-engine-rs/` | 通用工作流引擎服务（独立进程）                                   | Rust                |
-| `tests/`              | 分层测试：`architecture/`、`plugins/`、`integration/`、`visual/` | Vitest + Playwright |
-| `scripts/`            | 开发与构建脚本（dev-web、build-workflow-service 等）             | Node                |
-| `docs/`               | 文档：architecture / engineering / features / workflow / history | —                   |
+| 目录                                                                      | 是什么                                                                | 技术栈              |
+| ------------------------------------------------------------------------- | --------------------------------------------------------------------- | ------------------- |
+| `src/plugins/`                                                            | Cordis 插件（34 个），全部业务能力所在                                | TypeScript          |
+| `src/contracts/`                                                          | 协议契约与报文校验（含标准 ACP 协议 `acp/`）                          | TypeScript          |
+| `src/shared/`                                                             | 跨插件共享代码与主题样式（token 源在 `styles/index.css`）             | TypeScript + CSS    |
+| `src/bootstrap/`                                                          | 启动装配层                                                            | TypeScript          |
+| `src-tauri/`                                                              | Rust 桌面壳：Agent 子进程、自动更新、通知、面板原生运行时             | Rust                |
+| `services/workflow-engine/`                                               | 通用工作流引擎服务（独立进程）                                        | Rust                |
+| `services/question-tracker/`                                              | 工作流问题池 MCP，保留 Windows 和 Linux 预编译文件                    | Go                  |
+| `services/presentation/`、`services/voice-input/`                         | 演示文稿编辑器和本地语音输入                                          | Rust                |
+| `services/agent-browser/`、`services/ops-sidecar/`、`services/deskpilot/` | 浏览器、运维和桌面操作组件                                            | 外部依赖与分发资源  |
+| `skills/tool-dev/`                                                        | 工具开发指南和参考卡，运行 `npm run tools:guide-skill` 从前端真源生成 | Markdown、JS        |
+| `tools/`                                                                  | 工具调试与 Java 导航验证                                              | JS、Rust            |
+| `tests/`                                                                  | 分层测试：`architecture/`、`plugins/`、`integration/`、`visual/`      | Vitest + Playwright |
+| `scripts/`                                                                | 开发与构建脚本（dev-web、build-workflow-service 等）                  | Node                |
+| `docs/`                                                                   | 文档：architecture / engineering / features / workflow / history      | —                   |
 
-Rust 测试分别位于 `src-tauri/` 与 `workflow-engine-rs/` 各自 crate 内。
+所有命令默认从仓库根目录运行。路径迁移只影响源码，不能改变安装目录内的资源名、更新标签和应用标识。
+
+宿主和工作流的 Rust 测试分别位于 `src-tauri/` 与 `services/workflow-engine/` 各自 crate 内。
 
 ## 3. 架构：两个承重概念
 
@@ -42,7 +49,7 @@ Rust 测试分别位于 `src-tauri/` 与 `workflow-engine-rs/` 各自 crate 内�
 
 接入新 Agent 三步：先跑标准连接（不说 ACP 的用适配器 `createTransport` 桥接）→ 有专有能力时在 `src/plugins/agents/enhancements/<厂商>/` 写方言（`translateNotification` / `serverRequestHandlers` / `enhanceEvent`）→ 注册适配器并做对照验证。详见 [ACP 架构与方言扩展](docs/architecture/acp-architecture.md)。
 
-语言边界：前端 TypeScript 在 `src/plugins/`；桌面壳与原生能力 Rust 在 `src-tauri/`；工作流引擎是独立 Rust 服务，在 `workflow-engine-rs/`，与 Desktop 经 NDJSON over stdio 通信（`src-tauri/src/workflow_service.rs`）。
+语言边界：前端 TypeScript 在 `src/plugins/`；桌面壳与原生能力 Rust 在 `src-tauri/`；工作流引擎是独立 Rust 服务，在 `services/workflow-engine/`，与 Desktop 经 NDJSON over stdio 通信（`src-tauri/src/workflow_service.rs`）。
 
 ## 4. 验证与门禁
 
@@ -50,16 +57,17 @@ Rust 测试分别位于 `src-tauri/` 与 `workflow-engine-rs/` 各自 crate 内�
 
 工作台编辑、导航与输入框改动需保留真实交互回归。Windows Edge 分片自动运行 `tests/visual/editorWorkbench.pw.ts`。从生产工作台入口用鼠标与键盘验证点击行、输入、打开和关闭设置、切换文件及草稿内容。禁止直接写组件状态或用脚本点击代替用户动作。浏览器中的文件系统替身不能替代隔离 Tauri 窗口验收。
 
-| 命令                     | 作用                                                    |
-| ------------------------ | ------------------------------------------------------- |
-| `npm run check`          | 改动后的快速检查：类型、lint、受影响的测试同时跑        |
-| `npm run typecheck`      | TypeScript 类型检查（主项目 + node 配置）               |
-| `npm run lint`           | ESLint（含禁 `any` 的类型感知规则）                     |
-| `npm run format:check`   | Prettier 校验                                           |
-| `npm run test`           | Vitest 全量（含架构测试）                               |
-| `npm run test:visual`    | Playwright 视觉测试（`tests/visual/`）                  |
-| `npm run workflow:build` | 构建工作流引擎服务二进制                                |
-| `cargo test`             | Rust 测试（`src-tauri/`、`workflow-engine-rs/` 内执行） |
+| 命令                       | 作用                                                          |
+| -------------------------- | ------------------------------------------------------------- |
+| `npm run check`            | 改动后的快速检查：类型、lint、受影响的测试同时跑              |
+| `npm run typecheck`        | TypeScript 类型检查（主项目 + node 配置）                     |
+| `npm run lint`             | ESLint（含禁 `any` 的类型感知规则）                           |
+| `npm run format:check`     | Prettier 校验                                                 |
+| `npm run test`             | Vitest 全量（含架构测试）                                     |
+| `npm run test:visual`      | Playwright 视觉测试（`tests/visual/`）                        |
+| `npm run services:prepare` | 准备浏览器、运维组件，供本地 Tauri 开发和测试使用             |
+| `npm run workflow:build`   | 构建工作流引擎服务二进制                                      |
+| `cargo test`               | Rust 测试（`src-tauri/`、`services/workflow-engine/` 内执行） |
 
 开发中每次改动跑 `npm run check`（`npm run check -- <提交>` 检查相对该提交的全部改动）；界面用例只跑相关的，如 `npm run test:visual -- agentRuntime`。下面的全量检查在提交前跑。
 
@@ -68,10 +76,10 @@ Rust 测试分别位于 `src-tauri/` 与 `workflow-engine-rs/` 各自 crate 内�
 - 改前端代码 → `typecheck` + `lint` + `format:check` + `test`
 - 改插件装配或依赖 → 同步 `.mmd` 与依赖文档，跑架构测试
 - 改 `src-tauri/` → `cargo test`
-- 改 `workflow-engine-rs/` → `cargo test` + `npm run workflow:build`
+- 改 `services/workflow-engine/` → `cargo test` + `npm run workflow:build`
 - 改界面观感 → `npm run test:visual`
 
-CI（`.github/workflows/desktop.yml`）对涉及 `desktop/**` 的 PR 并行执行 TypeScript、ESLint、Vitest、Edge 回归、前端生产构建和 Rust 测试。Windows 安装包构建与验证见 [CI/CD](docs/engineering/CI-CD.md)。
+CI（`.github/workflows/desktop.yml`）对面向 main 的常规代码 PR 并行执行 TypeScript、ESLint、Vitest、Edge 回归、前端生产构建和 Rust 测试。Windows 安装包构建与验证见 [CI/CD](docs/engineering/CI-CD.md)。
 
 编码硬约束（依据[工程约定](docs/engineering/conventions.md)与[前端风格约束](docs/engineering/frontend-style.md)）：TypeScript strict、禁 `any`；界面文案与代码注释一律中文，标识符用英文；布尔命名 `is/has/can` 前缀；zustand 一域一 store（`use<域>Store`）；界面复用语义 token 与既有控件（`ToggleSwitch`、`SegmentedControl`、`Listbox`），新增颜色先检查两套主题下同用途 token；提交信息格式 `type(scope): 中文描述`。
 
@@ -81,15 +89,15 @@ CI（`.github/workflows/desktop.yml`）对涉及 `desktop/**` 的 PR 并行执�
 | ---------------------- | --------------------------------------------------------------------------------------------------------- |
 | 插件架构与依赖         | `docs/architecture/cordis-plugin-architecture.md`、`cordis-plugin-dependencies.md`                        |
 | ACP 与方言             | `docs/architecture/acp-architecture.md`                                                                   |
-| 代码编辑与智能辅助     | [产品定稿、技术设计与五仓实施计划](docs/code-editor/README.md)                                           |
+| 代码编辑与智能辅助     | [产品定稿、技术设计与五仓实施计划](docs/code-editor/README.md)                                            |
 | Agent 运行方式设计     | [十领域重构方案与验收记录](docs/architecture/agent-runtime-design.md)                                     |
 | CodeAgent SDK 需求     | [会话、用量与工具恢复规格](docs/需求单/002-CodeAgent-SDK-740.md)                                          |
 | CodeAgent ACP 信息流   | [工作组与工具明细规格](docs/需求单/003-CodeAgent-ACP-781.md)                                              |
-| Desktop 本地语音输入 | [双版本、独立插件和安装版验收规格](docs/需求单/006-Desktop-本地语音输入.md) |
+| Desktop 本地语音输入   | [双版本、独立插件和安装版验收规格](docs/需求单/006-Desktop-本地语音输入.md)                               |
 | 会话数据归属与升级迁移 | `docs/architecture/session-storage.md`                                                                    |
 | 工程与风格             | `docs/engineering/conventions.md`、`frontend-style.md`、`development.md`（开发入口与 ACP 宿主）           |
 | Desktop 主题与控件准入 | [主题与组件治理方案](docs/engineering/desktop-theme.md)                                                   |
-| 工作流引擎             | `workflow-engine-rs/README.md`、`workflow-engine-rs/docs/workflow-format.md`                              |
+| 工作流引擎             | `services/workflow-engine/README.md`、`services/workflow-engine/docs/workflow-format.md`                  |
 | 功能现状               | `docs/features/`                                                                                          |
 | 会话整轮变更           | [轮末净 diff、撤销与恢复](docs/features/turn-changes.md)                                                  |
 | 会话轨迹               | [CodeAgent 与 Chrys 三视图、数据来源与刷新](docs/features/trace.md)                                       |

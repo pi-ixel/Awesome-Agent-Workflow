@@ -36,9 +36,9 @@ flowchart LR
 | OpsCopilot `opssidecar`                              | 提供项目操作接口和项目 MCP 工具。解析项目绑定，校验调用权限，调度操作并回传结果。                    |
 | OpsCopilot `sshclient`、`filetransfer` 和 `core/ops` | 提供 SSH 认证与通道、SFTP 读写和命令运行。项目所需的通用改动在原仓维护。                             |
 
-**插件依赖。** `project` 沿用对 `acpRuntime` 和 `remoteOps` 的依赖。文件、Git、终端继续依赖 `host` 提供的能力，调用时传入项目上下文。`remoteOps` 在装配时向 `host` 注册远程实现，`host` 按项目类型选择实现，Tauri 管理本机 sidecar 进程。上图箭头表示运行时调用，插件依赖方向以上述装配关系为准。 [现有插件依赖图](D:/dev/workspace-ai/Awesome-Agent-Workflow/desktop/docs/architecture/cordis-plugin-dependencies.mmd:49)
+**插件依赖。** `project` 沿用对 `acpRuntime` 和 `remoteOps` 的依赖。文件、Git、终端继续依赖 `host` 提供的能力，调用时传入项目上下文。`remoteOps` 在装配时向 `host` 注册远程实现，`host` 按项目类型选择实现，Tauri 管理本机 sidecar 进程。上图箭头表示运行时调用，插件依赖方向以上述装配关系为准。 [现有插件依赖图](../../../../docs/architecture/cordis-plugin-dependencies.mmd)
 
-**实施基线。** AAW 主仓 `4b88d480` 提供 `remoteOps`、Tauri 宿主与回环 HTTP MCP，工作流分支 `ee6bbe98` 提供普通会话的工具注册入口。批次 0 先在实施分支汇合并验证两套能力。OpsCopilot 参考提交为 `1e49e3c`。开发和 CI 使用固定的 OpsCopilot 源码提交，通过 `OPSCOPILOT_REPO` 构建并随 AAW 分发配对的 sidecar。 [AAW 接入设计](D:/dev/workspace-ai/Awesome-Agent-Workflow/desktop/src/plugins/remoteOps/docs/design.md:9) · [会话工具入口](D:/dev/workspace-ai/Awesome-Agent-Workflow-flow/desktop/src/plugins/project/sessions/sessionTools.ts:30) · [sidecar 构建入口](D:/dev/workspace-ai/Awesome-Agent-Workflow/desktop/scripts/build-ops-sidecar.mjs:2)
+**实施基线。** AAW 主仓 `4b88d480` 提供 `remoteOps`、Tauri 宿主与回环 HTTP MCP，工作流分支 `ee6bbe98` 提供普通会话的工具注册入口。批次 0 先在实施分支汇合并验证两套能力。OpsCopilot 参考提交为 `1e49e3c`。开发和 CI 使用固定的 OpsCopilot 源码提交，通过 `OPSCOPILOT_REPO` 构建并随 AAW 分发配对的 sidecar。 AAW 接入设计（历史记录） · [会话工具入口](../../project/sessions/sessionTools.ts) · [sidecar 构建入口](../../../../scripts/build-ops-sidecar.mjs)
 
 ## 3. 项目与连接
 
@@ -61,7 +61,7 @@ flowchart LR
 
 在 sidecar 将文件、命令和终端的配置查找统一到 `connectionId`。通过连接配置和配置修订复用 SSH，配置变化后重新建立连接。相同服务器地址下的不同账号、端口或跳板独立处理，同一条配置下的多个项目可以共用连接。连接失效后，文件和命令只在同一项目配置上恢复。
 
-远程项目连接使用固定主机密钥或可信的 `known_hosts` 条目。首次连接展示指纹供确认，指纹变化后要求重新校验。项目拨号将主机密钥配置传到目标和每一跳的 SSH 握手。最小闭环先使用现有密码或键盘交互方式。私钥和 `ssh-agent` 认证在连接兼容批次补齐。 [当前 SSH 拨号](D:/dev/workspace-go/OpsCopilot/pkg/sshclient/client.go:71) · [当前拨号配置装配](D:/dev/workspace-go/OpsCopilot/pkg/core/ops/exec.go:79)
+远程项目连接使用固定主机密钥或可信的 `known_hosts` 条目。首次连接展示指纹供确认，指纹变化后要求重新校验。项目拨号将主机密钥配置传到目标和每一跳的 SSH 握手。最小闭环先使用现有密码或键盘交互方式。私钥和 `ssh-agent` 认证在连接兼容批次补齐。 当前 SSH 拨号（OpsCopilot `pkg/sshclient/client.go:71`） · 当前拨号配置装配（OpsCopilot `pkg/core/ops/exec.go:79`）
 
 ## 4. 项目操作
 
@@ -86,29 +86,29 @@ flowchart LR
 | 查询 Git           | 在远端仓库获取状态和 diff，转换为现有 Git 面板的数据结构。单独限制 Git 输出并标明截断。Git 变更条目保留项目身份和相对路径，支持跳到远端文件。                                                   |
 | 打开终端           | 通过同一连接配置在远端根目录启动 SSH PTY，接入 AAW 的终端视图。单独传递终端输出、用户输入和窗口尺寸。断线后回放历史输出，重新拨号后的终端展示为新的 Shell。                                     |
 
-**保存与恢复语义。** AAW 内对同一路径的写入串行化。版本检查可以识别检查时已发生的外部修改，同目录替换可以保护原文件免受部分写入。这两步之间仍可能发生其他程序的写入，首版按这一语义测试。缺少安全替换能力的远端目录保持浏览和预览能力，并在编辑入口提示原因。提交发送后回执丢失时标记结果未知，重连后核对文件版本或命令结果，由用户决定是否再次执行。 [当前 SFTP 写入](D:/dev/workspace-go/OpsCopilot/pkg/filetransfer/sftp_transport.go:307) · [命令结果契约](D:/dev/workspace-go/OpsCopilot/pkg/remote/command.go:10) · [SFTP 文件替换接口](https://pkg.go.dev/github.com/pkg/sftp@v1.13.10#Client.PosixRename)
+**保存与恢复语义。** AAW 内对同一路径的写入串行化。版本检查可以识别检查时已发生的外部修改，同目录替换可以保护原文件免受部分写入。这两步之间仍可能发生其他程序的写入，首版按这一语义测试。缺少安全替换能力的远端目录保持浏览和预览能力，并在编辑入口提示原因。提交发送后回执丢失时标记结果未知，重连后核对文件版本或命令结果，由用户决定是否再次执行。 当前 SFTP 写入（OpsCopilot `pkg/filetransfer/sftp_transport.go:307`） · 命令结果契约（OpsCopilot `pkg/remote/command.go:10`） · [SFTP 文件替换接口](https://pkg.go.dev/github.com/pkg/sftp@v1.13.10#Client.PosixRename)
 
-**并发与流量。** sidecar 的同步请求循环和命令持锁路径需要拆开。请求按 ID 关联，通过有界并发调度，配置锁只覆盖读写共享状态。目录与预览共用短操作的 SFTP 通道，需通过关闭通道来取消的文件操作使用独立通道。长命令、PTY 和传输各自管理生命周期。收到远端结束证据后才确认命令已停止，关闭本机通道时可以结束等待并报告远端状态未知。 [当前执行入口](D:/dev/workspace-go/OpsCopilot/pkg/opssidecar/service.go:638) · [当前请求循环](D:/dev/workspace-go/OpsCopilot/pkg/opssidecar/service.go:1098)
+**并发与流量。** sidecar 的同步请求循环和命令持锁路径需要拆开。请求按 ID 关联，通过有界并发调度，配置锁只覆盖读写共享状态。目录与预览共用短操作的 SFTP 通道，需通过关闭通道来取消的文件操作使用独立通道。长命令、PTY 和传输各自管理生命周期。收到远端结束证据后才确认命令已停止，关闭本机通道时可以结束等待并报告远端状态未知。 当前执行入口（OpsCopilot `pkg/opssidecar/service.go:638`） · 当前请求循环（OpsCopilot `pkg/opssidecar/service.go:1098`）
 
 ## 5. 配置、数据与授权
 
 ### 项目权限和运维限制
 
-Ops 运维面板的 `exec` 与 `ft/*` 调用适用原有运维策略。项目文件和命令通过项目入口，采用 AAW 会话的权限规则，复用同一 SSH/SFTP 执行层。 [现有运维执行入口](D:/dev/workspace-go/OpsCopilot/pkg/opssidecar/service.go:638) · [默认文件传输规则](D:/dev/workspace-go/OpsCopilot/pkg/core/security/file_access.go:431)
+Ops 运维面板的 `exec` 与 `ft/*` 调用适用原有运维策略。项目文件和命令通过项目入口，采用 AAW 会话的权限规则，复用同一 SSH/SFTP 执行层。 现有运维执行入口（OpsCopilot `pkg/opssidecar/service.go:638`） · 默认文件传输规则（OpsCopilot `pkg/core/security/file_access.go:431`）
 
-1. **确定执行位置。** sidecar 根据已绑定的项目取得连接和根目录。文件操作校验路径及字节上限后调用 SFTP。命令在项目目录调用 `RunCommand`，返回输出和真实退出码。用户主动保存使用现有编辑器的交互。 [底层命令执行](D:/dev/workspace-go/OpsCopilot/pkg/sshclient/command.go:61)
-2. **复用现有会话权限。** 项目 MCP 将操作意图交给 Desktop 按发起会话的有效权限判定。ACP 的 `session/request_permission` 只在 Agent 发出请求时进入 AAW 的默认应答，MCP 调用需接入同一权限面并验证每种 Agent 模式对读、写、执行的映射。支持的模式下，行为应与本地一致，包括直接执行和出现原会话审批卡两种情况。无法确定权限映射的 Agent 或模式需在预验证中补齐，达到条件后开放相应工具。 [当前会话审批策略](D:/dev/workspace-ai/Awesome-Agent-Workflow-flow/desktop/src/plugins/project/interactions/permissionPolicy.ts:1)
+1. **确定执行位置。** sidecar 根据已绑定的项目取得连接和根目录。文件操作校验路径及字节上限后调用 SFTP。命令在项目目录调用 `RunCommand`，返回输出和真实退出码。用户主动保存使用现有编辑器的交互。 底层命令执行（OpsCopilot `pkg/sshclient/command.go:61`）
+2. **复用现有会话权限。** 项目 MCP 将操作意图交给 Desktop 按发起会话的有效权限判定。ACP 的 `session/request_permission` 只在 Agent 发出请求时进入 AAW 的默认应答，MCP 调用需接入同一权限面并验证每种 Agent 模式对读、写、执行的映射。支持的模式下，行为应与本地一致，包括直接执行和出现原会话审批卡两种情况。无法确定权限映射的 Agent 或模式需在预验证中补齐，达到条件后开放相应工具。 [当前会话审批策略](../../project/interactions/permissionPolicy.ts)
 3. **提交原操作。** sidecar 持有原请求并绑定项目、会话、连接修订及参数，按 Desktop 对该请求的决定执行一次。审批中途切换连接、关闭会话或取消操作时，待执行请求失效。管理员已为连接明确设置的强制规则继续在 sidecar 执行前校验。
 
 项目接口的超时、输出和预览上限由 sidecar 管理，界面显示执行结果和截断状态。命令在项目目录起步，实际执行权限由远端 SSH 账号决定。
 
 ### 数据归属
 
-数据位置沿用 AAW 的 sidecar 存储模式。工作流宿主通过 Tauri 的 `app_data_dir()` 创建自己的子目录，并把数据库路径传给引擎。Ops 采用同样的目录管理方式，文件内容继续由 Go 侧按 Ops 原格式读写。 [工作流宿主](D:/dev/workspace-ai/Awesome-Agent-Workflow/desktop/src-tauri/src/workflow_service.rs:117)
+数据位置沿用 AAW 的 sidecar 存储模式。工作流宿主通过 Tauri 的 `app_data_dir()` 创建自己的子目录，并把数据库路径传给引擎。Ops 采用同样的目录管理方式，文件内容继续由 Go 侧按 Ops 原格式读写。 [工作流宿主](../../../../src-tauri/src/workflow_service.rs)
 
-1. AAW 启动 sidecar 时计算并创建 `app_data_dir()/ops-sidecar`，把它作为 `OPSCOPILOT_DATA_DIR` 传给 Go 进程。现有代码已创建该目录来存日志，传环境变量的分支要补上这个默认值。旧安装显式配置的数据源在迁移确认前继续可用。 [Tauri sidecar 启动](D:/dev/workspace-ai/Awesome-Agent-Workflow/desktop/src-tauri/src/ops_service.rs:121)
-2. Go sidecar 的 `resolveDataDir()` 已优先读取该环境变量，再从该目录加载 `sessions.json`、`command_whitelist.json`、`file_access.json` 和 `config.json`。AAW 运维面板与项目添加页通过同一进程读取和更新连接。 [Ops 数据目录解析](D:/dev/workspace-go/OpsCopilot/pkg/opssidecar/service.go:1149) · [Ops 配置加载](D:/dev/workspace-go/OpsCopilot/pkg/opssidecar/service.go:95)
-3. AAW 的运维面板按默认数据根直接启动，新用户首次使用可以新增连接。将现有的选目录入口用于显式导入或旧配置迁移。项目 MCP 挂载依据功能是否启用和项目上下文，去掉必须先选择共享目录的条件。独立运行的 OpsCopilot 桌面继续从自己的配置目录启动。 [现有目录选择入口](D:/dev/workspace-ai/Awesome-Agent-Workflow/desktop/src/plugins/remoteOps/ui/OpsPanel.tsx:319) · [现有 MCP 挂载条件](D:/dev/workspace-ai/Awesome-Agent-Workflow/desktop/src/plugins/remoteOps/ops/remoteOps.ts:165)
+1. AAW 启动 sidecar 时计算并创建 `app_data_dir()/ops-sidecar`，把它作为 `OPSCOPILOT_DATA_DIR` 传给 Go 进程。现有代码已创建该目录来存日志，传环境变量的分支要补上这个默认值。旧安装显式配置的数据源在迁移确认前继续可用。 [Tauri sidecar 启动](../../../../src-tauri/src/ops_service.rs)
+2. Go sidecar 的 `resolveDataDir()` 已优先读取该环境变量，再从该目录加载 `sessions.json`、`command_whitelist.json`、`file_access.json` 和 `config.json`。AAW 运维面板与项目添加页通过同一进程读取和更新连接。 Ops 数据目录解析（OpsCopilot `pkg/opssidecar/service.go:1149`） · Ops 配置加载（OpsCopilot `pkg/opssidecar/service.go:95`）
+3. AAW 的运维面板按默认数据根直接启动，新用户首次使用可以新增连接。将现有的选目录入口用于显式导入或旧配置迁移。项目 MCP 挂载依据功能是否启用和项目上下文，去掉必须先选择共享目录的条件。独立运行的 OpsCopilot 桌面继续从自己的配置目录启动。 现有目录选择入口（历史记录） · 现有 MCP 挂载条件（历史记录）
 
 | 数据                 | 保存位置和方式                                                                                                                                                                   |
 | -------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
@@ -117,20 +117,20 @@ Ops 运维面板的 `exec` 与 `ft/*` 调用适用原有运维策略。项目文
 | 项目及会话           | AAW 现有项目存储记录 `projectId`、`connectionId`、目录和会话关联，以及草稿、面板状态。Agent 的会话历史沿用 Agent 本机存储。                                                      |
 | 审计和运行状态       | 操作日志归 AAW 的 sidecar 数据目录，记录目标项目、调用来源、操作、结果和必要的脱敏信息。连接、PTY、审批请求、项目 MCP 凭据随进程或会话按生命周期管理。                           |
 
-已有目录可由用户选择导入连接配置，密码或私钥口令在 AAW 补录或重新验证。导入时保留来源连接 ID，发生冲突时为导入项生成新 ID，随导入更新关联。每个 sidecar 进程使用一个数据根，旧共享目录在导入和核验后，以 AAW 管理的数据根重启 sidecar。迁移验收检查原连接记录、项目关联和凭据恢复，失败时可以切回旧路径。 [Tauri sidecar 启动](D:/dev/workspace-ai/Awesome-Agent-Workflow/desktop/src-tauri/src/ops_service.rs:121) · [Ops 凭据读取](D:/dev/workspace-go/OpsCopilot/pkg/core/ops/exec.go:79)
+已有目录可由用户选择导入连接配置，密码或私钥口令在 AAW 补录或重新验证。导入时保留来源连接 ID，发生冲突时为导入项生成新 ID，随导入更新关联。每个 sidecar 进程使用一个数据根，旧共享目录在导入和核验后，以 AAW 管理的数据根重启 sidecar。迁移验收检查原连接记录、项目关联和凭据恢复，失败时可以切回旧路径。 [Tauri sidecar 启动](../../../../src-tauri/src/ops_service.rs) · Ops 凭据读取（OpsCopilot `pkg/core/ops/exec.go:79`）
 
 ## 6. 新建和恢复会话
 
-用户在远程项目上点现有的「新建会话」。项目总览和项目树沿用普通会话入口，点击后先打开一条该项目的空白草稿，供用户选模型和编辑首条消息。流程如下。 [普通新建会话入口](D:/dev/workspace-ai/Awesome-Agent-Workflow-flow/desktop/src/plugins/project/sessions/sessionStart.ts:31)
+用户在远程项目上点现有的「新建会话」。项目总览和项目树沿用普通会话入口，点击后先打开一条该项目的空白草稿，供用户选模型和编辑首条消息。流程如下。 [普通新建会话入口](../../project/sessions/sessionStart.ts)
 
 1. Desktop 根据 `projectId` 取得项目绑定与本机 `agentCwd`，准备本机 Agent 的 ACP 连接。
 2. 首次发送消息时，Desktop 通过会话工具入口取得项目 MCP 配置。sidecar 为该草稿的运行实例签发凭据，从凭据解析已有的 `connectionId` 和 `remoteRoot`。
 3. Desktop 调用 ACP `session/new`，传入本机 `agentCwd` 和项目 MCP 配置。Agent 返回 `sessionId` 后，Desktop 将草稿转正并登记项目归属，然后发送首条消息。创建失败时保留草稿和输入。
 4. Agent 进行远程操作时调用项目 MCP。sidecar 按固定绑定连接 SSH，已有连接可继续复用。用户打开终端时再创建一个远端 PTY。
 
-打开历史会话沿用 ACP `session/load`，按原项目重新挂载 MCP。切换项目后的操作仍归属发起会话。活跃项目会话持有 sidecar，关闭后释放，避免空闲回收使正在使用的工具失效。异常退出后由会话恢复重新签发工具凭据，已提交的操作按第 4 节核对结果。聊天中的文件链接、`@文件` 和 Git 差异跳转使用同一个项目身份。 [会话创建与 MCP 注入](D:/dev/workspace-ai/Awesome-Agent-Workflow-flow/desktop/src/plugins/project/conversation/SessionFactory.ts:51) · [sidecar 空闲判断](D:/dev/workspace-go/OpsCopilot/pkg/opssidecar/service.go:298)
+打开历史会话沿用 ACP `session/load`，按原项目重新挂载 MCP。切换项目后的操作仍归属发起会话。活跃项目会话持有 sidecar，关闭后释放，避免空闲回收使正在使用的工具失效。异常退出后由会话恢复重新签发工具凭据，已提交的操作按第 4 节核对结果。聊天中的文件链接、`@文件` 和 Git 差异跳转使用同一个项目身份。 [会话创建与 MCP 注入](../../project/conversation/SessionFactory.ts) · sidecar 空闲判断（OpsCopilot `pkg/opssidecar/service.go:298`）
 
-**项目工具绑定。** 现有运维 MCP 组合令牌的 `hint` 用于事件路由。项目工具使用另一种服务端登记的会话凭据，校验项目、真实连接修订和 sidecar 实例。项目工具清单针对绑定项目提供目录、读取、写入、Git 和命令操作。 [现有回环 MCP 接入](D:/dev/workspace-ai/Awesome-Agent-Workflow/desktop/src/plugins/remoteOps/ops/remoteOps.ts:165) · [现有令牌解析](D:/dev/workspace-go/OpsCopilot/pkg/opssidecar/mcpbridge.go:58)
+**项目工具绑定。** 现有运维 MCP 组合令牌的 `hint` 用于事件路由。项目工具使用另一种服务端登记的会话凭据，校验项目、真实连接修订和 sidecar 实例。项目工具清单针对绑定项目提供目录、读取、写入、Git 和命令操作。 现有回环 MCP 接入（历史记录） · 现有令牌解析（OpsCopilot `pkg/opssidecar/mcpbridge.go:58`）
 
 **Agent 适配门槛。** MCP 注入提供远程工具，实际工具路由和审批仍取决于 Agent 及会话模式。用同一个 Agent、同一句普通任务、同一个权限设置分别运行本地和远程项目。记录实际 MCP/本机工具调用、文件写入位置、远端退出码和审批决策，确认远程任务使用的是绑定项目，且本机验证文件保持原样。持续使用本机文件或 Shell 的 Agent 先补齐工具路由适配，验证通过后开放项目操作。
 
@@ -165,6 +165,6 @@ OpsCopilot 运行 `go test ./pkg/opssidecar ./pkg/core/ops ./pkg/filetransfer ./
 
 ## 9. 技术取舍
 
-- **现有 Go sidecar**是实施方案。底层已经使用开源 `golang.org/x/crypto/ssh` 和 `github.com/pkg/sftp`，项目补齐集中在调度、路径、保存和会话绑定。 [OpsCopilot 依赖](D:/dev/workspace-go/OpsCopilot/go.mod:10)
+- **现有 Go sidecar**是实施方案。底层已经使用开源 `golang.org/x/crypto/ssh` 和 `github.com/pkg/sftp`，项目补齐集中在调度、路径、保存和会话绑定。 OpsCopilot 依赖（OpsCopilot `go.mod:10`）
 - **系统 OpenSSH**适用于客户强依赖现有 SSH 配置、证书或代理链的环境。若实际接入遇到这些要求，按真实连接配置评估兼容入口。 [OpenSSH 客户端配置](https://man.openbsd.org/ssh_config) · [Win32 OpenSSH 功能范围](https://github.com/PowerShell/Win32-OpenSSH/wiki/Project-Scope)
 - **Rust SSH 库和远端 IDE 服务**是不同层的替代选项。Rust 库适合有单语言交付要求时评估，连接及通道生命周期需要重新集成。远端 IDE 服务适合允许在远端部署专用组件的环境。 [russh 客户端](https://docs.rs/russh/latest/russh/client/) · [Zed 远程开发架构](https://zed.dev/docs/remote-development)

@@ -29,8 +29,8 @@ npm run tauri dev
 从仓库根目录运行：
 
 ```powershell
-cargo test --manifest-path desktop/workflow-engine-rs/Cargo.toml --tests
-cargo test --manifest-path desktop/workflow-engine-rs/Cargo.toml --test service_protocol -- --ignored --skip real_icode
+cargo test --manifest-path services/workflow-engine/Cargo.toml --tests
+cargo test --manifest-path services/workflow-engine/Cargo.toml --test service_protocol -- --ignored --skip real_icode
 ```
 
 第二条使用 Python 和受控 ACP 替身，不调用真实模型。Desktop 的相关前端测试和构建在 `desktop` 目录执行：

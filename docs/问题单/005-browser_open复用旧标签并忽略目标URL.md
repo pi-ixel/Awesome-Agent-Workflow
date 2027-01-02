@@ -62,7 +62,7 @@
 | ------------------------ | ------------------------------------------------------------------------------------- | -------------------------------------------- |
 | 新 URL 被忽略            | 真实 Agent 返回旧 `committedUrl=?agent=takeover`，页面没有跳到 `?agent=global-switch` | 不是 Agent 读错 URL 或页面重定向             |
 | 已关闭标签仍作为打开结果 | 真实返回 `tabId=tab-1`、`lifecycle=closed`，后续 `TAB_NOT_READY`                      | 不是单纯界面未刷新                           |
-| 复用逻辑来自 MCP 路由    | `desktop/src-tauri/src/browser/mcp.rs:601-625` 读取最后一个标签，`Some(tab)` 直接返回 | 不是原生创建能力缺失；首次空调用已证明能创建 |
+| 复用逻辑来自 MCP 路由    | `src-tauri/src/browser/mcp.rs:601-625` 读取最后一个标签，`Some(tab)` 直接返回 | 不是原生创建能力缺失；首次空调用已证明能创建 |
 | URL 只在创建分支使用     | 同段代码中 `url` 仅传给 `create_tab_for`，已有标签不进入该分支                        | 不是目标 URL 参数未传到 MCP                  |
 
 ### 2.4 未确认事项
@@ -147,12 +147,12 @@
 
 | 文件路径                                                                 | 文件类型     | 与问题的关系                          | 影响或整改要求         | 当前状态 |
 | ------------------------------------------------------------------------ | ------------ | ------------------------------------- | ---------------------- | -------- |
-| `desktop/src-tauri/src/browser/mcp.rs`                                   | Rust         | `browser_open` 复用最后标签并忽略 URL | 审核后按创建契约整改   | 待整改   |
-| `desktop/src-tauri/src/browser/host.rs`                                  | Rust         | 公共原生创建入口                      | 复用，不另建旁路       | 待复核   |
-| `desktop/src-tauri/src/browser/runtime.rs`                               | Rust         | 标签集合和生命周期                    | 复核关闭对象及 ID 分配 | 待复核   |
-| `desktop/src-tauri/src/browser/tests.rs`                                 | Rust 测试    | 需要覆盖再次创建和关闭后创建          | 按 SDD 先红后绿补充    | 待补充   |
-| `desktop/scripts/browserMcpBlackbox.ts`                                  | 黑盒测试     | 外部 MCP 契约验证                     | 增加真实多标签断言     | 待补充   |
-| `desktop/docs/内嵌浏览器/详细设计/03BrowserMCP协议与工具契约测试设计.md` | 基线测试设计 | 需要强化再次创建的直接断言            | 修订须另行批准         | 未修改   |
+| `src-tauri/src/browser/mcp.rs`                                   | Rust         | `browser_open` 复用最后标签并忽略 URL | 审核后按创建契约整改   | 待整改   |
+| `src-tauri/src/browser/host.rs`                                  | Rust         | 公共原生创建入口                      | 复用，不另建旁路       | 待复核   |
+| `src-tauri/src/browser/runtime.rs`                               | Rust         | 标签集合和生命周期                    | 复核关闭对象及 ID 分配 | 待复核   |
+| `src-tauri/src/browser/tests.rs`                                 | Rust 测试    | 需要覆盖再次创建和关闭后创建          | 按 SDD 先红后绿补充    | 待补充   |
+| `scripts/browserMcpBlackbox.ts`                                  | 黑盒测试     | 外部 MCP 契约验证                     | 增加真实多标签断言     | 待补充   |
+| `docs/内嵌浏览器/详细设计/03BrowserMCP协议与工具契约测试设计.md` | 基线测试设计 | 需要强化再次创建的直接断言            | 修订须另行批准         | 未修改   |
 
 ## 8. 验证报告
 

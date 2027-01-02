@@ -37,8 +37,8 @@
 
 ## 3. 实现边界
 
-- 自动路径在 `desktop/src/plugins/updates/updater/updates.ts` 发起 `idle-update` 前判断时段。继续使用 `workbench/exit/exit.ts` 的工作检查、保存与安装交接。手动路径保持独立。
-- 更新入口、详情和设置说明复用 `desktop/src/plugins/updates/ui/DesktopUpdate.tsx` 的现有数据与操作。避免就绪卡片和原详情弹窗同时出现。
+- 自动路径在 `src/plugins/updates/updater/updates.ts` 发起 `idle-update` 前判断时段。继续使用 `workbench/exit/exit.ts` 的工作检查、保存与安装交接。手动路径保持独立。
+- 更新入口、详情和设置说明复用 `src/plugins/updates/ui/DesktopUpdate.tsx` 的现有数据与操作。避免就绪卡片和原详情弹窗同时出现。
 - 不新增空闲时长、重启倒计时、时间选择器、发布清单字段或累计日志机制。不重做安全检查、安装器、重启恢复、失败重试或更新成功提示。早期预览中的倒计时不纳入交付。
 
 ## 4. 验收清单

@@ -56,9 +56,9 @@ Browser MCP 的身份绑定不等同于页面空间创建。没有 Space 时，`
 
 | 文件                                        | 关系                                    | 当前处理     |
 | ------------------------------------------- | --------------------------------------- | ------------ |
-| `desktop/scripts/browserAgentDirect.ts`     | `onSessionReady` 缺少 Space 创建        | 待批准后修订 |
-| `desktop/src-tauri/src/browser/mcp.rs`      | `SESSION_NOT_FOUND` 的 fail-closed 行为 | 不修改       |
-| `desktop/docs/内嵌浏览器/整改总实施状态.md` | 汇总未通过项                            | 已登记       |
+| `scripts/browserAgentDirect.ts`     | `onSessionReady` 缺少 Space 创建        | 待批准后修订 |
+| `src-tauri/src/browser/mcp.rs`      | `SESSION_NOT_FOUND` 的 fail-closed 行为 | 不修改       |
+| `docs/内嵌浏览器/整改总实施状态.md` | 汇总未通过项                            | 已登记       |
 
 ## 8. 验证报告
 

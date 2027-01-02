@@ -51,4 +51,4 @@ Desktop 通过 `acpRuntime/sessions/connections.ts` 唯一一次建池，`acpCon
 
 1. **先跑标准连接。** 在设置中添加它的 ACP 启动命令，验证对话和所需的标准能力。如果这些能力已经够用，到这里就完成接入。Agent 不说 ACP 时，在适配器的 `createTransport` 里把它的原生协议桥接成标准 ACP 通道，上层照常使用，Codex 即此方式。
 2. **有专有能力时再写方言。** 取一条真实协议样本，在 `src/plugins/agents/enhancements/<厂商>/` 中实现翻译。私有通知用 `translateNotification`，需要答复的私有请求用 `serverRequestHandlers`，给标准事件补字段用 `enhanceEvent`。只认领本厂商定义的内容。[接口定义](../../src/plugins/agents/types.ts)
-3. **注册并做对照验证。** 为新 Agent 分配稳定 ID，在其适配器中提供 `createDialect`，加入内置注册表。分别以新适配器和通用自定义配置运行同一份样本：两边都应能完成标准对话，只有选中新适配器时才出现专有增强。[隔离测试](../../tests/plugins/agents/dialectWireIsolation.test.ts) · [能力覆盖矩阵](../../../docs/acp-coverage-matrix.md)
+3. **注册并做对照验证。** 为新 Agent 分配稳定 ID，在其适配器中提供 `createDialect`，加入内置注册表。分别以新适配器和通用自定义配置运行同一份样本：两边都应能完成标准对话，只有选中新适配器时才出现专有增强。[隔离测试](../../tests/plugins/agents/dialectWireIsolation.test.ts) · [能力覆盖矩阵](../acp-coverage-matrix.md)

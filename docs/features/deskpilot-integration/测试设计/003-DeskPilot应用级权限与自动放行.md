@@ -29,7 +29,7 @@
 - 可执行文件：`mspaint.exe`、`notepad.exe`、`calc.exe`、虚构 `other.exe`。
 - 路径形式：`C:/Tools/mspaint.exe`、`C:\Tools\mspaint.exe`、`mspaint.exe`。
 - 打包 AppID：`Microsoft.WindowsCalculator_8wekyb3d8bbwe!App`。
-- 隔离目录：`desktop/audit/spikes/deskpilot-integration/permission-*`，禁止复用人工白名单和真实会话。
+- 隔离目录：`audit/spikes/deskpilot-integration/permission-*`，禁止复用人工白名单和真实会话。
 - 真实应用只使用本次启动 PID 回收，不关闭用户既有进程。
 
 ### 2.2 公开入口与断言出处
